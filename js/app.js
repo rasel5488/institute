@@ -1,0 +1,3468 @@
+// মাদ্রাসা ম্যানেজমেন্ট — ধাপ ১+২+৩+৪+৫ (শেষ ধাপ): পাবলিক ওয়েবসাইট, লগইন, অ্যাডমিন (ছাত্র, ভর্তি, জামাত, হাজিরা, ফি, দাতা, আয়-ব্যয়, পরীক্ষা, রুটিন, ছুটি, বিকাশ, লাইব্রেরি, গ্যালারি, ফাইল, নোটিশ, শিক্ষক ও বেতন, ID কার্ড, রিপোর্ট/CSV, ব্যাকআপ, গেট SMS, সেটিংস), অভিভাবক, সুপার অ্যাডমিন
+(function () {
+  "use strict";
+  const app = document.getElementById("app");
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const bnDate = (d) => d ? new Date(d).toLocaleDateString("bn-BD", { day: "numeric", month: "long", year: "numeric" }) : "";
+
+  let site = null; // public_site-এর ফলাফল
+
+  const store = {
+    get admin() { try { return JSON.parse(localStorage.getItem("mm_admin")); } catch (_) { return null; } },
+    set admin(v) { v ? localStorage.setItem("mm_admin", JSON.stringify(v)) : localStorage.removeItem("mm_admin"); },
+    get guardian() { try { return JSON.parse(localStorage.getItem("mm_guardian")); } catch (_) { return null; } },
+    set guardian(v) { v ? localStorage.setItem("mm_guardian", JSON.stringify(v)) : localStorage.removeItem("mm_guardian"); },
+  };
+
+  function settings() { return (site && site.settings) || { name: "জামিয়া নূরুল হুদা মাদ্রাসা" }; }
+  function moduleOn(key) { return !site || !site.modules || site.modules[key] !== false; }
+
+  function shell(mainHtml, nav) {
+    const s = settings();
+    document.title = s.name || "মাদ্রাসা";
+    app.innerHTML = `
+      <header class="site-head">
+        ${s.logo_data ? `<img class="logo" src="${esc(s.logo_data)}" alt="">` : ""}
+        <h1>${esc(s.name || "মাদ্রাসা")}</h1>
+        ${s.slogan ? `<p class="slogan">${esc(s.slogan)}</p>` : ""}
+        ${nav || ""}
+      </header>
+      <main>${mainHtml}</main>
+      <footer class="site-foot">
+        <div>${esc(s.name || "")}${s.address ? " · " + esc(s.address) : ""}${s.phone ? " · " + esc(s.phone) : ""}</div>
+        <div class="login-links">
+          <a href="#/guardian-login">অভিভাবক লগইন</a>·
+          <a href="#/admin-login">অ্যাডমিন লগইন</a>·
+          <a href="#/super-login">সুপার অ্যাডমিন</a>
+        </div>
+      </footer>`;
+    window.scrollTo(0, 0);
+  }
+
+  function publicNav(active) {
+    const links = [["#/", "হোম"], ["#/about", "আমাদের সম্পর্কে"], ["#/admission", "ভর্তি"],
+      ["#/notices", "নোটিশ"], ["#/files", "ফাইল"], ["#/gallery", "ছবি"], ["#/contact", "যোগাযোগ"]];
+    return `<nav class="site-nav">${links
+      .filter(([h]) => (h !== "#/files" || moduleOn("files")) && (h !== "#/gallery" || moduleOn("gallery")) && (h !== "#/notices" || moduleOn("notices")))
+      .map(([h, t]) => `<a href="${h}" class="${h === active ? "active" : ""}">${t}</a>`).join("")}</nav>`;
+  }
+
+  const taka = (n) => "৳" + Number(n || 0).toLocaleString("bn-BD", { maximumFractionDigits: 2 });
+  const todayStr = () => { const d = new Date(); return d.getFullYear() + "-" +
+    String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+  const monthStr = () => todayStr().slice(0, 7);
+  const ATT = { present: "উপস্থিত", absent: "অনুপস্থিত", leave: "ছুটি" };
+  const METHOD = { cash: "নগদ", bkash: "বিকাশ", bank: "ব্যাংক" };
+  const FUND = { zakat: "যাকাত", sadaqah: "সদকা", lillah: "লিল্লাহ", general: "সাধারণ" };
+  const MONTH_BN = ["জানুয়ারি", "ফেব্রুয়ারি", "মার্চ", "এপ্রিল", "মে", "জুন",
+    "জুলাই", "আগস্ট", "সেপ্টেম্বর", "অক্টোবর", "নভেম্বর", "ডিসেম্বর"];
+  const classOptions = (classes, sel, allLabel) =>
+    (allLabel ? `<option value="">${allLabel}</option>` : "") +
+    classes.map((c) => `<option value="${c.id}" ${c.id === sel ? "selected" : ""}>${esc(c.name)}${c.section ? " (" + esc(c.section) + ")" : ""}</option>`).join("");
+
+  const bnNum = (n) => n == null ? "—" :
+    Number(n).toLocaleString("bn-BD", { maximumFractionDigits: 2 });
+  const DAYS = ["শনিবার", "রবিবার", "সোমবার", "মঙ্গলবার", "বুধবার", "বৃহস্পতিবার", "শুক্রবার"];
+  const GRADE_RULE = "গ্রেডের নিয়ম (শতকরা অনুযায়ী): ৮০% বা বেশি A+, ৭০% বা বেশি A, " +
+    "৬০% বা বেশি A-, ৫০% বা বেশি B, ৪০% বা বেশি C, ৩৩% বা বেশি D, ৩৩%-এর নিচে F। " +
+    "মেধাক্রম জামাতের মধ্যে মোট নম্বর অনুযায়ী।";
+  const LEAVE_STATUS = { pending: "অপেক্ষমাণ", approved: "অনুমোদিত", rejected: "বাতিল" };
+  // সপ্তাহের রুটিন টেবিল: দিন অনুযায়ী সারি, ক্রম অনুযায়ী ক্লাস
+  function routineTableHtml(entries, withActions) {
+    return `<div class="table-scroll"><table class="list routine-table">
+      <thead><tr><th>দিন</th><th>ক্লাসসমূহ</th></tr></thead><tbody>
+      ${DAYS.map((d, i) => {
+        const day = entries.filter((e) => e.day_of_week === i)
+          .sort((a, b) => a.period_no - b.period_no);
+        return `<tr><td class="name-font" style="white-space:nowrap">${d}</td><td>
+          ${day.length ? day.map((e) => `<span class="routine-cell">
+            <strong>${bnNum(e.period_no)}. ${esc(e.subject)}</strong>
+            ${e.time_text ? `<br><span class="muted">${esc(e.time_text)}</span>` : ""}
+            ${e.teacher_name ? `<br><span class="muted">${esc(e.teacher_name)}</span>` : ""}
+            ${withActions ? `<br><button class="btn plain small" data-edit-rt="${e.id}">সম্পাদনা</button>
+              <button class="btn danger small" data-del-rt="${e.id}">মুছুন</button>` : ""}
+          </span>`).join("") : `<span class="muted">—</span>`}
+        </td></tr>`;
+      }).join("")}
+      </tbody></table></div>`;
+  }
+
+  function alertBox(kind, msg) { return msg ? `<div class="alert ${kind}">${esc(msg)}</div>` : ""; }
+
+  // ছবি সংকোচন: JPEG data URL (ছাত্রের ছবি ~৫০KB, স্ক্রিনশট/গ্যালারি বড়)
+  function compressImage(file, maxDim, maxLen) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      const url = URL.createObjectURL(file);
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        let w = img.width, h = img.height;
+        const max = maxDim || 480;
+        if (w > max || h > max) { const r = max / Math.max(w, h); w = Math.round(w * r); h = Math.round(h * r); }
+        const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+        cv.getContext("2d").drawImage(img, 0, 0, w, h);
+        let q = 0.82, out = cv.toDataURL("image/jpeg", q);
+        while (out.length > (maxLen || 70000) && q > 0.3) { q -= 0.1; out = cv.toDataURL("image/jpeg", q); }
+        resolve(out);
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("ছবিটা পড়া যাচ্ছে না। অন্য ছবি দিন।")); };
+      img.src = url;
+    });
+  }
+  const compressPhoto = (file) => compressImage(file, 480, 70000);
+
+  // ---------- পাবলিক পেজ ----------
+  function pageHome() {
+    const s = settings();
+    const notices = (site && site.notices) || [];
+    shell(`
+      ${!API.configured() ? alertBox("info", "ব্যাকএন্ড এখনো সংযোগ করা হয়নি। README দেখে Supabase সেটআপ করে config.js-এ তথ্য বসান।") : ""}
+      ${site && site.active === false ? alertBox("error", "এই মাদ্রাসার সাইট এখন বন্ধ আছে।") : ""}
+      <section class="card"><h2>আসসালামু আলাইকুম</h2>
+        <p>${esc(s.about || "আমাদের মাদ্রাসায় আপনাকে স্বাগতম।")}</p>
+        <div class="btn-row"><a class="btn gold" href="#/admission">অনলাইনে ভর্তির আবেদন করুন</a></div>
+      </section>
+      ${moduleOn("notices") ? `<section class="card"><h2>সাম্প্রতিক নোটিশ</h2>
+        ${notices.length ? notices.slice(0, 5).map(noticeHtml).join("") : `<p class="muted">এখন কোনো নোটিশ নেই।</p>`}
+      </section>` : ""}`, publicNav("#/"));
+  }
+  function noticeHtml(n) {
+    return `<div class="notice-item"><h3>${esc(n.title)}</h3>
+      <div class="muted">${bnDate(n.notice_date || n.created_at)}</div><p>${esc(n.body || "")}</p></div>`;
+  }
+  function pageAbout() {
+    const s = settings();
+    const deps = (s.departments || "").split("\n").map((x) => x.trim()).filter(Boolean);
+    shell(`<section class="card"><h2>আমাদের সম্পর্কে</h2><p>${esc(s.about || "")}</p></section>
+      <section class="card"><h2>বিভাগসমূহ</h2>
+      ${deps.length ? `<ul>${deps.map((d) => `<li>${esc(d)}</li>`).join("")}</ul>` : `<p class="muted">তথ্য শীঘ্রই দেওয়া হবে।</p>`}
+      </section>`, publicNav("#/about"));
+  }
+  function pageNotices() {
+    const notices = (site && site.notices) || [];
+    shell(`<section class="card"><h2>নোটিশ</h2>
+      ${notices.length ? notices.map(noticeHtml).join("") : `<p class="muted">এখন কোনো নোটিশ নেই।</p>`}</section>`,
+      publicNav("#/notices"));
+  }
+  function pageFiles() {
+    const files = (site && site.files) || [];
+    shell(`<section class="card"><h2>ফাইল ও পিডিএফ</h2>
+      ${files.length ? files.map((f) => `<div class="notice-item file-row">
+          <span><span class="name-font">${esc(f.title)}</span>
+          ${f.category_name ? `<br><span class="muted">${esc(f.category_name)}</span>` : ""}</span>
+          <a class="btn plain small" href="${esc(f.file_url)}" download="${esc(f.file_name || f.title)}">ডাউনলোড</a></div>`).join("")
+        : `<p class="muted">এখন কোনো ফাইল নেই।</p>`}</section>`, publicNav("#/files"));
+  }
+  function pageGallery() {
+    const g = (site && site.gallery) || [];
+    shell(`<section class="card"><h2>ছবি</h2>
+      ${g.length ? `<div class="gallery-grid">${g.map((p) =>
+        `<figure><img src="${esc(p.photo_data)}" alt=""><figcaption>${esc(p.caption || "")}</figcaption></figure>`).join("")}</div>`
+        : `<p class="muted">এখন কোনো ছবি নেই।</p>`}</section>`, publicNav("#/gallery"));
+  }
+  function pageContact() {
+    const s = settings();
+    shell(`<section class="card"><h2>যোগাযোগ</h2>
+      <p><strong>ঠিকানা:</strong> ${esc(s.address || "—")}</p>
+      <p><strong>মোবাইল:</strong> ${esc(s.phone || "—")}</p>
+      ${s.email ? `<p><strong>ইমেইল:</strong> ${esc(s.email)}</p>` : ""}
+      </section>`, publicNav("#/contact"));
+  }
+
+  function pageAdmission() {
+    const s = settings();
+    const classes = (site && site.classes) || [];
+    shell(`<section class="card"><h2>ভর্তির আবেদন</h2>
+      ${s.admission_info ? `<p>${esc(s.admission_info)}</p>` : ""}
+      <div id="adm-msg"></div>
+      <form id="adm-form">
+        <div class="grid2">
+          <div><label>ছাত্রের নাম *</label><input name="student_name" required></div>
+          <div><label>পিতার নাম</label><input name="father_name"></div>
+          <div><label>মাতার নাম</label><input name="mother_name"></div>
+          <div><label>জামাত / ক্লাস</label>
+            <select name="class_id"><option value="">— বেছে নিন —</option>
+            ${classes.map((c) => `<option value="${c.id}">${esc(c.name)}${c.section ? " (" + esc(c.section) + ")" : ""}</option>`).join("")}
+            </select></div>
+          <div><label>জন্ম তারিখ</label><input name="date_of_birth" type="date"></div>
+          <div><label>রক্তের গ্রুপ</label>
+            <select name="blood_group"><option value="">—</option>
+            ${["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"].map((b) => `<option>${b}</option>`).join("")}</select></div>
+          <div><label>অভিভাবকের নাম</label><input name="guardian_name"></div>
+          <div><label>অভিভাবকের মোবাইল *</label><input name="guardian_mobile" inputmode="tel" required placeholder="01XXXXXXXXX"></div>
+        </div>
+        <label>ঠিকানা</label><textarea name="address" rows="2"></textarea>
+        <label>ছাত্রের ছবি</label><input name="photo" type="file" accept="image/*">
+        <div id="adm-photo"></div>
+        <div class="btn-row"><button class="btn" type="submit">আবেদন জমা দিন</button></div>
+      </form></section>`, publicNav("#/admission"));
+
+    let photoData = "";
+    const form = document.getElementById("adm-form");
+    const msg = document.getElementById("adm-msg");
+    form.photo.addEventListener("change", async () => {
+      if (!form.photo.files[0]) return;
+      try {
+        photoData = await compressPhoto(form.photo.files[0]);
+        document.getElementById("adm-photo").innerHTML = `<img class="photo-preview" src="${photoData}" alt="">`;
+      } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+    });
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const btn = form.querySelector("button[type=submit]");
+      btn.disabled = true; btn.textContent = "জমা হচ্ছে…"; msg.innerHTML = "";
+      const fd = new FormData(form);
+      const sel = form.class_id;
+      try {
+        await API.rpc("submit_admission", {
+          p_slug: API.slug,
+          p: {
+            student_name: fd.get("student_name"), father_name: fd.get("father_name"),
+            mother_name: fd.get("mother_name"), class_id: fd.get("class_id") || null,
+            class_name: sel.selectedIndex > 0 ? sel.options[sel.selectedIndex].text : "",
+            date_of_birth: fd.get("date_of_birth") || null, blood_group: fd.get("blood_group"),
+            guardian_name: fd.get("guardian_name"), guardian_mobile: fd.get("guardian_mobile"),
+            address: fd.get("address"), photo_data: photoData || null,
+          },
+        });
+        form.reset(); photoData = ""; document.getElementById("adm-photo").innerHTML = "";
+        msg.innerHTML = alertBox("ok", "আলহামদুলিল্লাহ, আবেদন জমা হয়েছে। মাদ্রাসা থেকে যোগাযোগ করা হবে ইনশাআল্লাহ।");
+      } catch (e) {
+        msg.innerHTML = alertBox("error", e.message) +
+          `<div class="btn-row"><button class="btn plain" onclick="document.querySelector('#adm-form button').click()">আবার চেষ্টা করুন</button></div>`;
+      } finally { btn.disabled = false; btn.textContent = "আবেদন জমা দিন"; }
+    });
+  }
+
+  // ---------- লগইন ----------
+  function loginPage(kind) {
+    const titles = { admin: "অ্যাডমিন লগইন", guardian: "অভিভাবক লগইন", super: "সুপার অ্যাডমিন লগইন" };
+    shell(`<section class="card" style="max-width:440px;margin:0 auto">
+      <h2>${titles[kind]}</h2><div id="login-msg"></div>
+      <form id="login-form">
+        <label>${kind === "guardian" ? "অভিভাবকের মোবাইল নম্বর" : "ব্যবহারকারীর নাম"}</label>
+        <input name="id" required ${kind === "guardian" ? 'inputmode="tel" placeholder="01XXXXXXXXX"' : ""} autocomplete="username">
+        <label>পিন</label>
+        <input name="pin" type="password" required inputmode="numeric" autocomplete="current-password">
+        <div class="btn-row"><button class="btn" type="submit" style="flex:1">লগইন করুন</button></div>
+      </form>
+      <p class="muted" style="margin-top:14px"><a href="#/">← ওয়েবসাইটে ফিরে যান</a></p>
+      </section>`);
+    const form = document.getElementById("login-form");
+    const msg = document.getElementById("login-msg");
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const btn = form.querySelector("button");
+      btn.disabled = true; btn.textContent = "লগইন হচ্ছে…"; msg.innerHTML = "";
+      try {
+        if (kind === "guardian") {
+          const r = await API.rpc("login_guardian", { p_slug: API.slug, p_mobile: form.id.value, p_pin: form.pin.value });
+          store.guardian = { token: r.token };
+          location.hash = "#/guardian";
+        } else {
+          const r = await API.rpc("login_admin", {
+            p_slug: kind === "super" ? "" : API.slug,
+            p_username: form.id.value, p_pin: form.pin.value,
+          });
+          store.admin = r;
+          location.hash = r.role === "super_admin" ? "#/super" : "#/admin";
+        }
+      } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+      finally { btn.disabled = false; btn.textContent = "লগইন করুন"; }
+    });
+  }
+
+  async function logout(kind) {
+    const s = kind === "guardian" ? store.guardian : store.admin;
+    if (s && s.token) { try { await API.rpc("logout", { p_token: s.token }); } catch (_) {} }
+    if (kind === "guardian") store.guardian = null; else store.admin = null;
+    location.hash = "#/";
+  }
+
+  // ---------- অভিভাবক পোর্টাল (সন্তান + হাজিরা + ফি) ----------
+  async function pageGuardian() {
+    if (!store.guardian) { location.hash = "#/guardian-login"; return; }
+    shell(`<div class="spinner">লোড হচ্ছে…</div>`);
+    try {
+      const children = await API.rpc("guardian_children", { p_token: store.guardian.token });
+      shell(`
+        <section class="card"><h2>আমার সন্তান</h2>
+        ${children.length ? children.map((c) => `
+          <div style="display:flex;gap:14px;align-items:center;padding:10px 0;border-bottom:1px dashed var(--line)">
+            ${c.photo_data ? `<img class="avatar" src="${esc(c.photo_data)}" alt="">` : `<div class="avatar"></div>`}
+            <div><div class="name-font" style="font-size:1.15rem">${esc(c.name)}</div>
+            <div class="muted">জামাত: ${esc(c.class_name || "—")} · আইডি: ${esc(c.student_code)}</div></div>
+          </div>
+          <div id="g-child-${c.id}"></div>`).join("")
+          : `<p class="muted">কোনো ছাত্র পাওয়া যায়নি। মাদ্রাসায় যোগাযোগ করুন।</p>`}
+        <div class="btn-row"><button class="btn plain" id="g-logout">লগআউট</button></div>
+        </section>
+        <div id="g-extra"></div>`);
+      document.getElementById("g-logout").onclick = () => logout("guardian");
+      for (const c of children) guardianChildSections(c);
+      guardianExtraSections();
+    } catch (e) {
+      store.guardian = null;
+      shell(`<section class="card">${alertBox("error", e.message)}
+        <div class="btn-row"><a class="btn" href="#/guardian-login">আবার লগইন করুন</a></div></section>`);
+    }
+  }
+
+  async function guardianChildSections(c) {
+    const box = document.getElementById("g-child-" + c.id);
+    if (!box) return;
+    let html = "";
+    if (moduleOn("attendance")) {
+      html += `<div class="sub-box"><h3>হাজিরা</h3>
+        <label>মাস</label><input type="month" id="g-att-month-${c.id}" value="${monthStr()}">
+        <div id="g-att-${c.id}"><div class="spinner">লোড হচ্ছে…</div></div></div>`;
+    }
+    if (moduleOn("fees")) {
+      html += `<div class="sub-box"><h3>ফি ও বকেয়া</h3>
+        <div id="g-fees-${c.id}"><div class="spinner">লোড হচ্ছে…</div></div></div>`;
+    }
+    if (moduleOn("exams")) {
+      html += `<div class="sub-box"><h3>পরীক্ষার ফলাফল</h3>
+        <div id="g-results-${c.id}"><div class="spinner">লোড হচ্ছে…</div></div></div>`;
+    }
+    if (moduleOn("routine")) {
+      html += `<div class="sub-box"><h3>ক্লাস রুটিন</h3>
+        <div id="g-routine-${c.id}"><div class="spinner">লোড হচ্ছে…</div></div></div>`;
+    }
+    if (moduleOn("bkash")) {
+      const bk = settings().bkash_number;
+      html += `<div class="sub-box"><h3>বিকাশে ফি দিন</h3>
+        ${bk ? `<p class="muted" style="margin:0 0 8px"><strong>${esc(bk)}</strong> নম্বরে বিকাশে টাকা পাঠিয়ে
+          Transaction ID ও স্ক্রিনশট এখানে জমা দিন। মাদ্রাসা যাচাই করে অনুমোদন করলে ফি পরিশোধ ধরা হবে।</p>`
+          : `<p class="muted" style="margin:0 0 8px">মাদ্রাসার বিকাশ নম্বর এখনো দেওয়া হয়নি। অফিসে যোগাযোগ করুন।</p>`}
+        <div id="g-bk-msg-${c.id}"></div>
+        <form id="g-bk-form-${c.id}">
+          <div class="grid2">
+            <div><label>কোন খাতের ফি *</label><input name="fee_title" required placeholder="যেমন: মাসিক বেতন"></div>
+            <div><label>পরিমাণ (টাকা) *</label><input name="amount" type="number" min="1" step="any" required inputmode="decimal"></div>
+            <div><label>Transaction ID *</label><input name="trx_id" required placeholder="যেমন: ABC123XYZ"></div>
+            <div><label>স্ক্রিনশট *</label><input name="screenshot" type="file" accept="image/*" required></div>
+          </div>
+          <div id="g-bk-shot-${c.id}"></div>
+          <div class="btn-row"><button class="btn" type="submit">জমা দিন</button></div>
+        </form>
+        <div id="g-bk-${c.id}" style="margin-top:12px"><div class="spinner">লোড হচ্ছে…</div></div></div>`;
+    }
+    if (moduleOn("leave")) {
+      html += `<div class="sub-box"><h3>ছুটির আবেদন</h3>
+        <div id="g-leave-msg-${c.id}"></div>
+        <form id="g-leave-form-${c.id}">
+          <div class="grid2">
+            <div><label>কোন তারিখ থেকে</label><input name="from_date" type="date" required></div>
+            <div><label>কোন তারিখ পর্যন্ত</label><input name="to_date" type="date" required></div>
+          </div>
+          <label>ছুটির কারণ</label>
+          <textarea name="reason" rows="2" required placeholder="যেমন: গ্রামের বাড়িতে যাব"></textarea>
+          <div class="btn-row"><button class="btn" type="submit">আবেদন জমা দিন</button></div>
+        </form>
+        <div id="g-leave-${c.id}" style="margin-top:12px"><div class="spinner">লোড হচ্ছে…</div></div></div>`;
+    }
+    box.innerHTML = html;
+    const loadAtt = async () => {
+      const el = document.getElementById("g-att-" + c.id);
+      if (!el) return;
+      el.innerHTML = `<div class="spinner">লোড হচ্ছে…</div>`;
+      try {
+        const r = await API.rpc("guardian_attendance", {
+          p_token: store.guardian.token, p_student_id: c.id,
+          p_month: document.getElementById("g-att-month-" + c.id).value || monthStr() });
+        el.innerHTML = `
+          <div class="stat-grid">
+            <div class="stat"><strong>${r.present}</strong><span>উপস্থিত</span></div>
+            <div class="stat"><strong>${r.absent}</strong><span>অনুপস্থিত</span></div>
+            <div class="stat"><strong>${r.leave}</strong><span>ছুটি</span></div>
+          </div>
+          ${r.recent.length ? `<p class="muted" style="margin:10px 0 4px">সাম্প্রতিক দিনগুলো:</p>
+          <div>${r.recent.map((d) => `<span class="badge ${d.status === "present" ? "" : d.status === "absent" ? "off" : "warn"}" style="margin:2px">${bnDate(d.date)} — ${ATT[d.status] || d.status}</span>`).join("")}</div>`
+          : `<p class="muted">এখনো হাজিরা দেওয়া হয়নি।</p>`}`;
+      } catch (e) { el.innerHTML = alertBox("error", e.message); }
+    };
+    if (moduleOn("attendance")) {
+      document.getElementById("g-att-month-" + c.id).onchange = loadAtt;
+      loadAtt();
+    }
+    if (moduleOn("fees")) {
+      const el = document.getElementById("g-fees-" + c.id);
+      try {
+        const r = await API.rpc("guardian_fees", { p_token: store.guardian.token, p_student_id: c.id });
+        el.innerHTML = `
+          ${r.fee_items.length ? `<div class="table-scroll"><table class="list">
+            <thead><tr><th>খাত</th><th>পরিমাণ</th></tr></thead>
+            <tbody>${r.fee_items.map((f) => `<tr><td>${esc(f.title)}</td><td>${taka(f.amount)}</td></tr>`).join("")}</tbody>
+          </table></div>` : `<p class="muted">ফি খাত এখনো নির্ধারণ করা হয়নি।</p>`}
+          <div class="stat-grid" style="margin-top:10px">
+            <div class="stat"><strong>${taka(r.total_due)}</strong><span>মোট নির্ধারিত</span></div>
+            <div class="stat"><strong>${taka(r.total_paid)}</strong><span>পরিশোধ হয়েছে</span></div>
+            <div class="stat"><strong>${taka(r.balance)}</strong><span>বকেয়া</span></div>
+          </div>
+          ${r.payments.length ? `<p class="muted" style="margin:12px 0 4px">পরিশোধের ইতিহাস:</p>
+          <div class="table-scroll"><table class="list">
+            <thead><tr><th>তারিখ</th><th>খাত</th><th>পরিমাণ</th><th>রসিদ</th></tr></thead>
+            <tbody>${r.payments.map((p) => `<tr><td>${bnDate(p.paid_on)}</td><td>${esc(p.title)}<br><span class="muted">${METHOD[p.method] || p.method}</span></td><td>${taka(p.amount)}</td><td>${esc(p.receipt_no || "—")}</td></tr>`).join("")}</tbody>
+          </table></div>` : `<p class="muted">এখনো কোনো পরিশোধ হয়নি।</p>`}`;
+      } catch (e) { el.innerHTML = alertBox("error", e.message); }
+    }
+    if (moduleOn("exams")) {
+      const el = document.getElementById("g-results-" + c.id);
+      try {
+        const list = await API.rpc("guardian_results",
+          { p_token: store.guardian.token, p_student_id: c.id });
+        el.innerHTML = list.length ? list.map((r) => `
+          <div style="padding:10px 0;border-bottom:1px dashed var(--line)">
+            <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px">
+              <span class="name-font">${esc(r.exam.name)}</span>
+              <span class="muted">${r.exam.exam_date ? bnDate(r.exam.exam_date) : ""}</span>
+            </div>
+            ${r.subjects.length ? `<div class="table-scroll"><table class="list">
+              <thead><tr><th>বিষয়</th><th>পূর্ণমান</th><th>প্রাপ্ত নম্বর</th></tr></thead>
+              <tbody>${r.subjects.map((s) => `<tr><td>${esc(s.subject)}</td>
+                <td>${bnNum(s.full_marks)}</td><td>${s.obtained == null ? "—" : bnNum(s.obtained)}</td></tr>`).join("")}
+              <tr class="total-row"><td>মোট</td><td>${bnNum(r.full_total)}</td><td>${bnNum(r.total)}</td></tr>
+              </tbody></table></div>` : `<p class="muted">বিষয় এখনো যোগ হয়নি।</p>`}
+            <div class="stat-grid" style="margin-top:10px">
+              <div class="stat"><strong>${r.percent == null ? "—" : bnNum(r.percent) + "%"}</strong><span>শতকরা</span></div>
+              <div class="stat"><strong>${esc(r.grade || "—")}</strong><span>গ্রেড</span></div>
+              <div class="stat"><strong>${r.merit == null ? "—" : bnNum(r.merit)}</strong><span>মেধাক্রম (জামাতে)</span></div>
+            </div>
+            ${r.entered ? `<div class="btn-row">
+              <button class="btn plain small" data-g-sheet="${r.exam.id}">মার্কশিট দেখুন</button></div>`
+              : `<p class="muted">নম্বর এখনো বসানো হয়নি।</p>`}
+          </div>`).join("") + `<p class="muted" style="margin-top:8px">${GRADE_RULE}</p>`
+          : `<p class="muted">এখনো কোনো পরীক্ষার ফলাফল নেই।</p>`;
+        el.querySelectorAll("[data-g-sheet]").forEach((b) => b.onclick = async () => {
+          try {
+            const d = await API.rpc("guardian_marksheet", {
+              p_token: store.guardian.token, p_exam_id: b.dataset.gSheet, p_student_id: c.id });
+            sheetModal(d, "marksheet");
+          } catch (e) { el.innerHTML = alertBox("error", e.message); }
+        });
+      } catch (e) { el.innerHTML = alertBox("error", e.message); }
+    }
+    if (moduleOn("routine")) {
+      const el = document.getElementById("g-routine-" + c.id);
+      try {
+        const r = await API.rpc("guardian_routine",
+          { p_token: store.guardian.token, p_student_id: c.id });
+        el.innerHTML = (r.class_name ? `<p class="muted" style="margin:0 0 8px">জামাত: ${esc(r.class_name)}</p>` : "") +
+          (r.entries.length ? routineTableHtml(r.entries, false)
+            : `<p class="muted">রুটিন এখনো বানানো হয়নি।</p>`);
+      } catch (e) { el.innerHTML = alertBox("error", e.message); }
+    }
+    if (moduleOn("bkash")) {
+      const el = document.getElementById("g-bk-" + c.id);
+      const msg = document.getElementById("g-bk-msg-" + c.id);
+      const form = document.getElementById("g-bk-form-" + c.id);
+      let shotData = "";
+      const shotInput = form.querySelector("[name=screenshot]");
+      shotInput.onchange = async () => {
+        if (!shotInput.files[0]) return;
+        try {
+          shotData = await compressImage(shotInput.files[0], 900, 300000);
+          document.getElementById("g-bk-shot-" + c.id).innerHTML =
+            `<img class="bkash-shot" style="margin-top:8px" src="${shotData}" alt="স্ক্রিনশট">`;
+        } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+      };
+      const loadBkash = async () => {
+        el.innerHTML = `<div class="spinner">লোড হচ্ছে…</div>`;
+        try {
+          const list = await API.rpc("guardian_bkash_list",
+            { p_token: store.guardian.token, p_student_id: c.id });
+          el.innerHTML = list.length ? `<p class="muted" style="margin:0 0 4px">আমার জমাসমূহ:</p>` +
+            list.map((b) => `<div style="padding:8px 0;border-bottom:1px dashed var(--line)">
+              <span class="badge ${b.status === "approved" ? "" : b.status === "rejected" ? "off" : "warn"}">${{ pending: "অপেক্ষমাণ", approved: "অনুমোদিত", rejected: "বাতিল" }[b.status] || b.status}</span>
+              <span>${esc(b.fee_title || "ফি")} — ${taka(b.amount)}</span>
+              <div class="muted">Transaction ID: ${esc(b.trx_id)} · ${bnDate(b.created_at)}
+              ${b.receipt_no ? `<br>রসিদ নম্বর: ${esc(b.receipt_no)}` : ""}
+              ${b.decision_note ? `<br>মাদ্রাসার মন্তব্য: ${esc(b.decision_note)}` : ""}</div>
+            </div>`).join("")
+            : `<p class="muted">এখনো বিকাশে কোনো ফি জমা দেননি।</p>`;
+        } catch (e) { el.innerHTML = alertBox("error", e.message); }
+      };
+      form.onsubmit = async (ev) => {
+        ev.preventDefault();
+        if (!shotData) { msg.innerHTML = alertBox("error", "স্ক্রিনশটের ছবি দিন।"); return; }
+        const fd = new FormData(form);
+        const btn = form.querySelector("button[type=submit]");
+        btn.disabled = true; btn.textContent = "জমা হচ্ছে…"; msg.innerHTML = "";
+        try {
+          await API.rpc("guardian_submit_bkash", { p_token: store.guardian.token, p: {
+            student_id: c.id, fee_title: fd.get("fee_title"), amount: fd.get("amount"),
+            trx_id: fd.get("trx_id"), screenshot_data: shotData } });
+          form.reset(); shotData = "";
+          document.getElementById("g-bk-shot-" + c.id).innerHTML = "";
+          msg.innerHTML = alertBox("ok", "জমা হয়েছে। মাদ্রাসা যাচাই করে অনুমোদন করলে এখানেই দেখতে পাবেন।");
+          loadBkash();
+        } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+        finally { btn.disabled = false; btn.textContent = "জমা দিন"; }
+      };
+      loadBkash();
+    }
+    if (moduleOn("leave")) {
+      const el = document.getElementById("g-leave-" + c.id);
+      const msg = document.getElementById("g-leave-msg-" + c.id);
+      const loadLeave = async () => {
+        el.innerHTML = `<div class="spinner">লোড হচ্ছে…</div>`;
+        try {
+          const list = await API.rpc("guardian_leave_list",
+            { p_token: store.guardian.token, p_student_id: c.id });
+          el.innerHTML = list.length ? `<p class="muted" style="margin:0 0 4px">আমার আবেদনসমূহ:</p>` +
+            list.map((l) => `<div style="padding:8px 0;border-bottom:1px dashed var(--line)">
+              <span class="badge ${l.status === "approved" ? "" : l.status === "rejected" ? "off" : "warn"}">${LEAVE_STATUS[l.status] || l.status}</span>
+              <span>${bnDate(l.from_date)} — ${bnDate(l.to_date)}</span>
+              <div class="muted">কারণ: ${esc(l.reason || "—")}
+              ${l.decision_note ? `<br>মুহতামিমের মন্তব্য: ${esc(l.decision_note)}` : ""}</div>
+            </div>`).join("")
+            : `<p class="muted">এখনো কোনো ছুটির আবেদন করেননি।</p>`;
+        } catch (e) { el.innerHTML = alertBox("error", e.message); }
+      };
+      document.getElementById("g-leave-form-" + c.id).onsubmit = async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target);
+        const btn = ev.target.querySelector("button[type=submit]");
+        btn.disabled = true; btn.textContent = "জমা হচ্ছে…"; msg.innerHTML = "";
+        try {
+          await API.rpc("guardian_apply_leave", { p_token: store.guardian.token, p: {
+            student_id: c.id, from_date: fd.get("from_date"),
+            to_date: fd.get("to_date"), reason: fd.get("reason") } });
+          ev.target.reset();
+          msg.innerHTML = alertBox("ok", "ছুটির আবেদন জমা হয়েছে। মুহতামিমের সিদ্ধান্ত এখানেই দেখতে পাবেন।");
+          loadLeave();
+        } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+        finally { btn.disabled = false; btn.textContent = "আবেদন জমা দিন"; }
+      };
+      loadLeave();
+    }
+  }
+
+  // অভিভাবক: নোটিশ ও ফাইল ডাউনলোড (সবার জন্য একবার)
+  async function guardianExtraSections() {
+    const box = document.getElementById("g-extra");
+    if (!box) return;
+    let html = "";
+    if (moduleOn("notices")) {
+      html += `<section class="card"><h2>নোটিশ</h2>
+        <div id="g-notices"><div class="spinner">লোড হচ্ছে…</div></div></section>`;
+    }
+    if (moduleOn("files")) {
+      html += `<section class="card"><h2>ফাইল ও পিডিএফ</h2>
+        <div id="g-files"><div class="spinner">লোড হচ্ছে…</div></div></section>`;
+    }
+    box.innerHTML = html;
+    if (moduleOn("notices")) {
+      const el = document.getElementById("g-notices");
+      try {
+        const list = await API.rpc("guardian_notices", { p_token: store.guardian.token });
+        el.innerHTML = list.length ? list.map((n) => `<div class="notice-item">
+          <h3>${esc(n.title)}</h3><div class="muted">${bnDate(n.notice_date)}</div>
+          <p>${esc(n.body || "")}</p></div>`).join("")
+          : `<p class="muted">এখন কোনো নোটিশ নেই।</p>`;
+      } catch (e) { el.innerHTML = alertBox("error", e.message); }
+    }
+    if (moduleOn("files")) {
+      const el = document.getElementById("g-files");
+      try {
+        const list = await API.rpc("guardian_files", { p_token: store.guardian.token });
+        el.innerHTML = list.length ? list.map((f) => `<div class="notice-item file-row">
+          <span><span class="name-font">${esc(f.title)}</span>
+          ${f.category_name ? `<br><span class="muted">${esc(f.category_name)}</span>` : ""}</span>
+          <a class="btn plain small" href="${esc(f.file_url)}" download="${esc(f.file_name || f.title)}">ডাউনলোড</a>
+          </div>`).join("")
+          : `<p class="muted">এখন কোনো ফাইল নেই।</p>`;
+      } catch (e) { el.innerHTML = alertBox("error", e.message); }
+    }
+  }
+
+  // ---------- অ্যাডমিন ----------
+  const ADMIN_MENU = [
+    ["students", "ছাত্র", true], ["applications", "ভর্তি আবেদন", true],
+    ["classes", "জামাত / ক্লাস", true], ["settings", "সেটিংস", true],
+    ["attendance", "হাজিরা", true], ["fees", "ফি ও রসিদ", true],
+    ["donors", "দাতা ও যাকাত", true], ["accounts", "আয়-ব্যয়", true],
+    ["exams", "পরীক্ষা ও ফলাফল", true], ["routine", "রুটিন", true],
+    ["leave", "ছুটির আবেদন", true], ["files", "ফাইল / পিডিএফ", true],
+    ["notices", "নোটিশ", true], ["gallery", "ছবি গ্যালারি", true],
+    ["library", "লাইব্রেরি", true], ["teachers", "শিক্ষক ও বেতন", true],
+    ["bkash", "বিকাশ পেমেন্ট", true], ["sms", "গেট SMS", true],
+    ["reports", "রিপোর্ট", true], ["backup", "ব্যাকআপ", true, "reports"],
+  ];
+  function adminShell(active, body) {
+    const a = store.admin;
+    shell(`<div class="admin-wrap">
+      <aside class="side-nav">
+        <div style="padding:8px 12px"><strong class="name-font">${esc(a.display_name || a.role)}</strong>
+        <div class="muted" style="font-size:.85rem">${{ muhtamim: "মুহতামিম", accountant: "হিসাবরক্ষক", teacher: "শিক্ষক" }[a.role] || a.role}</div></div>
+        ${ADMIN_MENU.filter(([k, t, ready, mod]) => moduleOn(mod || k)).map(([k, t, ready]) => ready
+          ? `<a href="#/admin/${k}" class="${k === active ? "active" : ""}">${t}</a>`
+          : `<span class="soon">${t}<span class="soon-tag">পরের ধাপে</span></span>`).join("")}
+        <a href="#" id="a-logout">লগআউট</a>
+      </aside>
+      <div>${body}</div></div>`);
+    document.getElementById("a-logout").onclick = (e) => { e.preventDefault(); logout("admin"); };
+  }
+  function adminGuard() {
+    if (!store.admin || store.admin.role === "super_admin") { location.hash = "#/admin-login"; return false; }
+    return true;
+  }
+  function adminError(e) {
+    if (/লগইন মেয়াদ/.test(e.message)) { store.admin = null; location.hash = "#/admin-login"; return; }
+    adminShell("", `<section class="card">${alertBox("error", e.message)}
+      <div class="btn-row"><button class="btn plain" onclick="location.reload()">আবার চেষ্টা করুন</button></div></section>`);
+  }
+
+  async function pageAdminStudents() {
+    if (!adminGuard()) return;
+    adminShell("students", `<div class="spinner">লোড হচ্ছে…</div>`);
+    try {
+      const [students, classes] = await Promise.all([
+        API.rpc("admin_list_students", { p_token: store.admin.token, p_search: "" }),
+        API.rpc("admin_list_classes", { p_token: store.admin.token }),
+      ]);
+      adminShell("students", `<section class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+          <h2 style="margin:0">ছাত্র (${students.length})</h2>
+          <button class="btn" id="add-student">+ নতুন ছাত্র</button>
+        </div>
+        <label>খুঁজুন (নাম / আইডি / মোবাইল)</label>
+        <input id="stu-search" placeholder="লিখুন…">
+        <div class="table-scroll" style="margin-top:12px"><table class="list">
+          <thead><tr><th>ছবি</th><th>নাম</th><th>জামাত</th><th>অভিভাবকের মোবাইল</th><th>পিন</th><th></th></tr></thead>
+          <tbody id="stu-body"></tbody></table></div>
+        <div id="stu-msg"></div></section>`);
+      const body = document.getElementById("stu-body");
+      const render = (list) => {
+        body.innerHTML = list.length ? list.map((st) => `<tr>
+          <td>${st.photo_data ? `<img class="avatar" src="${esc(st.photo_data)}" alt="">` : `<div class="avatar"></div>`}</td>
+          <td><span class="name-font">${esc(st.name)}</span><br><span class="muted">আইডি: ${esc(st.student_code)}${st.roll_no ? " · রোল: " + esc(st.roll_no) : ""}</span></td>
+          <td>${esc(st.class_name || "—")}</td><td>${esc(st.guardian_mobile)}</td>
+          <td>${st.has_pin ? `<span class="badge">আছে</span>` : `<span class="badge warn">নেই</span>`}</td>
+          <td style="white-space:nowrap">${moduleOn("id_card") ? `<button class="btn plain small" data-idcard="${st.id}">ID কার্ড</button>` : ""}
+          <button class="btn plain small" data-edit="${st.id}">সম্পাদনা</button>
+          ${store.admin.role === "muhtamim" ? `<button class="btn danger small" data-del="${st.id}">মুছুন</button>` : ""}</td></tr>`).join("")
+          : `<tr><td colspan="6" class="muted">কোনো ছাত্র নেই।</td></tr>`;
+        body.querySelectorAll("[data-edit]").forEach((b) => b.onclick = () =>
+          studentModal(students.find((x) => x.id === b.dataset.edit), classes));
+        body.querySelectorAll("[data-idcard]").forEach((b) => b.onclick = () =>
+          idCardModal(students.find((x) => x.id === b.dataset.idcard)));
+        body.querySelectorAll("[data-del]").forEach((b) => b.onclick = async () => {
+          const st = students.find((x) => x.id === b.dataset.del);
+          if (!confirm(`"${st.name}"-কে মুছে ফেলবেন? এটা ফেরত আনা যাবে না।`)) return;
+          try {
+            await API.rpc("admin_delete_student", { p_token: store.admin.token, p_id: st.id });
+            pageAdminStudents();
+          } catch (e) { document.getElementById("stu-msg").innerHTML = alertBox("error", e.message); }
+        });
+      };
+      render(students);
+      document.getElementById("add-student").onclick = () => studentModal(null, classes);
+      let t;
+      document.getElementById("stu-search").oninput = (e) => {
+        clearTimeout(t);
+        t = setTimeout(async () => {
+          try { render(await API.rpc("admin_list_students", { p_token: store.admin.token, p_search: e.target.value.trim() })); }
+          catch (err) { document.getElementById("stu-msg").innerHTML = alertBox("error", err.message); }
+        }, 350);
+      };
+    } catch (e) { adminError(e); }
+  }
+
+  function studentModal(st, classes) {
+    const isNew = !st; st = st || {};
+    const back = document.createElement("div");
+    back.className = "modal-back";
+    back.innerHTML = `<div class="modal"><h2>${isNew ? "নতুন ছাত্র" : "ছাত্র সম্পাদনা"}</h2>
+      <div id="sm-msg"></div><form id="sm-form">
+      <div style="display:flex;gap:14px;align-items:flex-start">
+        <img class="photo-preview" id="sm-photo-img" src="${esc(st.photo_data || "")}" alt="">
+        <div style="flex:1"><label>ছবি (নিজে থেকে ছোট হয়ে যাবে)</label>
+        <input type="file" id="sm-photo" accept="image/*"></div>
+      </div>
+      <div class="grid2">
+        <div><label>ছাত্রের নাম *</label><input name="name" required value="${esc(st.name || "")}"></div>
+        <div><label>আইডি নম্বর (খালি রাখলে নিজে হবে)</label><input name="student_code" value="${esc(st.student_code || "")}"></div>
+        <div><label>পিতার নাম</label><input name="father_name" value="${esc(st.father_name || "")}"></div>
+        <div><label>মাতার নাম</label><input name="mother_name" value="${esc(st.mother_name || "")}"></div>
+        <div><label>জামাত / ক্লাস</label><select name="class_id"><option value="">— বেছে নিন —</option>
+          ${classes.map((c) => `<option value="${c.id}" ${c.id === st.class_id ? "selected" : ""}>${esc(c.name)}${c.section ? " (" + esc(c.section) + ")" : ""}</option>`).join("")}</select></div>
+        <div><label>রোল</label><input name="roll_no" value="${esc(st.roll_no || "")}"></div>
+        <div><label>জন্ম তারিখ</label><input name="date_of_birth" type="date" value="${esc(st.date_of_birth || "")}"></div>
+        <div><label>রক্তের গ্রুপ</label><select name="blood_group"><option value="">—</option>
+          ${["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"].map((b) => `<option ${b === st.blood_group ? "selected" : ""}>${b}</option>`).join("")}</select></div>
+        <div><label>অভিভাবকের নাম</label><input name="guardian_name" value="${esc(st.guardian_name || "")}"></div>
+        <div><label>অভিভাবকের মোবাইল *</label><input name="guardian_mobile" required inputmode="tel" value="${esc(st.guardian_mobile || "")}"></div>
+        <div><label>অভিভাবকের পিন ${isNew ? "" : "(বদলাতে চাইলে লিখুন)"}</label>
+          <input name="guardian_pin" inputmode="numeric" placeholder="${st.has_pin ? "পিন বসানো আছে" : "পিন বসান"}"></div>
+        <div><label>কার্ডের মেয়াদ</label><input name="card_expiry" type="date" value="${esc(st.card_expiry || "")}"></div>
+      </div>
+      <label>ঠিকানা</label><textarea name="address" rows="2">${esc(st.address || "")}</textarea>
+      ${moduleOn("id_card") ? `<div class="sub-box"><h3>ID কার্ড প্রিভিউ</h3>
+        <label>টেমপ্লেট</label>
+        <select id="sm-idc-template" style="max-width:280px">
+          ${window.IDCard.templates.map(([k, t]) =>
+            `<option value="${k}" ${k === (settings().id_card_template || "green-wave") ? "selected" : ""}>${t}</option>`).join("")}
+        </select>
+        <div class="idc-preview-wrap" id="sm-idc-preview" style="margin-top:12px"></div>
+        <p class="muted">তথ্য বদলালে কার্ডও বদলে যাবে। ছাপাতে ছাত্র তালিকা থেকে "ID কার্ড" বাটন ব্যবহার করুন।</p>
+      </div>` : ""}
+      <div class="btn-row"><button class="btn" type="submit">সংরক্ষণ করুন</button>
+      <button class="btn plain" type="button" id="sm-cancel">বাতিল</button></div>
+      </form></div>`;
+    document.body.appendChild(back);
+    let photoData = st.photo_data || "";
+    back.querySelector("#sm-photo").onchange = async (e) => {
+      if (!e.target.files[0]) return;
+      try {
+        photoData = await compressPhoto(e.target.files[0]);
+        back.querySelector("#sm-photo-img").src = photoData;
+      } catch (err) { back.querySelector("#sm-msg").innerHTML = alertBox("error", err.message); }
+    };
+    back.querySelector("#sm-cancel").onclick = () => back.remove();
+    if (moduleOn("id_card")) {
+      const formEl = back.querySelector("#sm-form");
+      const renderCard = () => {
+        const fd = new FormData(formEl);
+        back.querySelector("#sm-idc-preview").innerHTML = window.IDCard.render({
+          name: fd.get("name"), father_name: fd.get("father_name"),
+          student_code: fd.get("student_code") || st.student_code || "—",
+          blood_group: fd.get("blood_group"),
+          guardian_mobile: fd.get("guardian_mobile"),
+          photo_data: photoData, card_expiry: fd.get("card_expiry"),
+        }, settings(), back.querySelector("#sm-idc-template").value);
+      };
+      formEl.addEventListener("input", renderCard);
+      back.querySelector("#sm-idc-template").onchange = renderCard;
+      back.querySelector("#sm-photo").addEventListener("change", () =>
+        setTimeout(renderCard, 300));
+      renderCard();
+    }
+    back.querySelector("#sm-form").onsubmit = async (ev) => {
+      ev.preventDefault();
+      const btn = ev.target.querySelector("button[type=submit]");
+      btn.disabled = true; btn.textContent = "সংরক্ষণ হচ্ছে…";
+      const fd = new FormData(ev.target);
+      try {
+        await API.rpc("admin_save_student", { p_token: store.admin.token, p: {
+          id: st.id || null, name: fd.get("name"), student_code: fd.get("student_code"),
+          father_name: fd.get("father_name"), mother_name: fd.get("mother_name"),
+          class_id: fd.get("class_id") || null, roll_no: fd.get("roll_no"),
+          date_of_birth: fd.get("date_of_birth") || null, blood_group: fd.get("blood_group"),
+          guardian_name: fd.get("guardian_name"), guardian_mobile: fd.get("guardian_mobile"),
+          guardian_pin: fd.get("guardian_pin") || "", address: fd.get("address"),
+          photo_data: photoData || null, card_expiry: fd.get("card_expiry") || null,
+        }});
+        back.remove(); pageAdminStudents();
+      } catch (e) {
+        back.querySelector("#sm-msg").innerHTML = alertBox("error", e.message);
+        btn.disabled = false; btn.textContent = "সংরক্ষণ করুন";
+      }
+    };
+  }
+
+  async function pageAdminApplications() {
+    if (!adminGuard()) return;
+    adminShell("applications", `<div class="spinner">লোড হচ্ছে…</div>`);
+    try {
+      const apps = await API.rpc("admin_list_applications", { p_token: store.admin.token, p_status: "pending" });
+      adminShell("applications", `<section class="card"><h2>ভর্তি আবেদন (অপেক্ষমাণ: ${apps.length})</h2>
+        <div id="app-msg"></div>
+        ${apps.length ? apps.map((a) => `<div style="display:flex;gap:14px;padding:12px 0;border-bottom:1px dashed var(--line);flex-wrap:wrap">
+          ${a.photo_data ? `<img class="avatar" src="${esc(a.photo_data)}" alt="">` : `<div class="avatar"></div>`}
+          <div style="flex:1;min-width:220px">
+            <div class="name-font" style="font-size:1.1rem">${esc(a.student_name)}</div>
+            <div class="muted">পিতা: ${esc(a.father_name || "—")} · জামাত: ${esc(a.class_label || a.class_name || "—")}<br>
+            অভিভাবক: ${esc(a.guardian_name || "—")} · ${esc(a.guardian_mobile)} · ${bnDate(a.created_at)}</div>
+          </div>
+          <div class="btn-row" style="margin:0">
+            ${moduleOn("id_card") ? `<button class="btn plain small" data-app-idcard="${a.id}">ID কার্ড প্রিভিউ</button>` : ""}
+            <button class="btn small" data-approve="${a.id}">অনুমোদন করুন</button>
+            <button class="btn danger small" data-reject="${a.id}">বাতিল করুন</button>
+          </div></div>`).join("") : `<p class="muted">অপেক্ষমাণ কোনো আবেদন নেই।</p>`}
+        </section>`);
+      const decide = async (id, approve) => {
+        try {
+          const r = await API.rpc("admin_decide_application",
+            { p_token: store.admin.token, p_id: id, p_approve: approve });
+          if (approve) alert(`অনুমোদন হয়েছে। ছাত্রের আইডি নম্বর: ${r.student_code}\nঅভিভাবকের পিন ছাত্রের তথ্য থেকে বসিয়ে দিন।`);
+          pageAdminApplications();
+        } catch (e) { document.getElementById("app-msg").innerHTML = alertBox("error", e.message); }
+      };
+      document.querySelectorAll("[data-approve]").forEach((b) => b.onclick = () => decide(b.dataset.approve, true));
+      document.querySelectorAll("[data-app-idcard]").forEach((b) => b.onclick = () => {
+        const a = apps.find((x) => x.id === b.dataset.appIdcard);
+        idCardModal({ name: a.student_name, father_name: a.father_name,
+          student_code: "—", blood_group: a.blood_group,
+          guardian_mobile: a.guardian_mobile, photo_data: a.photo_data });
+      });
+      document.querySelectorAll("[data-reject]").forEach((b) => b.onclick = () => {
+        if (confirm("আবেদনটা বাতিল করবেন?")) decide(b.dataset.reject, false);
+      });
+    } catch (e) { adminError(e); }
+  }
+
+  async function pageAdminClasses() {
+    if (!adminGuard()) return;
+    adminShell("classes", `<div class="spinner">লোড হচ্ছে…</div>`);
+    try {
+      const classes = await API.rpc("admin_list_classes", { p_token: store.admin.token });
+      adminShell("classes", `<section class="card"><h2>জামাত / ক্লাস</h2>
+        <p class="muted">নিজের মতো করে জামাত বানান — যেভাবে বানাবেন, সেই ক্রমেই থাকবে।</p>
+        <div id="cls-msg"></div>
+        ${classes.map((c) => `<div class="switch-row"><span class="name-font">${esc(c.name)}${c.section ? " (" + esc(c.section) + ")" : ""}</span>
+          <span><button class="btn plain small" data-edit="${c.id}">সম্পাদনা</button>
+          <button class="btn danger small" data-del="${c.id}">মুছুন</button></span></div>`).join("") || `<p class="muted">এখনো কোনো জামাত বানানো হয়নি।</p>`}
+        <form id="cls-form"><div class="grid2">
+          <div><label>নতুন জামাতের নাম</label><input name="name" required placeholder="যেমন: হিফজ বিভাগ"></div>
+          <div><label>শাখা (থাকলে)</label><input name="section" placeholder="যেমন: ক"></div>
+        </div><div class="btn-row"><button class="btn" type="submit">যোগ করুন</button></div></form>
+        </section>`);
+      const msg = document.getElementById("cls-msg");
+      document.getElementById("cls-form").onsubmit = async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target);
+        try {
+          await API.rpc("admin_save_class", { p_token: store.admin.token,
+            p: { name: fd.get("name"), section: fd.get("section") } });
+          pageAdminClasses();
+        } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+      };
+      document.querySelectorAll("[data-edit]").forEach((b) => b.onclick = async () => {
+        const c = classes.find((x) => x.id === b.dataset.edit);
+        const name = prompt("জামাতের নাম:", c.name); if (name === null) return;
+        const section = prompt("শাখা (খালি রাখা যাবে):", c.section || ""); if (section === null) return;
+        try {
+          await API.rpc("admin_save_class", { p_token: store.admin.token, p: { id: c.id, name, section } });
+          pageAdminClasses();
+        } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+      });
+      document.querySelectorAll("[data-del]").forEach((b) => b.onclick = async () => {
+        if (!confirm("জামাতটা মুছে ফেলবেন? ওই জামাতের ছাত্রদের জামাত খালি হয়ে যাবে।")) return;
+        try {
+          await API.rpc("admin_delete_class", { p_token: store.admin.token, p_id: b.dataset.del });
+          pageAdminClasses();
+        } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+      });
+    } catch (e) { adminError(e); }
+  }
+
+  // ---------- অ্যাডমিন: হাজিরা ----------
+  async function pageAdminAttendance() {
+    if (!adminGuard()) return;
+    if (!moduleOn("attendance")) { location.hash = "#/admin/students"; return; }
+    adminShell("attendance", `<div class="spinner">লোড হচ্ছে…</div>`);
+    try {
+      const classes = await API.rpc("admin_list_classes", { p_token: store.admin.token });
+      const canMark = ["muhtamim", "teacher"].includes(store.admin.role);
+      adminShell("attendance", `
+        <section class="card"><h2>হাজিরা</h2>
+          <div id="att-msg"></div>
+          ${classes.length ? `
+          <div class="grid2">
+            <div><label>জামাত</label><select id="att-class">${classOptions(classes)}</select></div>
+            <div><label>তারিখ</label><input type="date" id="att-date" value="${todayStr()}" max="${todayStr()}"></div>
+          </div>
+          <div class="btn-row">
+            ${canMark ? `<button class="btn plain" id="att-all">সবাই উপস্থিত</button>
+            <button class="btn" id="att-save">হাজিরা সংরক্ষণ করুন</button>` :
+            `<span class="muted">আপনার ভূমিকায় শুধু হাজিরা দেখা যাবে।</span>`}
+          </div>
+          <div id="att-list" style="margin-top:12px"><div class="spinner">লোড হচ্ছে…</div></div>`
+          : `<p class="muted">আগে জামাত বানান, তারপর ছাত্র যোগ করুন।</p>`}
+        </section>
+        ${classes.length ? `<section class="card"><h2>মাসিক হাজিরা রিপোর্ট</h2>
+          <div class="grid2">
+            <div><label>জামাত</label><select id="att-m-class">${classOptions(classes)}</select></div>
+            <div><label>মাস</label><input type="month" id="att-month" value="${monthStr()}"></div>
+          </div>
+          <div id="att-month-list" style="margin-top:12px"><div class="spinner">লোড হচ্ছে…</div></div>
+        </section>` : ""}`);
+      if (!classes.length) return;
+      const msg = document.getElementById("att-msg");
+      const marks = {}; // student_id -> status
+      const loadDay = async () => {
+        const el = document.getElementById("att-list");
+        el.innerHTML = `<div class="spinner">লোড হচ্ছে…</div>`; msg.innerHTML = "";
+        try {
+          const r = await API.rpc("admin_attendance_day", {
+            p_token: store.admin.token,
+            p_class_id: document.getElementById("att-class").value,
+            p_date: document.getElementById("att-date").value || todayStr() });
+          Object.keys(marks).forEach((k) => delete marks[k]);
+          r.students.forEach((s) => { if (s.status) marks[s.id] = s.status; });
+          el.innerHTML = r.students.length ? r.students.map((s) => `
+            <div class="att-row" data-student="${s.id}">
+              ${s.photo_data ? `<img class="avatar" src="${esc(s.photo_data)}" alt="">` : `<div class="avatar"></div>`}
+              <div style="flex:1;min-width:130px"><span class="name-font">${esc(s.name)}</span>
+              <div class="muted" style="font-size:.85rem">আইডি: ${esc(s.student_code)}${s.roll_no ? " · রোল: " + esc(s.roll_no) : ""}</div></div>
+              <div class="seg" role="group">
+                ${["present", "absent", "leave"].map((st) =>
+                  `<button type="button" data-status="${st}" class="${marks[s.id] === st ? "on " + st : ""}" ${canMark ? "" : "disabled"}>${ATT[st]}</button>`).join("")}
+              </div>
+            </div>`).join("")
+            : `<p class="muted">এই জামাতে কোনো ছাত্র নেই।</p>`;
+          el.querySelectorAll(".att-row").forEach((row) => {
+            row.querySelectorAll("[data-status]").forEach((b) => b.onclick = () => {
+              const id = row.dataset.student, st = b.dataset.status;
+              if (marks[id] === st) delete marks[id]; else marks[id] = st;
+              row.querySelectorAll("[data-status]").forEach((x) =>
+                x.className = marks[id] === x.dataset.status ? "on " + x.dataset.status : "");
+            });
+          });
+          el.dataset.students = JSON.stringify(r.students.map((s) => s.id));
+        } catch (e) { el.innerHTML = alertBox("error", e.message); }
+      };
+      const loadMonth = async () => {
+        const el = document.getElementById("att-month-list");
+        el.innerHTML = `<div class="spinner">লোড হচ্ছে…</div>`;
+        try {
+          const r = await API.rpc("admin_attendance_month", {
+            p_token: store.admin.token,
+            p_class_id: document.getElementById("att-m-class").value,
+            p_month: document.getElementById("att-month").value || monthStr() });
+          el.innerHTML = `
+            <p class="muted">এই মাসে হাজিরা দেওয়া হয়েছে ${r.days_marked} দিন।</p>
+            ${r.students.length ? `<div class="table-scroll"><table class="list">
+              <thead><tr><th>নাম</th><th>উপস্থিত</th><th>অনুপস্থিত</th><th>ছুটি</th></tr></thead>
+              <tbody>${r.students.map((s) => `<tr>
+                <td><span class="name-font">${esc(s.name)}</span><br><span class="muted">আইডি: ${esc(s.student_code)}${s.roll_no ? " · রোল: " + esc(s.roll_no) : ""}</span></td>
+                <td>${s.present}</td><td>${s.absent}</td><td>${s.leave}</td></tr>`).join("")}</tbody>
+            </table></div>` : `<p class="muted">এই জামাতে কোনো ছাত্র নেই।</p>`}`;
+        } catch (e) { el.innerHTML = alertBox("error", e.message); }
+      };
+      document.getElementById("att-class").onchange = loadDay;
+      document.getElementById("att-date").onchange = loadDay;
+      document.getElementById("att-m-class").onchange = loadMonth;
+      document.getElementById("att-month").onchange = loadMonth;
+      if (canMark) {
+        document.getElementById("att-all").onclick = () => {
+          document.querySelectorAll(".att-row").forEach((row) => {
+            marks[row.dataset.student] = "present";
+            row.querySelectorAll("[data-status]").forEach((x) =>
+              x.className = x.dataset.status === "present" ? "on present" : "");
+          });
+        };
+        document.getElementById("att-save").onclick = async (ev) => {
+          const btn = ev.target; btn.disabled = true; btn.textContent = "সংরক্ষণ হচ্ছে…"; msg.innerHTML = "";
+          try {
+            const ids = JSON.parse(document.getElementById("att-list").dataset.students || "[]");
+            const r = await API.rpc("admin_save_attendance", {
+              p_token: store.admin.token,
+              p_class_id: document.getElementById("att-class").value,
+              p_date: document.getElementById("att-date").value || todayStr(),
+              p_marks: ids.map((id) => ({ student_id: id, status: marks[id] || "none" })) });
+            msg.innerHTML = alertBox("ok", `হাজিরা সংরক্ষণ হয়েছে (${r.saved} জনের)।`);
+            loadMonth();
+          } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+          finally { btn.disabled = false; btn.textContent = "হাজিরা সংরক্ষণ করুন"; }
+        };
+      }
+      loadDay(); loadMonth();
+    } catch (e) { adminError(e); }
+  }
+
+  // ---------- অ্যাডমিন: ফি ও রসিদ ----------
+  function receiptModal(r) {
+    const s = settings();
+    const back = document.createElement("div");
+    back.className = "modal-back";
+    back.innerHTML = `<div class="modal">
+      <div class="receipt" id="receipt-box">
+        <h2 style="text-align:center;margin:0">${esc(s.name || "মাদ্রাসা")}</h2>
+        ${s.address ? `<p class="muted" style="text-align:center;margin:2px 0">${esc(s.address)}</p>` : ""}
+        <h3 style="text-align:center;margin:10px 0">টাকা গ্রহণের রসিদ</h3>
+        <table class="list">
+          <tr><td>রসিদ নম্বর</td><td><strong>${esc(r.receipt_no)}</strong></td></tr>
+          <tr><td>তারিখ</td><td>${bnDate(r.paid_on)}</td></tr>
+          <tr><td>ছাত্রের নাম</td><td><span class="name-font">${esc(r.student_name)}</span></td></tr>
+          <tr><td>আইডি নম্বর</td><td>${esc(r.student_code)}</td></tr>
+          ${r.class_name ? `<tr><td>জামাত</td><td>${esc(r.class_name)}</td></tr>` : ""}
+          <tr><td>খাত</td><td>${esc(r.title)}</td></tr>
+          <tr><td>পরিমাণ</td><td><strong>${taka(r.amount)}</strong> (${METHOD[r.method] || r.method})</td></tr>
+          <tr><td>মোট নির্ধারিত</td><td>${taka(r.total_due)}</td></tr>
+          <tr><td>মোট পরিশোধ</td><td>${taka(r.total_paid)}</td></tr>
+          <tr><td>বকেয়া</td><td><strong>${taka(r.balance)}</strong></td></tr>
+        </table>
+        <p class="muted" style="margin-top:14px">গ্রহণকারী: __________________</p>
+      </div>
+      <div class="btn-row">
+        <button class="btn" id="rc-print">রসিদ ছাপুন</button>
+        <button class="btn plain" id="rc-close">বন্ধ করুন</button>
+      </div></div>`;
+    document.body.appendChild(back);
+    back.querySelector("#rc-close").onclick = () => back.remove();
+    back.querySelector("#rc-print").onclick = () => {
+      const w = window.open("", "_blank");
+      if (!w) { alert("ছাপার জানালা খুলছে না। ব্রাউজারে পপ-আপ অনুমতি দিন।"); return; }
+      w.document.write(`<!DOCTYPE html><html lang="bn"><head><meta charset="utf-8">
+        <title>রসিদ ${esc(r.receipt_no)}</title>
+        <style>body{font-family:sans-serif;max-width:480px;margin:24px auto;padding:0 16px;color:#1c2420}
+        table{width:100%;border-collapse:collapse}td{padding:8px;border-bottom:1px solid #ddd;text-align:left}
+        h2,h3{text-align:center}.muted{color:#5c6a62;text-align:center}</style></head>
+        <body>${back.querySelector("#receipt-box").innerHTML}
+        <script>window.onload=function(){window.print()}<\/script></body></html>`);
+      w.document.close();
+    };
+  }
+
+  async function pageAdminFees() {
+    if (!adminGuard()) return;
+    if (!moduleOn("fees")) { location.hash = "#/admin/students"; return; }
+    if (!["muhtamim", "accountant"].includes(store.admin.role)) {
+      adminShell("fees", `<section class="card">${alertBox("error", "ফি দেখার অনুমতি শুধু মুহতামিম ও হিসাবরক্ষকের আছে।")}</section>`);
+      return;
+    }
+    adminShell("fees", `<div class="spinner">লোড হচ্ছে…</div>`);
+    try {
+      const [classes, students] = await Promise.all([
+        API.rpc("admin_list_classes", { p_token: store.admin.token }),
+        API.rpc("admin_list_students", { p_token: store.admin.token, p_search: "" }),
+      ]);
+      const activeStudents = students.filter((s) => s.is_active !== false);
+      const studentOptions = (sel) => `<option value="">— ছাত্র বেছে নিন —</option>` +
+        activeStudents.map((s) => `<option value="${s.id}" ${s.id === sel ? "selected" : ""}>${esc(s.name)} (${esc(s.student_code)}${s.class_name ? " · " + esc(s.class_name) : ""})</option>`).join("");
+      adminShell("fees", `
+        <section class="card"><h2>ফি পরিশোধ নিন</h2>
+          <div id="pay-msg"></div>
+          <form id="pay-form">
+            <label>ছাত্র</label>
+            <input id="pay-search" placeholder="নাম / আইডি লিখে খুঁজুন…">
+            <select name="student_id" id="pay-student" required style="margin-top:8px">${studentOptions()}</select>
+            <div class="grid2">
+              <div><label>খাত</label><input name="title" id="pay-title" required placeholder="যেমন: মাসিক বেতন" list="fee-titles">
+                <datalist id="fee-titles"></datalist></div>
+              <div><label>পরিমাণ (টাকা)</label><input name="amount" type="number" min="1" step="any" required inputmode="decimal"></div>
+              <div><label>তারিখ</label><input name="paid_on" type="date" value="${todayStr()}"></div>
+              <div><label>মাধ্যম</label><select name="method">
+                <option value="cash">নগদ</option><option value="bkash">বিকাশ</option><option value="bank">ব্যাংক</option>
+              </select></div>
+            </div>
+            <div id="pay-due" class="muted" style="margin-top:8px"></div>
+            <div class="btn-row"><button class="btn" type="submit">টাকা গ্রহণ করে রসিদ দিন</button></div>
+          </form>
+        </section>
+
+        <section class="card"><h2>বকেয়া তালিকা</h2>
+          <div id="dues-msg"></div>
+          <label>জামাত</label>
+          <select id="dues-class">${classOptions(classes, "", "সব জামাত")}</select>
+          <div id="dues-list" style="margin-top:12px"><div class="spinner">লোড হচ্ছে…</div></div>
+        </section>
+
+        <section class="card"><h2>ছাত্রের ফি হিসাব</h2>
+          <label>ছাত্র</label>
+          <select id="hist-student">${studentOptions()}</select>
+          <div id="hist-box" style="margin-top:12px"><p class="muted">ছাত্র বেছে নিলে তার হিসাব দেখাবে।</p></div>
+        </section>
+
+        <section class="card"><h2>ফি খাত (জামাতভিত্তিক)</h2>
+          <p class="muted">প্রতিটা জামাতের জন্য খাত বানান। "সব জামাত" খাত সবার হিসাবে যোগ হবে।
+          বকেয়া = মোট নির্ধারিত − মোট পরিশোধ।</p>
+          <div id="fee-msg"></div>
+          <div id="fee-list"><div class="spinner">লোড হচ্ছে…</div></div>
+          <form id="fee-form"><div class="grid2">
+            <div><label>জামাত</label><select name="class_id">${classOptions(classes, "", "সব জামাত")}</select></div>
+            <div><label>খাতের নাম</label><input name="title" required placeholder="যেমন: মাসিক বেতন"></div>
+            <div><label>পরিমাণ (টাকা)</label><input name="amount" type="number" min="0" step="any" required inputmode="decimal"></div>
+          </div><div class="btn-row"><button class="btn" type="submit">খাত যোগ করুন</button></div></form>
+        </section>`);
+
+      // --- ফি খাত ---
+      const feeMsg = document.getElementById("fee-msg");
+      const loadFees = async () => {
+        const el = document.getElementById("fee-list");
+        try {
+          const fees = await API.rpc("admin_list_class_fees", { p_token: store.admin.token, p_class_id: null });
+          document.getElementById("fee-titles").innerHTML =
+            [...new Set(fees.map((f) => f.title))].map((t) => `<option value="${esc(t)}">`).join("");
+          el.innerHTML = fees.length ? `<div class="table-scroll"><table class="list">
+            <thead><tr><th>জামাত</th><th>খাত</th><th>পরিমাণ</th><th></th></tr></thead>
+            <tbody>${fees.map((f) => `<tr><td>${esc(f.class_name)}</td><td>${esc(f.title)}</td>
+              <td>${taka(f.amount)}</td>
+              <td style="white-space:nowrap"><button class="btn plain small" data-fee-edit="${f.id}">সম্পাদনা</button>
+              <button class="btn danger small" data-fee-del="${f.id}">মুছুন</button></td></tr>`).join("")}</tbody>
+            </table></div>` : `<p class="muted">এখনো কোনো ফি খাত বানানো হয়নি।</p>`;
+          el.querySelectorAll("[data-fee-edit]").forEach((b) => b.onclick = async () => {
+            const f = fees.find((x) => x.id === b.dataset.feeEdit);
+            const title = prompt("খাতের নাম:", f.title); if (title === null) return;
+            const amount = prompt("পরিমাণ (টাকা):", f.amount); if (amount === null) return;
+            try {
+              await API.rpc("admin_save_class_fee", { p_token: store.admin.token,
+                p: { id: f.id, class_id: f.class_id, title, amount } });
+              feeMsg.innerHTML = alertBox("ok", "খাত হালনাগাদ হয়েছে।");
+              loadFees(); loadDues();
+            } catch (e) { feeMsg.innerHTML = alertBox("error", e.message); }
+          });
+          el.querySelectorAll("[data-fee-del]").forEach((b) => b.onclick = async () => {
+            if (!confirm("খাতটা মুছে ফেলবেন? সবার বকেয়া হিসাব বদলে যাবে।")) return;
+            try {
+              await API.rpc("admin_delete_class_fee", { p_token: store.admin.token, p_id: b.dataset.feeDel });
+              loadFees(); loadDues();
+            } catch (e) { feeMsg.innerHTML = alertBox("error", e.message); }
+          });
+        } catch (e) { el.innerHTML = alertBox("error", e.message); }
+      };
+      document.getElementById("fee-form").onsubmit = async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target);
+        const btn = ev.target.querySelector("button[type=submit]");
+        btn.disabled = true;
+        try {
+          await API.rpc("admin_save_class_fee", { p_token: store.admin.token, p: {
+            class_id: fd.get("class_id") || null, title: fd.get("title"), amount: fd.get("amount") } });
+          ev.target.reset();
+          feeMsg.innerHTML = alertBox("ok", "খাত যোগ হয়েছে।");
+          loadFees(); loadDues();
+        } catch (e) { feeMsg.innerHTML = alertBox("error", e.message); }
+        finally { btn.disabled = false; }
+      };
+
+      // --- বকেয়া ---
+      const loadDues = async () => {
+        const el = document.getElementById("dues-list");
+        el.innerHTML = `<div class="spinner">লোড হচ্ছে…</div>`;
+        try {
+          const rows = await API.rpc("admin_fee_dues", {
+            p_token: store.admin.token,
+            p_class_id: document.getElementById("dues-class").value || null });
+          const due = rows.filter((r) => Number(r.balance) > 0);
+          const totalBalance = due.reduce((a, r) => a + Number(r.balance), 0);
+          el.innerHTML = `
+            <div class="stat-grid">
+              <div class="stat"><strong>${rows.length}</strong><span>মোট ছাত্র</span></div>
+              <div class="stat"><strong>${due.length}</strong><span>বকেয়া আছে</span></div>
+              <div class="stat"><strong>${taka(totalBalance)}</strong><span>মোট বকেয়া</span></div>
+            </div>
+            ${due.length ? `<div class="table-scroll" style="margin-top:10px"><table class="list">
+              <thead><tr><th>নাম</th><th>জামাত</th><th>নির্ধারিত</th><th>পরিশোধ</th><th>বকেয়া</th></tr></thead>
+              <tbody>${due.map((r) => `<tr>
+                <td><span class="name-font">${esc(r.name)}</span><br><span class="muted">${esc(r.student_code)} · ${esc(r.guardian_mobile)}</span></td>
+                <td>${esc(r.class_name || "—")}</td><td>${taka(r.total_due)}</td>
+                <td>${taka(r.total_paid)}</td><td><strong>${taka(r.balance)}</strong></td></tr>`).join("")}</tbody>
+            </table></div>` : `<p class="muted" style="margin-top:10px">কারো বকেয়া নেই। আলহামদুলিল্লাহ।</p>`}`;
+        } catch (e) { el.innerHTML = alertBox("error", e.message); }
+      };
+      document.getElementById("dues-class").onchange = loadDues;
+
+      // --- ছাত্রের হিসাব ---
+      const loadHistory = async () => {
+        const id = document.getElementById("hist-student").value;
+        const el = document.getElementById("hist-box");
+        if (!id) { el.innerHTML = `<p class="muted">ছাত্র বেছে নিলে তার হিসাব দেখাবে।</p>`; return; }
+        el.innerHTML = `<div class="spinner">লোড হচ্ছে…</div>`;
+        try {
+          const r = await API.rpc("admin_student_fees", { p_token: store.admin.token, p_student_id: id });
+          el.innerHTML = `
+            <div class="stat-grid">
+              <div class="stat"><strong>${taka(r.total_due)}</strong><span>মোট নির্ধারিত</span></div>
+              <div class="stat"><strong>${taka(r.total_paid)}</strong><span>পরিশোধ হয়েছে</span></div>
+              <div class="stat"><strong>${taka(r.balance)}</strong><span>বকেয়া</span></div>
+            </div>
+            ${r.payments.length ? `<div class="table-scroll" style="margin-top:10px"><table class="list">
+              <thead><tr><th>তারিখ</th><th>খাত</th><th>পরিমাণ</th><th>রসিদ</th><th></th></tr></thead>
+              <tbody>${r.payments.map((p) => `<tr><td>${bnDate(p.paid_on)}</td>
+                <td>${esc(p.title)}<br><span class="muted">${METHOD[p.method] || p.method}</span></td>
+                <td>${taka(p.amount)}</td><td>${esc(p.receipt_no || "—")}</td>
+                <td>${store.admin.role === "muhtamim" ? `<button class="btn danger small" data-pay-del="${p.id}">মুছুন</button>` : ""}</td></tr>`).join("")}</tbody>
+            </table></div>` : `<p class="muted" style="margin-top:10px">এখনো কোনো পরিশোধ হয়নি।</p>`}`;
+          el.querySelectorAll("[data-pay-del]").forEach((b) => b.onclick = async () => {
+            if (!confirm("এই পরিশোধটা মুছে ফেলবেন? বকেয়া আবার বেড়ে যাবে।")) return;
+            try {
+              await API.rpc("admin_delete_fee_payment", { p_token: store.admin.token, p_id: b.dataset.payDel });
+              loadHistory(); loadDues();
+            } catch (e) { el.innerHTML = alertBox("error", e.message); }
+          });
+        } catch (e) { el.innerHTML = alertBox("error", e.message); }
+      };
+      document.getElementById("hist-student").onchange = loadHistory;
+
+      // --- পরিশোধ নেওয়া ---
+      const payStudent = document.getElementById("pay-student");
+      document.getElementById("pay-search").oninput = (e) => {
+        const q = e.target.value.trim().toLowerCase();
+        [...payStudent.options].forEach((o) => {
+          o.hidden = q !== "" && o.value !== "" && !o.text.toLowerCase().includes(q);
+        });
+      };
+      payStudent.onchange = async () => {
+        const el = document.getElementById("pay-due");
+        if (!payStudent.value) { el.textContent = ""; return; }
+        el.textContent = "হিসাব দেখা হচ্ছে…";
+        try {
+          const r = await API.rpc("admin_student_fees", { p_token: store.admin.token, p_student_id: payStudent.value });
+          el.innerHTML = `মোট নির্ধারিত: <strong>${taka(r.total_due)}</strong> · পরিশোধ: <strong>${taka(r.total_paid)}</strong> · বকেয়া: <strong>${taka(r.balance)}</strong>`;
+        } catch (e) { el.innerHTML = alertBox("error", e.message); }
+      };
+      document.getElementById("pay-form").onsubmit = async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target);
+        const btn = ev.target.querySelector("button[type=submit]");
+        const msg = document.getElementById("pay-msg");
+        btn.disabled = true; btn.textContent = "গ্রহণ হচ্ছে…"; msg.innerHTML = "";
+        try {
+          const r = await API.rpc("admin_record_fee_payment", { p_token: store.admin.token, p: {
+            student_id: fd.get("student_id"), title: fd.get("title"),
+            amount: fd.get("amount"), paid_on: fd.get("paid_on") || null,
+            method: fd.get("method") } });
+          msg.innerHTML = alertBox("ok", `টাকা গ্রহণ হয়েছে। রসিদ নম্বর: ${r.receipt_no} · বকেয়া এখন ${taka(r.balance)}।`);
+          receiptModal(r);
+          ev.target.querySelector("[name=amount]").value = "";
+          payStudent.onchange(); loadDues();
+          if (document.getElementById("hist-student").value === fd.get("student_id")) loadHistory();
+        } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+        finally { btn.disabled = false; btn.textContent = "টাকা গ্রহণ করে রসিদ দিন"; }
+      };
+
+      loadFees(); loadDues();
+    } catch (e) { adminError(e); }
+  }
+
+  // ---------- অ্যাডমিন: দাতা ও অনুদান ----------
+  function donationReceiptModal(r) {
+    const s = settings();
+    const back = document.createElement("div");
+    back.className = "modal-back";
+    back.innerHTML = `<div class="modal">
+      <div class="receipt" id="don-receipt-box">
+        <h2 style="text-align:center;margin:0">${esc(s.name || "মাদ্রাসা")}</h2>
+        ${s.address ? `<p class="muted" style="text-align:center;margin:2px 0">${esc(s.address)}</p>` : ""}
+        <h3 style="text-align:center;margin:10px 0">অনুদান গ্রহণের রসিদ</h3>
+        <table class="list">
+          <tr><td>রসিদ নম্বর</td><td><strong>${esc(r.receipt_no)}</strong></td></tr>
+          <tr><td>তারিখ</td><td>${bnDate(r.donated_on)}</td></tr>
+          <tr><td>দাতার নাম</td><td><span class="name-font">${esc(r.donor_name)}</span></td></tr>
+          ${r.donor_mobile ? `<tr><td>মোবাইল</td><td>${esc(r.donor_mobile)}</td></tr>` : ""}
+          <tr><td>খাত</td><td><strong>${FUND[r.fund] || r.fund}</strong></td></tr>
+          <tr><td>পরিমাণ</td><td><strong>${taka(r.amount)}</strong> (${METHOD[r.method] || r.method})</td></tr>
+          ${r.note ? `<tr><td>নোট</td><td>${esc(r.note)}</td></tr>` : ""}
+        </table>
+        <p class="muted" style="margin-top:14px">আল্লাহ আপনার দান কবুল করুন। আমীন।</p>
+        <p class="muted">গ্রহণকারী: __________________</p>
+      </div>
+      <div class="btn-row">
+        <button class="btn" id="drc-print">রসিদ ছাপুন</button>
+        <button class="btn plain" id="drc-close">বন্ধ করুন</button>
+      </div></div>`;
+    document.body.appendChild(back);
+    back.querySelector("#drc-close").onclick = () => back.remove();
+    back.querySelector("#drc-print").onclick = () => {
+      const w = window.open("", "_blank");
+      if (!w) { alert("ছাপার জানালা খুলছে না। ব্রাউজারে পপ-আপ অনুমতি দিন।"); return; }
+      w.document.write(`<!DOCTYPE html><html lang="bn"><head><meta charset="utf-8">
+        <title>রসিদ ${esc(r.receipt_no)}</title>
+        <style>body{font-family:sans-serif;max-width:480px;margin:24px auto;padding:0 16px;color:#1c2420}
+        table{width:100%;border-collapse:collapse}td{padding:8px;border-bottom:1px solid #ddd;text-align:left}
+        h2,h3{text-align:center}.muted{color:#5c6a62;text-align:center}</style></head>
+        <body>${back.querySelector("#don-receipt-box").innerHTML}
+        <script>window.onload=function(){window.print()}<\/script></body></html>`);
+      w.document.close();
+    };
+  }
+
+  function donorModal(donor, onDone) {
+    const isNew = !donor; donor = donor || {};
+    const back = document.createElement("div");
+    back.className = "modal-back";
+    back.innerHTML = `<div class="modal"><h2>${isNew ? "নতুন দাতা / শুভাকাঙ্ক্ষী" : "দাতার তথ্য সম্পাদনা"}</h2>
+      <div id="dm-msg"></div><form id="dm-form">
+      <label>নাম *</label><input name="name" required value="${esc(donor.name || "")}">
+      <div class="grid2">
+        <div><label>মোবাইল</label><input name="mobile" inputmode="tel" value="${esc(donor.mobile || "")}" placeholder="01XXXXXXXXX"></div>
+        <div><label>ঠিকানা</label><input name="address" value="${esc(donor.address || "")}"></div>
+      </div>
+      <div class="btn-row"><button class="btn" type="submit">সংরক্ষণ করুন</button>
+      <button class="btn plain" type="button" id="dm-cancel">বাতিল</button></div>
+      </form></div>`;
+    document.body.appendChild(back);
+    back.querySelector("#dm-cancel").onclick = () => back.remove();
+    back.querySelector("#dm-form").onsubmit = async (ev) => {
+      ev.preventDefault();
+      const btn = ev.target.querySelector("button[type=submit]");
+      btn.disabled = true; btn.textContent = "সংরক্ষণ হচ্ছে…";
+      const fd = new FormData(ev.target);
+      try {
+        await API.rpc("admin_save_donor", { p_token: store.admin.token, p: {
+          id: donor.id || null, name: fd.get("name"),
+          mobile: fd.get("mobile"), address: fd.get("address") } });
+        back.remove(); onDone();
+      } catch (e) {
+        back.querySelector("#dm-msg").innerHTML = alertBox("error", e.message);
+        btn.disabled = false; btn.textContent = "সংরক্ষণ করুন";
+      }
+    };
+  }
+
+  async function pageAdminDonors() {
+    if (!adminGuard()) return;
+    if (!moduleOn("donors")) { location.hash = "#/admin/students"; return; }
+    if (!["muhtamim", "accountant"].includes(store.admin.role)) {
+      adminShell("donors", `<section class="card">${alertBox("error", "দাতা ও অনুদানের হিসাব দেখার অনুমতি শুধু মুহতামিম ও হিসাবরক্ষকের আছে।")}</section>`);
+      return;
+    }
+    adminShell("donors", `<div class="spinner">লোড হচ্ছে…</div>`);
+    try {
+      let donors = await API.rpc("admin_list_donors", { p_token: store.admin.token, p_search: "" });
+      const donorOptions = () => `<option value="">— তালিকার বাইরে / সরাসরি নাম লিখুন —</option>` +
+        donors.map((d) => `<option value="${d.id}">${esc(d.name)}${d.mobile ? " (" + esc(d.mobile) + ")" : ""}</option>`).join("");
+      adminShell("donors", `
+        <section class="card"><h2>অনুদান গ্রহণ করুন</h2>
+          <p class="muted">যাকাতের টাকা আলাদা হিসাবে থাকে — সাধারণ হিসাবের সঙ্গে কখনো মেশে না।
+          খাত ঠিকমতো বেছে নিন।</p>
+          <div id="don-msg"></div>
+          <form id="don-form">
+            <label>দাতা (তালিকা থেকে)</label>
+            <select name="donor_id" id="don-donor">${donorOptions()}</select>
+            <label>অথবা সরাসরি নাম (তালিকায় না থাকলে; খালি রাখলে নাম প্রকাশে অনিচ্ছুক)</label>
+            <input name="donor_name" id="don-name" placeholder="দাতার নাম">
+            <div class="grid2">
+              <div><label>খাত *</label><select name="fund" required>
+                <option value="general">সাধারণ অনুদান</option>
+                <option value="zakat">যাকাত</option>
+                <option value="sadaqah">সদকা</option>
+                <option value="lillah">লিল্লাহ</option>
+              </select></div>
+              <div><label>পরিমাণ (টাকা) *</label><input name="amount" type="number" min="1" step="any" required inputmode="decimal"></div>
+              <div><label>তারিখ</label><input name="donated_on" type="date" value="${todayStr()}"></div>
+              <div><label>মাধ্যম</label><select name="method">
+                <option value="cash">নগদ</option><option value="bkash">বিকাশ</option><option value="bank">ব্যাংক</option>
+              </select></div>
+            </div>
+            <label>নোট (থাকলে)</label><input name="note">
+            <div class="btn-row"><button class="btn" type="submit">অনুদান গ্রহণ করে রসিদ দিন</button></div>
+          </form>
+        </section>
+
+        <section class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+            <h2 style="margin:0">দাতা / শুভাকাঙ্ক্ষী (<span id="donor-count">${donors.length}</span>)</h2>
+            <button class="btn" id="add-donor">+ নতুন দাতা</button>
+          </div>
+          <label>খুঁজুন (নাম / মোবাইল)</label>
+          <input id="donor-search" placeholder="লিখুন…">
+          <div id="donor-msg"></div>
+          <div class="table-scroll" style="margin-top:12px"><table class="list">
+            <thead><tr><th>নাম</th><th>মোট অনুদান</th><th>এর মধ্যে যাকাত</th><th>শেষ অনুদান</th><th></th></tr></thead>
+            <tbody id="donor-body"></tbody></table></div>
+        </section>
+
+        <section class="card"><h2>অনুদানের তালিকা</h2>
+          <div class="grid2">
+            <div><label>মাস</label><input type="month" id="don-month" value="${monthStr()}"></div>
+            <div><label>খাত</label><select id="don-fund">
+              <option value="">সব খাত</option><option value="zakat">যাকাত</option>
+              <option value="sadaqah">সদকা</option><option value="lillah">লিল্লাহ</option>
+              <option value="general">সাধারণ</option></select></div>
+          </div>
+          <div class="btn-row"><button class="btn plain small" id="don-all">সব সময়ের অনুদান দেখুন</button></div>
+          <div id="don-list" style="margin-top:12px"><div class="spinner">লোড হচ্ছে…</div></div>
+        </section>
+
+        ${moduleOn("reports") ? `<section class="card"><h2>অনুদান রিপোর্ট (খাত অনুযায়ী আলাদা)</h2>
+          <label>বছর</label>
+          <input type="number" id="don-year" value="${new Date().getFullYear()}" min="2000" max="2100" style="max-width:160px">
+          <div id="don-report" style="margin-top:12px"><div class="spinner">লোড হচ্ছে…</div></div>
+        </section>` : ""}`);
+
+      const renderDonors = (list) => {
+        document.getElementById("donor-count").textContent = list.length;
+        const body = document.getElementById("donor-body");
+        body.innerHTML = list.length ? list.map((d) => `<tr>
+          <td><span class="name-font">${esc(d.name)}</span>
+            <br><span class="muted">${esc(d.mobile || "")}${d.address ? " · " + esc(d.address) : ""}</span></td>
+          <td>${taka(d.total)}<br><span class="muted">${d.donation_count} বার</span></td>
+          <td>${Number(d.zakat_total) > 0 ? taka(d.zakat_total) : "—"}</td>
+          <td>${d.last_on ? bnDate(d.last_on) : "—"}</td>
+          <td style="white-space:nowrap"><button class="btn plain small" data-donor-edit="${d.id}">সম্পাদনা</button>
+          ${store.admin.role === "muhtamim" ? `<button class="btn danger small" data-donor-del="${d.id}">মুছুন</button>` : ""}</td></tr>`).join("")
+          : `<tr><td colspan="5" class="muted">কোনো দাতা নেই।</td></tr>`;
+        body.querySelectorAll("[data-donor-edit]").forEach((b) => b.onclick = () =>
+          donorModal(donors.find((x) => x.id === b.dataset.donorEdit), reloadDonors));
+        body.querySelectorAll("[data-donor-del]").forEach((b) => b.onclick = async () => {
+          const d = donors.find((x) => x.id === b.dataset.donorDel);
+          if (!confirm(`"${d.name}"-কে দাতা তালিকা থেকে মুছে ফেলবেন? আগের অনুদানের রেকর্ড মুছবে না।`)) return;
+          try {
+            await API.rpc("admin_delete_donor", { p_token: store.admin.token, p_id: d.id });
+            reloadDonors();
+          } catch (e) { document.getElementById("donor-msg").innerHTML = alertBox("error", e.message); }
+        });
+      };
+      const reloadDonors = async () => {
+        donors = await API.rpc("admin_list_donors", { p_token: store.admin.token, p_search: "" });
+        document.getElementById("don-donor").innerHTML = donorOptions();
+        renderDonors(donors);
+      };
+      renderDonors(donors);
+      document.getElementById("add-donor").onclick = () => donorModal(null, reloadDonors);
+      let searchTimer;
+      document.getElementById("donor-search").oninput = (e) => {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(async () => {
+          try {
+            renderDonors(await API.rpc("admin_list_donors",
+              { p_token: store.admin.token, p_search: e.target.value.trim() }));
+          } catch (err) { document.getElementById("donor-msg").innerHTML = alertBox("error", err.message); }
+        }, 350);
+      };
+      document.getElementById("don-donor").onchange = (e) => {
+        document.getElementById("don-name").disabled = Boolean(e.target.value);
+      };
+
+      const loadDonations = async () => {
+        const el = document.getElementById("don-list");
+        el.innerHTML = `<div class="spinner">লোড হচ্ছে…</div>`;
+        try {
+          const rows = await API.rpc("admin_list_donations", {
+            p_token: store.admin.token,
+            p_month: document.getElementById("don-month").value || "",
+            p_fund: document.getElementById("don-fund").value });
+          const byFund = {};
+          rows.forEach((r) => { byFund[r.fund] = (byFund[r.fund] || 0) + Number(r.amount); });
+          el.innerHTML = `
+            ${rows.length ? `<p class="muted">${rows.length}টি অনুদান ·
+              ${Object.keys(FUND).filter((f) => byFund[f]).map((f) =>
+                `${FUND[f]}: <strong>${taka(byFund[f])}</strong>`).join(" · ")}</p>
+            <div class="table-scroll"><table class="list">
+              <thead><tr><th>তারিখ</th><th>দাতা</th><th>খাত</th><th>পরিমাণ</th><th>রসিদ</th><th></th></tr></thead>
+              <tbody>${rows.map((r) => `<tr>
+                <td>${bnDate(r.donated_on)}</td>
+                <td><span class="name-font">${esc(r.donor_name)}</span>
+                  ${r.note ? `<br><span class="muted">${esc(r.note)}</span>` : ""}</td>
+                <td><span class="badge fund-${r.fund}">${FUND[r.fund] || r.fund}</span></td>
+                <td>${taka(r.amount)}<br><span class="muted">${METHOD[r.method] || r.method}</span></td>
+                <td>${esc(r.receipt_no || "—")}</td>
+                <td>${store.admin.role === "muhtamim" ? `<button class="btn danger small" data-don-del="${r.id}">মুছুন</button>` : ""}</td>
+              </tr>`).join("")}</tbody></table></div>`
+            : `<p class="muted">এই সময়ে কোনো অনুদান নেই।</p>`}`;
+          el.querySelectorAll("[data-don-del]").forEach((b) => b.onclick = async () => {
+            if (!confirm("এই অনুদানটা মুছে ফেলবেন? হিসাব থেকে বাদ যাবে।")) return;
+            try {
+              await API.rpc("admin_delete_donation", { p_token: store.admin.token, p_id: b.dataset.donDel });
+              loadDonations(); reloadDonors(); loadReport();
+            } catch (e) { el.innerHTML = alertBox("error", e.message); }
+          });
+        } catch (e) { el.innerHTML = alertBox("error", e.message); }
+      };
+      document.getElementById("don-month").onchange = loadDonations;
+      document.getElementById("don-fund").onchange = loadDonations;
+      document.getElementById("don-all").onclick = () => {
+        document.getElementById("don-month").value = ""; loadDonations();
+      };
+
+      const loadReport = async () => {
+        const el = document.getElementById("don-report");
+        if (!el) return;
+        el.innerHTML = `<div class="spinner">লোড হচ্ছে…</div>`;
+        try {
+          const year = Number(document.getElementById("don-year").value) || new Date().getFullYear();
+          const r = await API.rpc("admin_donation_report", { p_token: store.admin.token, p_year: year });
+          el.innerHTML = `<div class="table-scroll"><table class="list">
+            <thead><tr><th>মাস</th><th>যাকাত</th><th>সদকা</th><th>লিল্লাহ</th><th>সাধারণ</th></tr></thead>
+            <tbody>
+            ${r.months.map((m) => `<tr><td>${MONTH_BN[m.month - 1]}</td>
+              <td>${Number(m.zakat) ? taka(m.zakat) : "—"}</td>
+              <td>${Number(m.sadaqah) ? taka(m.sadaqah) : "—"}</td>
+              <td>${Number(m.lillah) ? taka(m.lillah) : "—"}</td>
+              <td>${Number(m.general) ? taka(m.general) : "—"}</td></tr>`).join("")}
+            <tr class="total-row"><td>বছরের মোট (${r.totals.count}টি)</td>
+              <td>${taka(r.totals.zakat)}</td><td>${taka(r.totals.sadaqah)}</td>
+              <td>${taka(r.totals.lillah)}</td><td>${taka(r.totals.general)}</td></tr>
+            </tbody></table></div>
+            <p class="muted">যাকাত আলাদা কলামে রাখা হয়েছে — অন্য খাতের সঙ্গে যোগ করা হয়নি।</p>`;
+        } catch (e) { el.innerHTML = alertBox("error", e.message); }
+      };
+      if (moduleOn("reports")) {
+        document.getElementById("don-year").onchange = loadReport;
+        loadReport();
+      }
+
+      document.getElementById("don-form").onsubmit = async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target);
+        const btn = ev.target.querySelector("button[type=submit]");
+        const msg = document.getElementById("don-msg");
+        btn.disabled = true; btn.textContent = "গ্রহণ হচ্ছে…"; msg.innerHTML = "";
+        try {
+          const r = await API.rpc("admin_record_donation", { p_token: store.admin.token, p: {
+            donor_id: fd.get("donor_id") || null, donor_name: fd.get("donor_name") || "",
+            fund: fd.get("fund"), amount: fd.get("amount"),
+            donated_on: fd.get("donated_on") || null, method: fd.get("method"),
+            note: fd.get("note") || "" } });
+          msg.innerHTML = alertBox("ok",
+            `অনুদান গ্রহণ হয়েছে। রসিদ নম্বর: ${r.receipt_no} · খাত: ${FUND[r.fund]} · ${taka(r.amount)}।`);
+          donationReceiptModal(r);
+          ev.target.querySelector("[name=amount]").value = "";
+          ev.target.querySelector("[name=note]").value = "";
+          loadDonations(); reloadDonors(); loadReport();
+        } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+        finally { btn.disabled = false; btn.textContent = "অনুদান গ্রহণ করে রসিদ দিন"; }
+      };
+
+      loadDonations();
+    } catch (e) { adminError(e); }
+  }
+
+  // ---------- অ্যাডমিন: আয়-ব্যয় ----------
+  async function pageAdminAccounts() {
+    if (!adminGuard()) return;
+    if (!moduleOn("accounts")) { location.hash = "#/admin/students"; return; }
+    if (!["muhtamim", "accountant"].includes(store.admin.role)) {
+      adminShell("accounts", `<section class="card">${alertBox("error", "আয়-ব্যয়ের হিসাব দেখার অনুমতি শুধু মুহতামিম ও হিসাবরক্ষকের আছে।")}</section>`);
+      return;
+    }
+    adminShell("accounts", `<div class="spinner">লোড হচ্ছে…</div>`);
+    try {
+      let cats = { income: [], expense: [] };
+      const loadCats = async () => {
+        const [inc, exp] = await Promise.all([
+          API.rpc("admin_list_categories", { p_token: store.admin.token, p_kind: "income" }),
+          API.rpc("admin_list_categories", { p_token: store.admin.token, p_kind: "expense" }),
+        ]);
+        cats = { income: inc, expense: exp };
+      };
+      await loadCats();
+      adminShell("accounts", `
+        <section class="card"><h2>নগদ ব্যালান্স</h2>
+          <div id="acc-summary"><div class="spinner">লোড হচ্ছে…</div></div>
+          <p class="muted">সাধারণ ব্যালান্স = শুরুর ব্যালান্স + ফি + যাকাত ছাড়া অনুদান + ম্যানুয়াল আয় − সাধারণ ব্যয়।
+          যাকাতের ব্যালান্স সম্পূর্ণ আলাদা।
+          ${store.admin.role === "muhtamim" ? `শুরুর ব্যালান্স বদলাতে <a href="#/admin/settings">সেটিংসে যান</a>।` : ""}</p>
+        </section>
+
+        <section class="card"><h2 id="led-form-title">আয় / ব্যয় লিখুন</h2>
+          <p class="muted">এখানে শুধু হাতে লেখা আয়-ব্যয় লিখুন। ফি পরিশোধ, অনুদান ও শিক্ষক বেতন এখানে আবার লিখবেন না —
+          রিপোর্টে সেগুলো আলাদা লাইনে নিজে থেকে যোগ হয়, নইলে দ্বিগুণ গণনা হবে।</p>
+          <div id="led-msg"></div>
+          <form id="led-form">
+            <input type="hidden" name="id">
+            <div class="grid2">
+              <div><label>ধরন *</label><select name="kind" id="led-kind">
+                <option value="expense">ব্যয়</option><option value="income">আয়</option>
+              </select></div>
+              <div><label>ক্যাটাগরি</label><select name="category_id" id="led-cat"></select></div>
+              <div><label>বিবরণ *</label><input name="title" required placeholder="যেমন: বাজার খরচ"></div>
+              <div><label>পরিমাণ (টাকা) *</label><input name="amount" type="number" min="1" step="any" required inputmode="decimal"></div>
+              <div><label>তারিখ</label><input name="entry_date" type="date" value="${todayStr()}"></div>
+              <div id="led-fund-wrap"><label>তহবিল</label><select name="fund" id="led-fund">
+                <option value="general">সাধারণ তহবিল</option>
+                <option value="zakat">যাকাত তহবিল থেকে</option>
+              </select></div>
+            </div>
+            <label>নোট (থাকলে)</label><input name="note">
+            <div class="btn-row"><button class="btn" type="submit" id="led-submit">সংরক্ষণ করুন</button>
+            <button class="btn plain" type="button" id="led-cancel" style="display:none">সম্পাদনা বাতিল</button></div>
+          </form>
+        </section>
+
+        <section class="card"><h2>মাসের এন্ট্রি</h2>
+          <label>মাস</label>
+          <input type="month" id="acc-month" value="${monthStr()}" style="max-width:220px">
+          <div id="led-list" style="margin-top:12px"><div class="spinner">লোড হচ্ছে…</div></div>
+        </section>
+
+        ${moduleOn("reports") ? `<section class="card"><h2>মাসিক আয়-ব্যয় রিপোর্ট</h2>
+          <div id="acc-report"><div class="spinner">লোড হচ্ছে…</div></div>
+        </section>` : ""}
+
+        <section class="card"><h2>ক্যাটাগরি</h2>
+          <p class="muted">নিজের মতো করে ক্যাটাগরি বানান — যেভাবে বানাবেন, সেই ক্রমেই থাকবে।</p>
+          <div id="cat-msg"></div>
+          <div class="grid2">
+            <div><h3>আয়ের ক্যাটাগরি</h3><div id="cat-income"></div>
+              <form class="cat-form" data-kind="income">
+                <label>নতুন আয়ের ক্যাটাগরি</label>
+                <input name="name" required placeholder="যেমন: দোকান ভাড়া">
+                <div class="btn-row"><button class="btn small" type="submit">যোগ করুন</button></div>
+              </form></div>
+            <div><h3>ব্যয়ের ক্যাটাগরি</h3><div id="cat-expense"></div>
+              <form class="cat-form" data-kind="expense">
+                <label>নতুন ব্যয়ের ক্যাটাগরি</label>
+                <input name="name" required placeholder="যেমন: বেতন">
+                <div class="btn-row"><button class="btn small" type="submit">যোগ করুন</button></div>
+              </form></div>
+          </div>
+        </section>`);
+
+      const month = () => document.getElementById("acc-month").value || monthStr();
+      const catOptions = (kind, sel) => `<option value="">— ক্যাটাগরি ছাড়া —</option>` +
+        cats[kind].map((c) => `<option value="${c.id}" ${c.id === sel ? "selected" : ""}>${esc(c.name)}</option>`).join("");
+      const refreshCatSelect = (sel) => {
+        const kind = document.getElementById("led-kind").value;
+        document.getElementById("led-cat").innerHTML = catOptions(kind, sel);
+        document.getElementById("led-fund-wrap").style.display = kind === "expense" ? "" : "none";
+      };
+      document.getElementById("led-kind").onchange = () => refreshCatSelect();
+      refreshCatSelect();
+
+      const renderCats = () => {
+        for (const kind of ["income", "expense"]) {
+          const el = document.getElementById("cat-" + kind);
+          el.innerHTML = cats[kind].length ? cats[kind].map((c) => `
+            <div class="switch-row"><span class="name-font">${esc(c.name)}</span>
+            <span><button class="btn plain small" data-cat-edit="${c.id}" data-kind="${kind}">সম্পাদনা</button>
+            <button class="btn danger small" data-cat-del="${c.id}">মুছুন</button></span></div>`).join("")
+            : `<p class="muted">এখনো কোনো ক্যাটাগরি বানানো হয়নি।</p>`;
+        }
+        document.querySelectorAll("[data-cat-edit]").forEach((b) => b.onclick = async () => {
+          const c = cats[b.dataset.kind].find((x) => x.id === b.dataset.catEdit);
+          const name = prompt("ক্যাটাগরির নাম:", c.name); if (name === null) return;
+          try {
+            await API.rpc("admin_save_category", { p_token: store.admin.token,
+              p: { id: c.id, kind: b.dataset.kind, name } });
+            await loadCats(); renderCats(); refreshCatSelect(); loadEntries();
+          } catch (e) { document.getElementById("cat-msg").innerHTML = alertBox("error", e.message); }
+        });
+        document.querySelectorAll("[data-cat-del]").forEach((b) => b.onclick = async () => {
+          if (!confirm("ক্যাটাগরিটা মুছে ফেলবেন? আগের এন্ট্রি মুছবে না, নামটা এন্ট্রিতে থেকে যাবে।")) return;
+          try {
+            await API.rpc("admin_delete_category", { p_token: store.admin.token, p_id: b.dataset.catDel });
+            await loadCats(); renderCats(); refreshCatSelect();
+          } catch (e) { document.getElementById("cat-msg").innerHTML = alertBox("error", e.message); }
+        });
+      };
+      renderCats();
+      document.querySelectorAll(".cat-form").forEach((form) => form.onsubmit = async (ev) => {
+        ev.preventDefault();
+        const btn = form.querySelector("button[type=submit]");
+        btn.disabled = true;
+        try {
+          await API.rpc("admin_save_category", { p_token: store.admin.token,
+            p: { kind: form.dataset.kind, name: new FormData(form).get("name") } });
+          form.reset();
+          document.getElementById("cat-msg").innerHTML = alertBox("ok", "ক্যাটাগরি যোগ হয়েছে।");
+          await loadCats(); renderCats(); refreshCatSelect();
+        } catch (e) { document.getElementById("cat-msg").innerHTML = alertBox("error", e.message); }
+        finally { btn.disabled = false; }
+      });
+
+      const loadSummary = async () => {
+        const el = document.getElementById("acc-summary");
+        try {
+          const r = await API.rpc("admin_accounts_summary",
+            { p_token: store.admin.token, p_month: month() });
+          el.innerHTML = `
+            <div class="stat-grid">
+              <div class="stat"><strong>${taka(r.cash_balance)}</strong><span>সাধারণ নগদ ব্যালান্স</span></div>
+              <div class="stat zakat-stat"><strong>${taka(r.zakat_balance)}</strong><span>যাকাত ব্যালান্স (আলাদা)</span></div>
+              <div class="stat"><strong>${taka(r.month_general_net)}</strong><span>এই মাসের সাধারণ আয় − ব্যয়</span></div>
+            </div>
+            <p class="muted" style="margin-top:10px">শুরুর ব্যালান্স: সাধারণ ${taka(r.opening_balance)} ·
+            যাকাত ${taka(r.opening_zakat_balance)} ·
+            এই মাসে আয় ${taka(r.month_general_income)} (ফি ${taka(r.month_fee_income)},
+            অনুদান ${taka(r.month_donation_other)}, ম্যানুয়াল ${taka(r.month_manual_income)}),
+            ব্যয় ${taka(r.month_expense)} (ম্যানুয়াল ${taka(r.month_manual_expense ?? r.month_expense)},
+            শিক্ষক বেতন ${taka(r.month_salary_expense || 0)}) ·
+            যাকাত এসেছে ${taka(r.month_zakat_donation)}, যাকাত থেকে ব্যয় ${taka(r.month_zakat_expense)}।</p>`;
+        } catch (e) { el.innerHTML = alertBox("error", e.message); }
+      };
+
+      const loadEntries = async () => {
+        const el = document.getElementById("led-list");
+        el.innerHTML = `<div class="spinner">লোড হচ্ছে…</div>`;
+        try {
+          const rows = await API.rpc("admin_list_ledger",
+            { p_token: store.admin.token, p_month: month() });
+          el.innerHTML = rows.length ? `<div class="table-scroll"><table class="list">
+            <thead><tr><th>তারিখ</th><th>বিবরণ</th><th>ধরন</th><th>পরিমাণ</th><th></th></tr></thead>
+            <tbody>${rows.map((r) => `<tr>
+              <td>${bnDate(r.entry_date)}</td>
+              <td><span class="name-font">${esc(r.title)}</span>
+                ${r.category_name ? `<br><span class="muted">${esc(r.category_name)}</span>` : ""}
+                ${r.note ? `<br><span class="muted">${esc(r.note)}</span>` : ""}</td>
+              <td>${r.kind === "income" ? `<span class="badge">আয়</span>`
+                    : r.fund === "zakat" ? `<span class="badge fund-zakat">ব্যয় (যাকাত)</span>`
+                    : `<span class="badge off">ব্যয়</span>`}</td>
+              <td>${taka(r.amount)}</td>
+              <td style="white-space:nowrap"><button class="btn plain small" data-led-edit="${r.id}">সম্পাদনা</button>
+              ${store.admin.role === "muhtamim" ? `<button class="btn danger small" data-led-del="${r.id}">মুছুন</button>` : ""}</td>
+            </tr>`).join("")}</tbody></table></div>`
+            : `<p class="muted">এই মাসে কোনো ম্যানুয়াল এন্ট্রি নেই।</p>`;
+          el.querySelectorAll("[data-led-edit]").forEach((b) => b.onclick = () => {
+            const r = rows.find((x) => x.id === b.dataset.ledEdit);
+            const form = document.getElementById("led-form");
+            form.querySelector("[name=id]").value = r.id;
+            document.getElementById("led-kind").value = r.kind;
+            refreshCatSelect(r.category_id);
+            form.querySelector("[name=title]").value = r.title;
+            form.amount.value = r.amount;
+            form.entry_date.value = r.entry_date;
+            document.getElementById("led-fund").value = r.fund || "general";
+            form.note.value = r.note || "";
+            document.getElementById("led-form-title").textContent = "এন্ট্রি সম্পাদনা";
+            document.getElementById("led-submit").textContent = "হালনাগাদ করুন";
+            document.getElementById("led-cancel").style.display = "";
+            form.scrollIntoView({ behavior: "smooth" });
+          });
+          el.querySelectorAll("[data-led-del]").forEach((b) => b.onclick = async () => {
+            if (!confirm("এই এন্ট্রিটা মুছে ফেলবেন? ব্যালান্স বদলে যাবে।")) return;
+            try {
+              await API.rpc("admin_delete_ledger", { p_token: store.admin.token, p_id: b.dataset.ledDel });
+              loadEntries(); loadSummary(); loadReport();
+            } catch (e) { el.innerHTML = alertBox("error", e.message); }
+          });
+        } catch (e) { el.innerHTML = alertBox("error", e.message); }
+      };
+
+      const loadReport = async () => {
+        const el = document.getElementById("acc-report");
+        if (!el) return;
+        el.innerHTML = `<div class="spinner">লোড হচ্ছে…</div>`;
+        try {
+          const r = await API.rpc("admin_accounts_report",
+            { p_token: store.admin.token, p_month: month() });
+          const donOther = Number(r.donations.sadaqah) + Number(r.donations.lillah) +
+            Number(r.donations.general);
+          const totalIncome = Number(r.fee_income) + donOther + Number(r.manual_income);
+          const net = totalIncome - Number(r.expense);
+          const zakatNet = Number(r.donations.zakat) - Number(r.zakat_expense);
+          const catRows = (list) => list.map((c) =>
+            `<tr><td style="padding-left:24px">${esc(c.category_name)} <span class="muted">(${c.count}টি)</span></td><td>${taka(c.total)}</td></tr>`).join("");
+          el.innerHTML = `
+            <div class="table-scroll"><table class="list">
+              <tbody>
+              <tr class="total-row"><td>সাধারণ আয়</td><td></td></tr>
+              <tr><td style="padding-left:24px">ফি পরিশোধ থেকে</td><td>${taka(r.fee_income)}</td></tr>
+              <tr><td style="padding-left:24px">সদকা অনুদান</td><td>${taka(r.donations.sadaqah)}</td></tr>
+              <tr><td style="padding-left:24px">লিল্লাহ অনুদান</td><td>${taka(r.donations.lillah)}</td></tr>
+              <tr><td style="padding-left:24px">সাধারণ অনুদান</td><td>${taka(r.donations.general)}</td></tr>
+              <tr><td style="padding-left:24px">ম্যানুয়াল আয়</td><td>${taka(r.manual_income)}</td></tr>
+              ${catRows(r.income_categories)}
+              <tr class="total-row"><td>মোট সাধারণ আয়</td><td>${taka(totalIncome)}</td></tr>
+              <tr class="total-row"><td>সাধারণ ব্যয়</td><td>${taka(r.expense)}</td></tr>
+              <tr><td style="padding-left:24px">শিক্ষক বেতন</td><td>${taka(r.salary_expense || 0)}</td></tr>
+              <tr><td style="padding-left:24px">ম্যানুয়াল ব্যয়</td><td>${taka(r.manual_expense ?? r.expense)}</td></tr>
+              ${catRows(r.expense_categories)}
+              <tr class="total-row"><td>এই মাসের সাধারণ আয় − ব্যয়</td><td>${taka(net)}</td></tr>
+              </tbody></table></div>
+            <div class="sub-box zakat-box" style="margin-top:14px">
+              <h3>যাকাত তহবিল (সম্পূর্ণ আলাদা হিসাব)</h3>
+              <div class="table-scroll"><table class="list"><tbody>
+                <tr><td>যাকাত অনুদান এসেছে</td><td>${taka(r.donations.zakat)}</td></tr>
+                <tr><td>যাকাত তহবিল থেকে ব্যয়</td><td>${taka(r.zakat_expense)}</td></tr>
+                ${catRows(r.zakat_expense_categories)}
+                <tr class="total-row"><td>এই মাসের যাকাত আয় − ব্যয়</td><td>${taka(zakatNet)}</td></tr>
+              </tbody></table></div>
+              <p class="muted">যাকাতের টাকা সাধারণ আয়ের সঙ্গে যোগ করা হয়নি।</p>
+            </div>`;
+        } catch (e) { el.innerHTML = alertBox("error", e.message); }
+      };
+
+      const resetLedForm = () => {
+        const form = document.getElementById("led-form");
+        form.reset();
+        form.querySelector("[name=id]").value = "";
+        form.entry_date.value = todayStr();
+        refreshCatSelect();
+        document.getElementById("led-form-title").textContent = "আয় / ব্যয় লিখুন";
+        document.getElementById("led-submit").textContent = "সংরক্ষণ করুন";
+        document.getElementById("led-cancel").style.display = "none";
+      };
+      document.getElementById("led-cancel").onclick = resetLedForm;
+      document.getElementById("led-form").onsubmit = async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target);
+        const btn = document.getElementById("led-submit");
+        const msg = document.getElementById("led-msg");
+        const editing = Boolean(fd.get("id"));
+        btn.disabled = true; btn.textContent = "সংরক্ষণ হচ্ছে…"; msg.innerHTML = "";
+        try {
+          await API.rpc("admin_save_ledger", { p_token: store.admin.token, p: {
+            id: fd.get("id") || null, kind: fd.get("kind"),
+            category_id: fd.get("category_id") || null, title: fd.get("title"),
+            amount: fd.get("amount"), entry_date: fd.get("entry_date") || null,
+            fund: fd.get("kind") === "expense" ? fd.get("fund") : "general",
+            note: fd.get("note") || "" } });
+          msg.innerHTML = alertBox("ok", editing ? "এন্ট্রি হালনাগাদ হয়েছে।" : "এন্ট্রি সংরক্ষণ হয়েছে।");
+          resetLedForm();
+          loadEntries(); loadSummary(); loadReport();
+        } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+        finally { btn.disabled = false; }
+      };
+      document.getElementById("acc-month").onchange = () => {
+        loadSummary(); loadEntries(); loadReport();
+      };
+
+      loadSummary(); loadEntries(); loadReport();
+    } catch (e) { adminError(e); }
+  }
+
+  // ---------- ধাপ ৪: মার্কশিট ও সার্টিফিকেট ----------
+  function printDoc(title, innerHtml) {
+    const w = window.open("", "_blank");
+    if (!w) { alert("ছাপার জানালা খুলছে না। ব্রাউজারে পপ-আপ অনুমতি দিন।"); return; }
+    const base = location.href.split("#")[0].replace(/[^/]*$/, "");
+    w.document.write(`<!DOCTYPE html><html lang="bn"><head><meta charset="utf-8">
+      <title>${esc(title)}</title>
+      <style>
+      @font-face{font-family:"Kalpurush";src:url("${base}fonts/kalpurush.ttf")}
+      @font-face{font-family:"Hind Siliguri";src:url("${base}fonts/HindSiliguri-Regular.ttf")}
+      @font-face{font-family:"Hind Siliguri";src:url("${base}fonts/HindSiliguri-Bold.ttf");font-weight:700}
+      body{font-family:"Hind Siliguri",sans-serif;max-width:760px;margin:24px auto;padding:0 16px;color:#1c2420;line-height:1.6}
+      h1,h2,h3,.name-font{font-family:"Kalpurush","Hind Siliguri",sans-serif}
+      table{width:100%;border-collapse:collapse}th,td{padding:8px;border:1px solid #cfd8d1;text-align:left}
+      .muted{color:#5c6a62}.sheet-head{text-align:center;border-bottom:3px double #0b5d3b;padding-bottom:10px}
+      .sheet-head img{width:72px;height:72px;object-fit:contain}
+      .cert{border:3px double #0b5d3b;border-radius:12px;padding:28px;text-align:center}
+      .sign-row{display:flex;justify-content:space-between;gap:20px;margin-top:56px}
+      .sign-row div{border-top:1px solid #1c2420;padding-top:6px;min-width:160px;text-align:center}
+      @media print{body{margin:0}}
+      </style></head><body>${innerHtml}
+      <script>window.onload=function(){window.print()}<\/script></body></html>`);
+    w.document.close();
+  }
+
+  function sheetHeadHtml(s) {
+    return `<div class="sheet-head">
+      ${s.logo_data ? `<img src="${esc(s.logo_data)}" alt="" style="width:72px;height:72px;object-fit:contain">` : ""}
+      <h1 style="margin:4px 0">${esc(s.name || "মাদ্রাসা")}</h1>
+      ${s.slogan ? `<p style="margin:0">${esc(s.slogan)}</p>` : ""}
+      ${(s.address || s.phone) ? `<p class="muted" style="margin:2px 0">${esc(s.address || "")}${s.address && s.phone ? " · " : ""}${esc(s.phone || "")}</p>` : ""}
+    </div>`;
+  }
+  const signRowHtml = `<div class="sign-row" style="display:flex;justify-content:space-between;gap:20px;margin-top:56px">
+      <div style="border-top:1px solid #1c2420;padding-top:6px;min-width:150px;text-align:center">শ্রেণি শিক্ষক</div>
+      <div style="border-top:1px solid #1c2420;padding-top:6px;min-width:150px;text-align:center">মুহতামিম</div></div>`;
+
+  function marksheetHtml(d) {
+    const st = d.student, ex = d.exam;
+    return `${sheetHeadHtml(d.settings)}
+      <h2 style="text-align:center">নম্বরপত্র (মার্কশিট)</h2>
+      <p style="text-align:center;margin:0"><strong>${esc(ex.name)}</strong>${ex.exam_date ? " · " + bnDate(ex.exam_date) : ""}</p>
+      <table class="list" style="margin-top:14px"><tbody>
+        <tr><td>ছাত্রের নাম</td><td><span class="name-font" style="font-size:1.1rem">${esc(st.name)}</span></td>
+            <td>জামাত</td><td>${esc(st.class_name || ex.class_name || "—")}</td></tr>
+        <tr><td>রোল</td><td>${esc(st.roll_no || "—")}</td>
+            <td>আইডি নম্বর</td><td>${esc(st.student_code || "—")}</td></tr>
+        ${st.father_name ? `<tr><td>পিতার নাম</td><td colspan="3">${esc(st.father_name)}</td></tr>` : ""}
+      </tbody></table>
+      <div class="table-scroll" style="margin-top:14px"><table class="list">
+        <thead><tr><th>বিষয়</th><th>পূর্ণমান</th><th>প্রাপ্ত নম্বর</th></tr></thead>
+        <tbody>
+        ${d.subjects.map((s) => `<tr><td>${esc(s.subject)}</td><td>${bnNum(s.full_marks)}</td>
+          <td>${s.obtained == null ? "—" : bnNum(s.obtained)}</td></tr>`).join("")}
+        <tr class="total-row"><td>মোট</td><td>${bnNum(d.full_total)}</td><td>${bnNum(d.total)}</td></tr>
+        </tbody></table></div>
+      <div class="stat-grid" style="margin-top:14px">
+        <div class="stat"><strong>${d.percent == null ? "—" : bnNum(d.percent) + "%"}</strong><span>শতকরা</span></div>
+        <div class="stat"><strong>${esc(d.grade || "—")}</strong><span>গ্রেড</span></div>
+        <div class="stat"><strong>${d.merit == null ? "—" : bnNum(d.merit)}</strong><span>মেধাক্রম (জামাতে ${bnNum(d.class_students)} জনের মধ্যে)</span></div>
+      </div>
+      <p class="muted" style="margin-top:10px">${GRADE_RULE}</p>
+      ${signRowHtml}`;
+  }
+
+  function certificateHtml(d) {
+    const st = d.student, ex = d.exam;
+    return `<div class="cert" style="border:3px double #0b5d3b;border-radius:12px;padding:28px;text-align:center">
+      ${sheetHeadHtml(d.settings)}
+      <h2 style="font-size:1.8rem;margin:18px 0 6px">সার্টিফিকেট</h2>
+      <p>এই মর্মে প্রত্যয়ন করা যাচ্ছে যে,</p>
+      <p class="name-font" style="font-size:1.6rem;margin:8px 0">${esc(st.name)}</p>
+      <p>${esc(st.class_name || ex.class_name || "")} জামাতের ছাত্র${st.roll_no ? " (রোল: " + esc(st.roll_no) + ")" : ""}
+      ${ex.exam_date ? bnDate(ex.exam_date) + " তারিখে অনুষ্ঠিত " : ""}<strong>${esc(ex.name)}</strong>-এ অংশগ্রহণ করেছে
+      ${d.grade ? `এবং <strong>${esc(d.grade)}</strong> গ্রেড${d.merit ? `সহ জামাতে <strong>${bnNum(d.merit)}</strong>তম মেধাক্রম` : ""} অর্জন করেছে` : ""}।</p>
+      <p>আমরা তার উজ্জ্বল ভবিষ্যৎ ও দীনের খেদমতে কবুলিয়াতের জন্য দোয়া করি।</p>
+      <p class="muted" style="text-align:left;margin-top:24px">তারিখ: ${bnDate(todayStr())}</p>
+      ${signRowHtml}
+    </div>`;
+  }
+
+  function sheetModal(d, kind) {
+    const isCert = kind === "certificate";
+    const back = document.createElement("div");
+    back.className = "modal-back";
+    back.innerHTML = `<div class="modal" style="max-width:780px">
+      <div id="sheet-box">${isCert ? certificateHtml(d) : marksheetHtml(d)}</div>
+      <div class="btn-row">
+        <button class="btn" id="sheet-print">${isCert ? "সার্টিফিকেট ছাপুন" : "মার্কশিট ছাপুন"}</button>
+        <button class="btn plain" id="sheet-close">বন্ধ করুন</button>
+      </div></div>`;
+    document.body.appendChild(back);
+    back.querySelector("#sheet-close").onclick = () => back.remove();
+    back.querySelector("#sheet-print").onclick = () =>
+      printDoc((isCert ? "সার্টিফিকেট — " : "মার্কশিট — ") + d.student.name,
+               back.querySelector("#sheet-box").innerHTML);
+  }
+
+  // ---------- অ্যাডমিন: পরীক্ষা ও ফলাফল ----------
+  async function pageAdminExams() {
+    if (!adminGuard()) return;
+    if (!moduleOn("exams")) { location.hash = "#/admin/students"; return; }
+    adminShell("exams", `<div class="spinner">লোড হচ্ছে…</div>`);
+    try {
+      const classes = await API.rpc("admin_list_classes", { p_token: store.admin.token });
+      const canWrite = ["muhtamim", "teacher"].includes(store.admin.role);
+      const isMuhtamim = store.admin.role === "muhtamim";
+      adminShell("exams", `
+        <section class="card"><h2>পরীক্ষা ও ফলাফল</h2>
+          <p class="muted">${GRADE_RULE}<br>
+          ${canWrite ? "পরীক্ষা, বিষয় ও নম্বর বসাতে পারেন মুহতামিম ও শিক্ষক।" :
+            "আপনার ভূমিকায় (হিসাবরক্ষক) শুধু ফলাফল দেখা যাবে; পরীক্ষা ও নম্বর বসান মুহতামিম ও শিক্ষক।"}</p>
+          <div id="exam-msg"></div>
+          ${canWrite ? `<form id="exam-form"><input type="hidden" name="id">
+            <div class="grid2">
+              <div><label>পরীক্ষার নাম</label><input name="name" required placeholder="যেমন: প্রথম সাময়িক পরীক্ষা"></div>
+              <div><label>জামাত</label><select name="class_id" required>${classOptions(classes)}</select></div>
+              <div><label>পরীক্ষার তারিখ</label><input name="exam_date" type="date"></div>
+            </div>
+            <div class="btn-row"><button class="btn" type="submit" id="exam-submit">পরীক্ষা তৈরি করুন</button>
+            <button class="btn plain" type="button" id="exam-cancel" style="display:none">বাতিল</button></div>
+          </form>` : ""}
+          <label>জামাত অনুযায়ী দেখুন</label>
+          <select id="exam-filter">${classOptions(classes, "", "সব জামাত")}</select>
+          <div id="exam-list" style="margin-top:12px"><div class="spinner">লোড হচ্ছে…</div></div>
+        </section>
+        <div id="exam-detail"></div>`);
+      const msg = document.getElementById("exam-msg");
+      let exams = [];
+      let current = null; // admin_exam_results-এর ফলাফল
+
+      const loadList = async () => {
+        const el = document.getElementById("exam-list");
+        el.innerHTML = `<div class="spinner">লোড হচ্ছে…</div>`;
+        try {
+          exams = await API.rpc("admin_list_exams", {
+            p_token: store.admin.token,
+            p_class_id: document.getElementById("exam-filter").value || null });
+          el.innerHTML = exams.length ? exams.map((e) => `
+            <div class="switch-row"><span><span class="name-font">${esc(e.name)}</span>
+              <span class="muted"> · ${esc(e.class_name || "জামাত নেই")}${e.exam_date ? " · " + bnDate(e.exam_date) : ""}
+              · বিষয়: ${bnNum(e.subject_count)}টি · পূর্ণমান মোট: ${bnNum(e.full_total)}</span></span>
+              <span style="white-space:nowrap">
+                <button class="btn small" data-open="${e.id}">খুলুন</button>
+                ${canWrite ? `<button class="btn plain small" data-edit-exam="${e.id}">সম্পাদনা</button>` : ""}
+                ${isMuhtamim ? `<button class="btn danger small" data-del-exam="${e.id}">মুছুন</button>` : ""}
+              </span></div>`).join("")
+            : `<p class="muted">এখনো কোনো পরীক্ষা তৈরি হয়নি।</p>`;
+          el.querySelectorAll("[data-open]").forEach((b) => b.onclick = () => loadDetail(b.dataset.open));
+          el.querySelectorAll("[data-edit-exam]").forEach((b) => b.onclick = () => {
+            const e = exams.find((x) => x.id === b.dataset.editExam);
+            const form = document.getElementById("exam-form");
+            form.id.value = e.id; form.name.value = e.name;
+            form.class_id.value = e.class_id || ""; form.exam_date.value = e.exam_date || "";
+            document.getElementById("exam-submit").textContent = "পরীক্ষা হালনাগাদ করুন";
+            document.getElementById("exam-cancel").style.display = "";
+            window.scrollTo(0, 0);
+          });
+          el.querySelectorAll("[data-del-exam]").forEach((b) => b.onclick = async () => {
+            const e = exams.find((x) => x.id === b.dataset.delExam);
+            if (!confirm(`"${e.name}" পরীক্ষাটা মুছে ফেলবেন? বিষয় ও সব নম্বরও মুছে যাবে।`)) return;
+            try {
+              await API.rpc("admin_delete_exam", { p_token: store.admin.token, p_id: e.id });
+              document.getElementById("exam-detail").innerHTML = "";
+              msg.innerHTML = alertBox("ok", "পরীক্ষা মুছে ফেলা হয়েছে।");
+              loadList();
+            } catch (err) { msg.innerHTML = alertBox("error", err.message); }
+          });
+        } catch (e) { el.innerHTML = alertBox("error", e.message); }
+      };
+
+      const loadDetail = async (examId) => {
+        const box = document.getElementById("exam-detail");
+        box.innerHTML = `<section class="card"><div class="spinner">লোড হচ্ছে…</div></section>`;
+        try {
+          current = await API.rpc("admin_exam_results", { p_token: store.admin.token, p_exam_id: examId });
+          renderDetail();
+          box.scrollIntoView({ behavior: "smooth" });
+        } catch (e) { box.innerHTML = `<section class="card">${alertBox("error", e.message)}</section>`; }
+      };
+
+      const renderDetail = () => {
+        const box = document.getElementById("exam-detail");
+        const ex = current.exam, subs = current.subjects, studs = current.students;
+        box.innerHTML = `
+        <section class="card"><h2>${esc(ex.name)} — ${esc(ex.class_name)}</h2>
+          <div id="detail-msg"></div>
+          <h3>বিষয়সমূহ</h3>
+          ${subs.length ? subs.map((s) => `<div class="switch-row">
+              <span class="name-font">${esc(s.subject)}</span>
+              <span><span class="muted">পূর্ণমান: ${bnNum(s.full_marks)}</span>
+              ${canWrite ? `<button class="btn plain small" data-edit-sub="${s.id}">সম্পাদনা</button>` : ""}
+              ${isMuhtamim ? `<button class="btn danger small" data-del-sub="${s.id}">মুছুন</button>` : ""}</span>
+            </div>`).join("") : `<p class="muted">এখনো কোনো বিষয় যোগ হয়নি।</p>`}
+          ${canWrite ? `<form id="sub-form"><div class="grid2">
+              <div><label>বিষয়ের নাম</label><input name="subject" required placeholder="যেমন: কুরআন"></div>
+              <div><label>পূর্ণমান</label><input name="full_marks" type="number" min="1" step="any" required inputmode="decimal" placeholder="যেমন: 100"></div>
+            </div>
+            <div class="btn-row"><button class="btn" type="submit">বিষয় যোগ করুন</button></div></form>
+          <p class="muted">বিষয় যেভাবে বানাবেন, মার্কশিটে সেই ক্রমেই থাকবে।</p>` : ""}
+        </section>
+        ${canWrite && subs.length && studs.length ? `<section class="card"><h2>নম্বর বসান</h2>
+          <div class="seg" style="margin-bottom:12px">
+            <button type="button" id="mode-subject" class="on present">বিষয় অনুযায়ী (পুরো জামাত)</button>
+            <button type="button" id="mode-student">ছাত্র অনুযায়ী (সব বিষয়)</button>
+          </div>
+          <div id="marks-area"></div>
+          <div class="btn-row"><button class="btn" id="marks-save">নম্বর সংরক্ষণ করুন</button></div>
+          <p class="muted">খালি রাখলে ওই নম্বর থাকবে না। পূর্ণমানের বেশি নম্বর বসবে না।</p>
+        </section>` : ""}
+        <section class="card"><h2>ফলাফল ও মেধাক্রম</h2>
+          ${studs.length ? `<div class="table-scroll"><table class="list">
+            <thead><tr><th>মেধাক্রম</th><th>নাম</th><th>মোট</th><th>শতকরা</th><th>গ্রেড</th><th></th></tr></thead>
+            <tbody>${studs.map((s) => `<tr>
+              <td>${s.merit == null ? "—" : bnNum(s.merit)}</td>
+              <td><span class="name-font">${esc(s.name)}</span><br>
+                <span class="muted">আইডি: ${esc(s.student_code)}${s.roll_no ? " · রোল: " + esc(s.roll_no) : ""}</span></td>
+              <td>${bnNum(s.total)} / ${bnNum(current.full_total)}</td>
+              <td>${s.percent == null ? "—" : bnNum(s.percent) + "%"}</td>
+              <td>${s.grade ? `<span class="badge">${esc(s.grade)}</span>` : "—"}</td>
+              <td style="white-space:nowrap">
+                <button class="btn plain small" data-sheet="${s.id}">মার্কশিট</button>
+                <button class="btn plain small" data-cert="${s.id}">সার্টিফিকেট</button></td>
+            </tr>`).join("")}</tbody></table></div>`
+          : `<p class="muted">এই জামাতে কোনো ছাত্র নেই।</p>`}
+        </section>`;
+        const dmsg = document.getElementById("detail-msg");
+        const showSheet = async (studentId, kind) => {
+          try {
+            const d = await API.rpc("admin_marksheet", {
+              p_token: store.admin.token, p_exam_id: ex.id, p_student_id: studentId });
+            sheetModal(d, kind);
+          } catch (e) { dmsg.innerHTML = alertBox("error", e.message); }
+        };
+        box.querySelectorAll("[data-sheet]").forEach((b) => b.onclick = () => showSheet(b.dataset.sheet, "marksheet"));
+        box.querySelectorAll("[data-cert]").forEach((b) => b.onclick = () => showSheet(b.dataset.cert, "certificate"));
+        box.querySelectorAll("[data-edit-sub]").forEach((b) => b.onclick = async () => {
+          const s = subs.find((x) => x.id === b.dataset.editSub);
+          const name = prompt("বিষয়ের নাম:", s.subject); if (name === null) return;
+          const full = prompt("পূর্ণমান:", s.full_marks); if (full === null) return;
+          try {
+            await API.rpc("admin_save_exam_subject", { p_token: store.admin.token,
+              p: { id: s.id, exam_id: ex.id, subject: name, full_marks: full } });
+            loadDetail(ex.id); loadList();
+          } catch (e) { dmsg.innerHTML = alertBox("error", e.message); }
+        });
+        box.querySelectorAll("[data-del-sub]").forEach((b) => b.onclick = async () => {
+          const s = subs.find((x) => x.id === b.dataset.delSub);
+          if (!confirm(`"${s.subject}" বিষয়টা মুছে ফেলবেন? ওই বিষয়ের নম্বরও মুছে যাবে।`)) return;
+          try {
+            await API.rpc("admin_delete_exam_subject", { p_token: store.admin.token, p_id: s.id });
+            loadDetail(ex.id); loadList();
+          } catch (e) { dmsg.innerHTML = alertBox("error", e.message); }
+        });
+        const subForm = document.getElementById("sub-form");
+        if (subForm) subForm.onsubmit = async (ev) => {
+          ev.preventDefault();
+          const fd = new FormData(ev.target);
+          const btn = ev.target.querySelector("button[type=submit]");
+          btn.disabled = true; btn.textContent = "যোগ হচ্ছে…";
+          try {
+            await API.rpc("admin_save_exam_subject", { p_token: store.admin.token,
+              p: { exam_id: ex.id, subject: fd.get("subject"), full_marks: fd.get("full_marks") } });
+            loadDetail(ex.id); loadList();
+          } catch (e) {
+            dmsg.innerHTML = alertBox("error", e.message);
+            btn.disabled = false; btn.textContent = "বিষয় যোগ করুন";
+          }
+        };
+        // নম্বর এন্ট্রি: দুই ধরন
+        const area = document.getElementById("marks-area");
+        if (area) {
+          let mode = "subject";
+          const renderMarks = () => {
+            document.getElementById("mode-subject").className = mode === "subject" ? "on present" : "";
+            document.getElementById("mode-student").className = mode === "student" ? "on present" : "";
+            if (mode === "subject") {
+              area.innerHTML = `<label>বিষয়</label>
+                <select id="marks-subject">${subs.map((s) =>
+                  `<option value="${s.id}">${esc(s.subject)} (পূর্ণমান: ${bnNum(s.full_marks)})</option>`).join("")}</select>
+                <div id="marks-rows" style="margin-top:10px"></div>`;
+              const rows = () => {
+                const sid = document.getElementById("marks-subject").value;
+                const sub = subs.find((x) => x.id === sid);
+                document.getElementById("marks-rows").innerHTML = studs.map((s) => `
+                  <div class="att-row"><div style="flex:1;min-width:140px">
+                    <span class="name-font">${esc(s.name)}</span>
+                    <span class="muted">${s.roll_no ? " · রোল: " + esc(s.roll_no) : ""}</span></div>
+                    <input type="number" min="0" max="${sub.full_marks}" step="any" inputmode="decimal"
+                      style="width:120px" placeholder="নম্বর" data-mark-student="${s.id}" data-mark-subject="${sid}"
+                      value="${s.marks[sid] ?? ""}"></div>`).join("");
+              };
+              document.getElementById("marks-subject").onchange = rows;
+              rows();
+            } else {
+              area.innerHTML = `<label>ছাত্র</label>
+                <select id="marks-student">${studs.map((s) =>
+                  `<option value="${s.id}">${esc(s.name)}${s.roll_no ? " (রোল: " + esc(s.roll_no) + ")" : ""}</option>`).join("")}</select>
+                <div id="marks-rows" style="margin-top:10px"></div>`;
+              const rows = () => {
+                const st = studs.find((x) => x.id === document.getElementById("marks-student").value);
+                document.getElementById("marks-rows").innerHTML = subs.map((sub) => `
+                  <div class="att-row"><div style="flex:1;min-width:140px">
+                    <span class="name-font">${esc(sub.subject)}</span>
+                    <span class="muted"> · পূর্ণমান: ${bnNum(sub.full_marks)}</span></div>
+                    <input type="number" min="0" max="${sub.full_marks}" step="any" inputmode="decimal"
+                      style="width:120px" placeholder="নম্বর" data-mark-student="${st.id}" data-mark-subject="${sub.id}"
+                      value="${st.marks[sub.id] ?? ""}"></div>`).join("");
+              };
+              document.getElementById("marks-student").onchange = rows;
+              rows();
+            }
+          };
+          document.getElementById("mode-subject").onclick = () => { mode = "subject"; renderMarks(); };
+          document.getElementById("mode-student").onclick = () => { mode = "student"; renderMarks(); };
+          renderMarks();
+          document.getElementById("marks-save").onclick = async (ev) => {
+            const btn = ev.target; btn.disabled = true; btn.textContent = "সংরক্ষণ হচ্ছে…"; dmsg.innerHTML = "";
+            try {
+              const p_marks = [...area.querySelectorAll("[data-mark-student]")].map((inp) => ({
+                student_id: inp.dataset.markStudent,
+                exam_subject_id: inp.dataset.markSubject,
+                obtained: inp.value === "" ? null : inp.value }));
+              const r = await API.rpc("admin_save_marks",
+                { p_token: store.admin.token, p_exam_id: ex.id, p_marks });
+              msg.innerHTML = alertBox("ok", `নম্বর সংরক্ষণ হয়েছে (${bnNum(r.saved)}টি)।`);
+              await loadDetail(ex.id);
+            } catch (e) { dmsg.innerHTML = alertBox("error", e.message); }
+            finally { btn.disabled = false; btn.textContent = "নম্বর সংরক্ষণ করুন"; }
+          };
+        }
+      };
+
+      document.getElementById("exam-filter").onchange = loadList;
+      const examForm = document.getElementById("exam-form");
+      if (examForm) {
+        const resetForm = () => {
+          examForm.reset(); examForm.id.value = "";
+          document.getElementById("exam-submit").textContent = "পরীক্ষা তৈরি করুন";
+          document.getElementById("exam-cancel").style.display = "none";
+        };
+        document.getElementById("exam-cancel").onclick = resetForm;
+        examForm.onsubmit = async (ev) => {
+          ev.preventDefault();
+          const fd = new FormData(ev.target);
+          const btn = document.getElementById("exam-submit");
+          btn.disabled = true; btn.textContent = "সংরক্ষণ হচ্ছে…"; msg.innerHTML = "";
+          try {
+            const r = await API.rpc("admin_save_exam", { p_token: store.admin.token, p: {
+              id: fd.get("id") || null, name: fd.get("name"),
+              class_id: fd.get("class_id"), exam_date: fd.get("exam_date") || null } });
+            msg.innerHTML = alertBox("ok", "পরীক্ষা সংরক্ষণ হয়েছে। এবার বিষয় যোগ করুন।");
+            resetForm();
+            await loadList();
+            loadDetail(r.id);
+          } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+          finally { btn.disabled = false; }
+        };
+      }
+      loadList();
+    } catch (e) { adminError(e); }
+  }
+
+  // ---------- অ্যাডমিন: ক্লাস রুটিন ----------
+  async function pageAdminRoutine() {
+    if (!adminGuard()) return;
+    if (!moduleOn("routine")) { location.hash = "#/admin/students"; return; }
+    adminShell("routine", `<div class="spinner">লোড হচ্ছে…</div>`);
+    try {
+      const classes = await API.rpc("admin_list_classes", { p_token: store.admin.token });
+      const canWrite = ["muhtamim", "teacher"].includes(store.admin.role);
+      adminShell("routine", `
+        <section class="card"><h2>ক্লাস রুটিন</h2>
+          <p class="muted">${canWrite ? "রুটিন বানাতে ও বদলাতে পারেন মুহতামিম ও শিক্ষক।" :
+            "আপনার ভূমিকায় (হিসাবরক্ষক) শুধু রুটিন দেখা যাবে।"}
+          অভিভাবক নিজের সন্তানের জামাতের রুটিন দেখতে পাবেন।</p>
+          <div id="rt-msg"></div>
+          ${classes.length ? `<label>জামাত</label>
+          <select id="rt-class">${classOptions(classes)}</select>
+          <div id="rt-table" style="margin-top:14px"><div class="spinner">লোড হচ্ছে…</div></div>
+          ${canWrite ? `<h3 id="rt-form-title" style="margin-top:20px">রুটিনে ক্লাস যোগ করুন</h3>
+          <form id="rt-form"><input type="hidden" name="id">
+            <div class="grid2">
+              <div><label>দিন</label><select name="day_of_week">
+                ${DAYS.map((d, i) => `<option value="${i}">${d}</option>`).join("")}</select></div>
+              <div><label>ক্লাসের ক্রম (খালি রাখলে শেষে বসবে)</label>
+                <input name="period_no" type="number" min="1" step="1" inputmode="numeric" placeholder="যেমন: 1"></div>
+              <div><label>বিষয়</label><input name="subject" required placeholder="যেমন: কুরআন"></div>
+              <div><label>শিক্ষকের নাম</label><input name="teacher_name" placeholder="যেমন: হাফেজ সাহেব"></div>
+              <div><label>সময়</label><input name="time_text" placeholder="যেমন: সকাল ৮টা – ৯টা"></div>
+            </div>
+            <div class="btn-row"><button class="btn" type="submit" id="rt-submit">যোগ করুন</button>
+            <button class="btn plain" type="button" id="rt-cancel" style="display:none">বাতিল</button></div>
+          </form>` : ""}`
+          : `<p class="muted">আগে জামাত বানান।</p>`}
+        </section>`);
+      if (!classes.length) return;
+      const msg = document.getElementById("rt-msg");
+      let entries = [];
+      const load = async () => {
+        const el = document.getElementById("rt-table");
+        el.innerHTML = `<div class="spinner">লোড হচ্ছে…</div>`;
+        try {
+          const r = await API.rpc("admin_list_routine", {
+            p_token: store.admin.token,
+            p_class_id: document.getElementById("rt-class").value });
+          entries = r.entries;
+          el.innerHTML = entries.length ? routineTableHtml(entries, canWrite)
+            : `<p class="muted">এই জামাতের রুটিন এখনো বানানো হয়নি।</p>`;
+          el.querySelectorAll("[data-edit-rt]").forEach((b) => b.onclick = () => {
+            const e = entries.find((x) => x.id === b.dataset.editRt);
+            const form = document.getElementById("rt-form");
+            form.id.value = e.id; form.day_of_week.value = e.day_of_week;
+            form.period_no.value = e.period_no; form.subject.value = e.subject;
+            form.teacher_name.value = e.teacher_name || ""; form.time_text.value = e.time_text || "";
+            document.getElementById("rt-form-title").textContent = "রুটিনের ক্লাস সম্পাদনা";
+            document.getElementById("rt-submit").textContent = "হালনাগাদ করুন";
+            document.getElementById("rt-cancel").style.display = "";
+            form.scrollIntoView({ behavior: "smooth" });
+          });
+          el.querySelectorAll("[data-del-rt]").forEach((b) => b.onclick = async () => {
+            const e = entries.find((x) => x.id === b.dataset.delRt);
+            if (!confirm(`${DAYS[e.day_of_week]}বারের "${e.subject}" ক্লাসটা রুটিন থেকে মুছে ফেলবেন?`)) return;
+            try {
+              await API.rpc("admin_delete_routine_entry", { p_token: store.admin.token, p_id: e.id });
+              msg.innerHTML = alertBox("ok", "রুটিন থেকে মুছে ফেলা হয়েছে।");
+              load();
+            } catch (err) { msg.innerHTML = alertBox("error", err.message); }
+          });
+        } catch (e) { el.innerHTML = alertBox("error", e.message); }
+      };
+      document.getElementById("rt-class").onchange = load;
+      const form = document.getElementById("rt-form");
+      if (form) {
+        const resetForm = () => {
+          form.reset(); form.id.value = "";
+          document.getElementById("rt-form-title").textContent = "রুটিনে ক্লাস যোগ করুন";
+          document.getElementById("rt-submit").textContent = "যোগ করুন";
+          document.getElementById("rt-cancel").style.display = "none";
+        };
+        document.getElementById("rt-cancel").onclick = resetForm;
+        form.onsubmit = async (ev) => {
+          ev.preventDefault();
+          const fd = new FormData(ev.target);
+          const btn = document.getElementById("rt-submit");
+          btn.disabled = true; btn.textContent = "সংরক্ষণ হচ্ছে…"; msg.innerHTML = "";
+          try {
+            await API.rpc("admin_save_routine_entry", { p_token: store.admin.token, p: {
+              id: fd.get("id") || null,
+              class_id: document.getElementById("rt-class").value,
+              day_of_week: fd.get("day_of_week"), period_no: fd.get("period_no") || null,
+              subject: fd.get("subject"), teacher_name: fd.get("teacher_name"),
+              time_text: fd.get("time_text") } });
+            msg.innerHTML = alertBox("ok", "রুটিন সংরক্ষণ হয়েছে।");
+            resetForm(); load();
+          } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+          finally { btn.disabled = false; }
+        };
+      }
+      load();
+    } catch (e) { adminError(e); }
+  }
+
+  // ---------- অ্যাডমিন: ছুটির আবেদন ----------
+  async function pageAdminLeave() {
+    if (!adminGuard()) return;
+    if (!moduleOn("leave")) { location.hash = "#/admin/students"; return; }
+    if (!["muhtamim", "teacher"].includes(store.admin.role)) {
+      adminShell("leave", `<section class="card">${alertBox("error", "ছুটির আবেদন দেখার অনুমতি শুধু মুহতামিম ও শিক্ষকের আছে।")}</section>`);
+      return;
+    }
+    const isMuhtamim = store.admin.role === "muhtamim";
+    adminShell("leave", `
+      <section class="card"><h2>ছুটির আবেদন</h2>
+        <p class="muted">${isMuhtamim ?
+          "অনুমোদন দিলে ওই তারিখগুলোতে হাজিরায় \"ছুটি\" বসে যাবে।" :
+          "আপনি (শিক্ষক) তালিকা দেখতে পারবেন; অনুমোদন/বাতিল করেন মুহতামিম।"}</p>
+        <div id="lv-msg"></div>
+        <label>অবস্থা অনুযায়ী দেখুন</label>
+        <select id="lv-filter">
+          <option value="pending">অপেক্ষমাণ</option>
+          <option value="">সব আবেদন</option>
+          <option value="approved">অনুমোদিত</option>
+          <option value="rejected">বাতিল</option>
+        </select>
+        <div id="lv-list" style="margin-top:12px"><div class="spinner">লোড হচ্ছে…</div></div>
+      </section>`);
+    const msg = document.getElementById("lv-msg");
+    const load = async () => {
+      const el = document.getElementById("lv-list");
+      el.innerHTML = `<div class="spinner">লোড হচ্ছে…</div>`;
+      try {
+        const list = await API.rpc("admin_list_leave", {
+          p_token: store.admin.token,
+          p_status: document.getElementById("lv-filter").value });
+        el.innerHTML = list.length ? list.map((l) => `
+          <div style="padding:12px 0;border-bottom:1px dashed var(--line)">
+            <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px">
+              <span><span class="name-font" style="font-size:1.1rem">${esc(l.student_name)}</span>
+              <span class="muted"> · ${esc(l.class_name || "—")}${l.roll_no ? " · রোল: " + esc(l.roll_no) : ""} · আইডি: ${esc(l.student_code)}</span></span>
+              <span class="badge ${l.status === "approved" ? "" : l.status === "rejected" ? "off" : "warn"}">${LEAVE_STATUS[l.status] || l.status}</span>
+            </div>
+            <div class="muted">ছুটি: ${bnDate(l.from_date)} — ${bnDate(l.to_date)}<br>
+            কারণ: ${esc(l.reason || "—")}<br>
+            অভিভাবক: ${esc(l.guardian_name || "—")} · ${esc(l.guardian_mobile)} · আবেদন: ${bnDate(l.created_at)}
+            ${l.decision_note ? `<br>মুহতামিমের মন্তব্য: ${esc(l.decision_note)}` : ""}</div>
+            ${isMuhtamim && l.status === "pending" ? `
+            <label>মন্তব্য (অভিভাবক দেখতে পাবেন)</label>
+            <input id="lv-note-${l.id}" placeholder="যেমন: ঠিক আছে, সময়মতো ফিরে এসো">
+            <div class="btn-row">
+              <button class="btn small" data-approve-lv="${l.id}">অনুমোদন করুন</button>
+              <button class="btn danger small" data-reject-lv="${l.id}">বাতিল করুন</button>
+            </div>` : ""}
+          </div>`).join("")
+          : `<p class="muted">এই অবস্থায় কোনো আবেদন নেই।</p>`;
+        const decide = async (id, approve) => {
+          const note = (document.getElementById("lv-note-" + id) || {}).value || "";
+          if (!approve && !confirm("আবেদনটা বাতিল করবেন?")) return;
+          try {
+            const r = await API.rpc("admin_decide_leave", {
+              p_token: store.admin.token, p_id: id, p_approve: approve, p_note: note });
+            msg.innerHTML = alertBox("ok", approve
+              ? `ছুটি অনুমোদন হয়েছে। হাজিরায় ${bnNum(r.leave_days)} দিন "ছুটি" বসেছে।`
+              : "আবেদন বাতিল করা হয়েছে।");
+            load();
+          } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+        };
+        el.querySelectorAll("[data-approve-lv]").forEach((b) => b.onclick = () => decide(b.dataset.approveLv, true));
+        el.querySelectorAll("[data-reject-lv]").forEach((b) => b.onclick = () => decide(b.dataset.rejectLv, false));
+      } catch (e) { el.innerHTML = alertBox("error", e.message); }
+    };
+    document.getElementById("lv-filter").onchange = load;
+    load();
+  }
+
+  async function pageAdminSettings() {
+    if (!adminGuard()) return;
+    adminShell("settings", `<div class="spinner">লোড হচ্ছে…</div>`);
+    try {
+      const s = await API.rpc("admin_get_settings", { p_token: store.admin.token });
+      adminShell("settings", `<section class="card"><h2>মাদ্রাসার সেটিংস</h2>
+        <div id="set-msg"></div><form id="set-form">
+        <div class="grid2">
+          <div><label>মাদ্রাসার নাম</label><input name="name" value="${esc(s.name || "")}"></div>
+          <div><label>স্লোগান</label><input name="slogan" value="${esc(s.slogan || "")}"></div>
+          <div><label>মোবাইল</label><input name="phone" value="${esc(s.phone || "")}"></div>
+          <div><label>ইমেইল</label><input name="email" value="${esc(s.email || "")}"></div>
+          <div><label>ওয়েবসাইট</label><input name="website" value="${esc(s.website || "")}"></div>
+          <div><label>বিকাশ নম্বর</label><input name="bkash_number" value="${esc(s.bkash_number || "")}"></div>
+        </div>
+        <label>লোগো</label><input type="file" id="set-logo" accept="image/*">
+        ${s.logo_data ? `<div style="margin-top:8px"><img class="photo-preview" id="set-logo-img" src="${esc(s.logo_data)}" alt=""></div>` : `<div style="margin-top:8px"><img class="photo-preview" id="set-logo-img" alt="" style="display:none"></div>`}
+        <label>ঠিকানা</label><input name="address" value="${esc(s.address || "")}">
+        <label>আমাদের সম্পর্কে</label><textarea name="about" rows="4">${esc(s.about || "")}</textarea>
+        <label>বিভাগসমূহ (প্রতি লাইনে একটি)</label><textarea name="departments" rows="4">${esc(s.departments || "")}</textarea>
+        <div class="grid2">
+          <div><label>শুরুর নগদ ব্যালান্স (সাধারণ, টাকা)</label>
+            <input name="opening_balance" type="number" min="0" step="any" inputmode="decimal" value="${esc(s.opening_balance ?? 0)}"></div>
+          <div><label>যাকাত তহবিলের শুরুর ব্যালান্স (টাকা)</label>
+            <input name="opening_zakat_balance" type="number" min="0" step="any" inputmode="decimal" value="${esc(s.opening_zakat_balance ?? 0)}"></div>
+        </div>
+        <p class="muted">সিস্টেম চালুর আগে হাতে থাকা টাকা। আয়-ব্যয়ের ব্যালান্স এর সঙ্গে যোগ হয়ে হিসাব হবে। যাকাতের টাকা আলাদা রাখুন।</p>
+        <label>ভর্তির তথ্য</label><textarea name="admission_info" rows="3">${esc(s.admission_info || "")}</textarea>
+        ${moduleOn("id_card") ? `<label>ID কার্ডের টেমপ্লেট (ডিফল্ট)</label>
+        <select name="id_card_template" style="max-width:320px">
+          ${window.IDCard.templates.map(([k, t]) =>
+            `<option value="${k}" ${k === (s.id_card_template || "green-wave") ? "selected" : ""}>${t}</option>`).join("")}
+        </select>
+        <p class="muted">ছাত্রের ID কার্ড প্রিভিউতে এই টেমপ্লেটটাই প্রথমে আসবে; সেখান থেকে অন্য টেমপ্লেটও বেছে নেওয়া যাবে।</p>` : ""}
+        <div class="btn-row"><button class="btn" type="submit">সংরক্ষণ করুন</button></div>
+        </form></section>`);
+      let logoData = s.logo_data || "";
+      document.getElementById("set-logo").onchange = async (e) => {
+        if (!e.target.files[0]) return;
+        try {
+          logoData = await compressPhoto(e.target.files[0]);
+          const img = document.getElementById("set-logo-img");
+          img.src = logoData; img.style.display = "";
+        } catch (err) { document.getElementById("set-msg").innerHTML = alertBox("error", err.message); }
+      };
+      document.getElementById("set-form").onsubmit = async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target);
+        const btn = ev.target.querySelector("button[type=submit]");
+        btn.disabled = true;
+        try {
+          await API.rpc("admin_save_settings", { p_token: store.admin.token, p: {
+            name: fd.get("name"), slogan: fd.get("slogan"), phone: fd.get("phone"),
+            email: fd.get("email"), website: fd.get("website"), bkash_number: fd.get("bkash_number"),
+            logo_data: logoData || null, address: fd.get("address"), about: fd.get("about"),
+            opening_balance: fd.get("opening_balance"),
+            opening_zakat_balance: fd.get("opening_zakat_balance"),
+            departments: fd.get("departments"), admission_info: fd.get("admission_info"),
+            id_card_template: fd.get("id_card_template") || undefined,
+          }});
+          document.getElementById("set-msg").innerHTML = alertBox("ok", "সংরক্ষণ হয়েছে।");
+          await loadSite();
+        } catch (e) { document.getElementById("set-msg").innerHTML = alertBox("error", e.message); }
+        finally { btn.disabled = false; }
+      };
+    } catch (e) { adminError(e); }
+  }
+
+  // ---------- ধাপ ৫: সাহায্যকারী ----------
+  function roleBlock(active, roles, msg) {
+    if (roles.includes(store.admin.role)) return false;
+    adminShell(active, `<section class="card">${alertBox("error", msg)}</section>`);
+    return true;
+  }
+  function downloadBlob(name, content, type) {
+    const url = URL.createObjectURL(new Blob([content], { type }));
+    const a = document.createElement("a");
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
+  const csvCell = (v) => {
+    const s = String(v ?? "");
+    return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  // CSV: BOMসহ, যাতে Excel-এ বাংলা ঠিকমতো খোলে
+  function downloadCsv(name, headers, rows) {
+    const text = "\uFEFF" + [headers, ...rows]
+      .map((r) => r.map(csvCell).join(",")).join("\r\n");
+    downloadBlob(name, text, "text/csv;charset=utf-8");
+  }
+  const fmtSize = (n) => !n ? "" : n < 1024 ? bnNum(n) + " বাইট"
+    : n < 1024 * 1024 ? bnNum(Math.round(n / 1024)) + " KB"
+    : bnNum((n / 1024 / 1024).toFixed(1)) + " MB";
+  function readFileDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(r.result);
+      r.onerror = () => reject(new Error("ফাইলটা পড়া যাচ্ছে না। আবার চেষ্টা করুন।"));
+      r.readAsDataURL(file);
+    });
+  }
+  const BKASH_STATUS = { pending: "অপেক্ষমাণ", approved: "অনুমোদিত", rejected: "বাতিল" };
+  const fld = (form, name) => form.querySelector(`[name="${name}"]`);
+
+  // ---------- অ্যাডমিন: বিকাশ পেমেন্ট ----------
+  async function pageAdminBkash() {
+    if (!adminGuard()) return;
+    if (!moduleOn("bkash")) { location.hash = "#/admin/students"; return; }
+    if (roleBlock("bkash", ["muhtamim", "accountant"],
+      "বিকাশ পেমেন্ট দেখার অনুমতি শুধু মুহতামিম ও হিসাবরক্ষকের আছে।")) return;
+    adminShell("bkash", `<div class="spinner">লোড হচ্ছে…</div>`);
+    try {
+      const s = settings();
+      adminShell("bkash", `<section class="card"><h2>বিকাশ পেমেন্ট</h2>
+        <p class="muted">অভিভাবকরা ${s.bkash_number ? `<strong>${esc(s.bkash_number)}</strong> নম্বরে` : "সেটিংসে দেওয়া বিকাশ নম্বরে"}
+        টাকা পাঠিয়ে Transaction ID ও স্ক্রিনশট জমা দেন। স্ক্রিনশট দেখে অনুমোদন করলে
+        ফি পরিশোধে রসিদ নম্বরসহ ধরা হবে। অনুমোদন বা বাতিল — দুই ক্ষেত্রেই স্ক্রিনশট মুছে যাবে।</p>
+        ${s.bkash_number ? "" : alertBox("info", "সেটিংসে এখনো বিকাশ নম্বর বসানো হয়নি। অভিভাবকদের দেখাতে সেটিংস থেকে নম্বর বসান।")}
+        <div id="bk-msg"></div>
+        <label>অবস্থা</label>
+        <select id="bk-status" style="max-width:240px">
+          <option value="pending">অপেক্ষমাণ</option>
+          <option value="approved">অনুমোদিত</option>
+          <option value="rejected">বাতিল</option>
+          <option value="">সব</option>
+        </select>
+        <div id="bk-list" style="margin-top:12px"><div class="spinner">লোড হচ্ছে…</div></div>
+        </section>`);
+      const msg = document.getElementById("bk-msg");
+      const load = async () => {
+        const el = document.getElementById("bk-list");
+        el.innerHTML = `<div class="spinner">লোড হচ্ছে…</div>`;
+        try {
+          const list = await API.rpc("admin_list_bkash",
+            { p_token: store.admin.token, p_status: document.getElementById("bk-status").value });
+          el.innerHTML = list.length ? list.map((b) => `
+            <div style="padding:12px 0;border-bottom:1px dashed var(--line)">
+              <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px">
+                <span class="name-font" style="font-size:1.1rem">${esc(b.student_name)}</span>
+                <span class="badge ${b.status === "approved" ? "" : b.status === "rejected" ? "off" : "warn"}">${BKASH_STATUS[b.status] || b.status}</span>
+              </div>
+              <div class="muted">আইডি: ${esc(b.student_code)} · জামাত: ${esc(b.class_name || "—")} ·
+                খাত: ${esc(b.fee_title || "—")} · পরিমাণ: <strong>${taka(b.amount)}</strong><br>
+                Transaction ID: <strong>${esc(b.trx_id)}</strong> · জমা: ${bnDate(b.created_at)}
+                ${b.receipt_no ? `<br>রসিদ নম্বর: ${esc(b.receipt_no)}` : ""}
+                ${b.decision_note ? `<br>মন্তব্য: ${esc(b.decision_note)}` : ""}</div>
+              ${b.screenshot_data ? `<div style="margin-top:8px"><img class="bkash-shot" src="${esc(b.screenshot_data)}" alt="বিকাশ স্ক্রিনশট"></div>` : ""}
+              ${b.status === "pending" ? `<div class="btn-row">
+                <button class="btn small" data-bk-approve="${b.id}">অনুমোদন করুন</button>
+                <button class="btn danger small" data-bk-reject="${b.id}">বাতিল করুন</button></div>` : ""}
+            </div>`).join("")
+            : `<p class="muted">এই অবস্থায় কোনো জমা নেই।</p>`;
+          el.querySelectorAll("[data-bk-approve]").forEach((btn) => btn.onclick = async () => {
+            if (!confirm("অনুমোদন করবেন? ফি পরিশোধে ধরা হবে এবং স্ক্রিনশট মুছে যাবে।")) return;
+            btn.disabled = true;
+            try {
+              const r = await API.rpc("admin_decide_bkash",
+                { p_token: store.admin.token, p_id: btn.dataset.bkApprove, p_approve: true, p_note: "" });
+              msg.innerHTML = alertBox("ok", `অনুমোদন হয়েছে। রসিদ নম্বর: ${r.receipt_no}`);
+              load();
+            } catch (e) { msg.innerHTML = alertBox("error", e.message); btn.disabled = false; }
+          });
+          el.querySelectorAll("[data-bk-reject]").forEach((btn) => btn.onclick = async () => {
+            const note = prompt("বাতিলের কারণ (অভিভাবক দেখতে পাবেন; খালি রাখা যাবে):", "");
+            if (note === null) return;
+            btn.disabled = true;
+            try {
+              await API.rpc("admin_decide_bkash",
+                { p_token: store.admin.token, p_id: btn.dataset.bkReject, p_approve: false, p_note: note });
+              msg.innerHTML = alertBox("ok", "জমাটা বাতিল হয়েছে। স্ক্রিনশট মুছে গেছে।");
+              load();
+            } catch (e) { msg.innerHTML = alertBox("error", e.message); btn.disabled = false; }
+          });
+        } catch (e) { el.innerHTML = alertBox("error", e.message); }
+      };
+      document.getElementById("bk-status").onchange = load;
+      load();
+    } catch (e) { adminError(e); }
+  }
+
+  // ---------- অ্যাডমিন: লাইব্রেরি ----------
+  async function pageAdminLibrary() {
+    if (!adminGuard()) return;
+    if (!moduleOn("library")) { location.hash = "#/admin/students"; return; }
+    const canWrite = ["muhtamim", "teacher"].includes(store.admin.role);
+    adminShell("library", `<div class="spinner">লোড হচ্ছে…</div>`);
+    try {
+      const [books, students] = await Promise.all([
+        API.rpc("admin_list_books", { p_token: store.admin.token, p_search: "" }),
+        canWrite ? API.rpc("admin_list_students", { p_token: store.admin.token, p_search: "" }) : [],
+      ]);
+      adminShell("library", `
+        <section class="card"><h2>লাইব্রেরি — বইয়ের তালিকা (${books.length})</h2>
+          <div id="lib-msg"></div>
+          ${canWrite ? "" : `<p class="muted">আপনি শুধু দেখতে পারবেন। বই দেওয়া/ফেরত নিতে পারেন মুহতামিম ও শিক্ষক।</p>`}
+          <div class="table-scroll"><table class="list">
+            <thead><tr><th>বই</th><th>লেখক</th><th>মোট কপি</th><th>বাইরে</th><th>আছে</th><th></th></tr></thead>
+            <tbody>${books.length ? books.map((b) => `<tr>
+              <td class="name-font">${esc(b.title)}</td><td>${esc(b.author || "—")}</td>
+              <td>${bnNum(b.total_copies)}</td><td>${bnNum(b.copies_out)}</td>
+              <td>${b.copies_available > 0 ? `<span class="badge">${bnNum(b.copies_available)}</span>` : `<span class="badge off">নেই</span>`}</td>
+              <td style="white-space:nowrap">${canWrite ? `<button class="btn plain small" data-book-edit="${b.id}">সম্পাদনা</button>` : ""}
+              ${store.admin.role === "muhtamim" ? `<button class="btn danger small" data-book-del="${b.id}">মুছুন</button>` : ""}</td></tr>`).join("")
+              : `<tr><td colspan="6" class="muted">এখনো কোনো বই যোগ হয়নি।</td></tr>`}</tbody>
+          </table></div>
+          ${canWrite ? `<form id="book-form"><input type="hidden" name="id">
+            <div class="grid2">
+              <div><label>বইয়ের নাম *</label><input name="title" required></div>
+              <div><label>লেখক</label><input name="author"></div>
+              <div><label>কপির সংখ্যা</label><input name="total_copies" type="number" min="0" value="1" inputmode="numeric"></div>
+            </div>
+            <div class="btn-row"><button class="btn" type="submit" id="book-submit">বই যোগ করুন</button>
+            <button class="btn plain" type="button" id="book-cancel" style="display:none">সম্পাদনা বাতিল</button></div>
+          </form>` : ""}
+        </section>
+        ${canWrite ? `<section class="card"><h2>বই দিন</h2>
+          <form id="issue-form"><div class="grid2">
+            <div><label>বই *</label><select name="book_id" required>
+              <option value="">— বেছে নিন —</option>
+              ${books.map((b) => `<option value="${b.id}" ${b.copies_available < 1 ? "disabled" : ""}>${esc(b.title)} (আছে ${bnNum(b.copies_available)}টি)</option>`).join("")}
+            </select></div>
+            <div><label>ছাত্র *</label><select name="student_id" required>
+              <option value="">— বেছে নিন —</option>
+              ${students.filter((x) => x.is_active).map((x) =>
+                `<option value="${x.id}">${esc(x.name)} (${esc(x.student_code)}${x.class_name ? ", " + esc(x.class_name) : ""})</option>`).join("")}
+            </select></div>
+            <div><label>দেওয়ার তারিখ</label><input name="issued_on" type="date" value="${todayStr()}"></div>
+            <div><label>ফেরতের তারিখ (খালি রাখলে ১৪ দিন পর)</label><input name="due_on" type="date"></div>
+          </div>
+          <div class="btn-row"><button class="btn" type="submit">বই দিন</button></div></form>
+        </section>` : ""}
+        <section class="card"><h2>কার কাছে কোন বই আছে</h2>
+          <label class="switch-line"><input type="checkbox" id="loan-all"> ফেরত আসাগুলোও দেখান</label>
+          <div id="loan-list"><div class="spinner">লোড হচ্ছে…</div></div>
+        </section>`);
+      const msg = document.getElementById("lib-msg");
+      const loadLoans = async () => {
+        const el = document.getElementById("loan-list");
+        el.innerHTML = `<div class="spinner">লোড হচ্ছে…</div>`;
+        try {
+          const loans = await API.rpc("admin_list_loans",
+            { p_token: store.admin.token, p_only_out: !document.getElementById("loan-all").checked });
+          el.innerHTML = loans.length ? `<div class="table-scroll"><table class="list">
+            <thead><tr><th>বই</th><th>ছাত্র</th><th>নিয়েছে</th><th>ফেরতের তারিখ</th><th>অবস্থা</th><th></th></tr></thead>
+            <tbody>${loans.map((l) => `<tr>
+              <td class="name-font">${esc(l.book_title)}</td>
+              <td>${esc(l.student_name)}<br><span class="muted">${esc(l.student_code)}${l.class_name ? " · " + esc(l.class_name) : ""}</span></td>
+              <td>${bnDate(l.issued_on)}</td><td>${l.due_on ? bnDate(l.due_on) : "—"}</td>
+              <td>${l.returned_on ? `<span class="badge">ফেরত এসেছে ${bnDate(l.returned_on)}</span>`
+                    : l.is_overdue ? `<span class="badge off">মেয়াদ পেরিয়েছে</span>`
+                    : `<span class="badge warn">বাইরে আছে</span>`}</td>
+              <td>${!l.returned_on && canWrite ? `<button class="btn small" data-loan-return="${l.id}">ফেরত নিন</button>` : ""}</td>
+            </tr>`).join("")}</tbody></table></div>`
+            : `<p class="muted">এখন কোনো বই বাইরে নেই।</p>`;
+          el.querySelectorAll("[data-loan-return]").forEach((btn) => btn.onclick = async () => {
+            btn.disabled = true;
+            try {
+              await API.rpc("admin_return_book",
+                { p_token: store.admin.token, p_loan_id: btn.dataset.loanReturn });
+              msg.innerHTML = alertBox("ok", "বই ফেরত এসেছে বলে লেখা হয়েছে।");
+              pageAdminLibrary();
+            } catch (e) { msg.innerHTML = alertBox("error", e.message); btn.disabled = false; }
+          });
+        } catch (e) { el.innerHTML = alertBox("error", e.message); }
+      };
+      document.getElementById("loan-all").onchange = loadLoans;
+      loadLoans();
+      if (canWrite) {
+        const form = document.getElementById("book-form");
+        const reset = () => {
+          form.reset();
+          form.querySelector("[name=id]").value = "";
+          fld(form, "total_copies").value = 1;
+          document.getElementById("book-submit").textContent = "বই যোগ করুন";
+          document.getElementById("book-cancel").style.display = "none";
+        };
+        document.getElementById("book-cancel").onclick = reset;
+        form.onsubmit = async (ev) => {
+          ev.preventDefault();
+          const fd = new FormData(form);
+          const btn = document.getElementById("book-submit");
+          btn.disabled = true; btn.textContent = "সংরক্ষণ হচ্ছে…";
+          try {
+            await API.rpc("admin_save_book", { p_token: store.admin.token, p: {
+              id: fd.get("id") || null, title: fd.get("title"),
+              author: fd.get("author"), total_copies: fd.get("total_copies") } });
+            msg.innerHTML = alertBox("ok", "বই সংরক্ষণ হয়েছে।");
+            pageAdminLibrary();
+          } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+          finally { btn.disabled = false; }
+        };
+        document.querySelectorAll("[data-book-edit]").forEach((btn) => btn.onclick = () => {
+          const b = books.find((x) => x.id === btn.dataset.bookEdit);
+          form.querySelector("[name=id]").value = b.id;
+          fld(form, "title").value = b.title; fld(form, "author").value = b.author || "";
+          fld(form, "total_copies").value = b.total_copies;
+          document.getElementById("book-submit").textContent = "হালনাগাদ করুন";
+          document.getElementById("book-cancel").style.display = "";
+          form.scrollIntoView({ behavior: "smooth" });
+        });
+        document.getElementById("issue-form").onsubmit = async (ev) => {
+          ev.preventDefault();
+          const fd = new FormData(ev.target);
+          const btn = ev.target.querySelector("button[type=submit]");
+          btn.disabled = true; btn.textContent = "দেওয়া হচ্ছে…";
+          try {
+            await API.rpc("admin_issue_book", { p_token: store.admin.token, p: {
+              book_id: fd.get("book_id"), student_id: fd.get("student_id"),
+              issued_on: fd.get("issued_on") || null, due_on: fd.get("due_on") || null } });
+            msg.innerHTML = alertBox("ok", "বই দেওয়া হয়েছে।");
+            pageAdminLibrary();
+          } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+          finally { btn.disabled = false; btn.textContent = "বই দিন"; }
+        };
+      }
+      document.querySelectorAll("[data-book-del]").forEach((btn) => btn.onclick = async () => {
+        if (!confirm("বইটা তালিকা থেকে মুছে ফেলবেন?")) return;
+        try {
+          await API.rpc("admin_delete_book", { p_token: store.admin.token, p_id: btn.dataset.bookDel });
+          pageAdminLibrary();
+        } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+      });
+    } catch (e) { adminError(e); }
+  }
+
+  // ---------- অ্যাডমিন: ছবি গ্যালারি ----------
+  async function pageAdminGallery() {
+    if (!adminGuard()) return;
+    if (!moduleOn("gallery")) { location.hash = "#/admin/students"; return; }
+    const canWrite = ["muhtamim", "teacher"].includes(store.admin.role);
+    adminShell("gallery", `<div class="spinner">লোড হচ্ছে…</div>`);
+    try {
+      const photos = await API.rpc("admin_list_gallery", { p_token: store.admin.token });
+      adminShell("gallery", `<section class="card"><h2>ছবি গ্যালারি (${photos.length})</h2>
+        <p class="muted">এই ছবিগুলো ওয়েবসাইটের "ছবি" পেজে দেখায়। ছবি নিজে থেকে সংকুচিত হয়ে যায়।</p>
+        <div id="gal-msg"></div>
+        ${canWrite ? `<form id="gal-form"><div class="grid2">
+          <div><label>ছবি *</label><input name="photo" type="file" accept="image/*" required></div>
+          <div><label>শিরোনাম</label><input name="caption" placeholder="যেমন: বার্ষিক মাহফিল"></div>
+        </div><div id="gal-preview"></div>
+        <div class="btn-row"><button class="btn" type="submit">ছবি যোগ করুন</button></div></form>` : ""}
+        <div class="gallery-admin-grid" style="margin-top:16px">
+        ${photos.length ? photos.map((p, i) => `<figure>
+          <img src="${esc(p.photo_data)}" alt="">
+          <figcaption style="text-align:center"><span class="name-font">${esc(p.caption || "—")}</span>
+          ${canWrite ? `<div class="btn-row" style="justify-content:center;margin-top:6px">
+            <button class="btn plain small" data-gal-up="${p.id}" ${i === 0 ? "disabled" : ""}>↑ আগে</button>
+            <button class="btn plain small" data-gal-down="${p.id}" ${i === photos.length - 1 ? "disabled" : ""}>↓ পরে</button>
+            <button class="btn plain small" data-gal-edit="${p.id}">শিরোনাম</button>
+            ${store.admin.role === "muhtamim" ? `<button class="btn danger small" data-gal-del="${p.id}">মুছুন</button>` : ""}
+          </div>` : ""}</figcaption></figure>`).join("")
+          : `<p class="muted">এখনো কোনো ছবি যোগ হয়নি।</p>`}
+        </div></section>`);
+      const msg = document.getElementById("gal-msg");
+      const savePhoto = async (p) => {
+        await API.rpc("admin_save_gallery_photo", { p_token: store.admin.token, p });
+        pageAdminGallery();
+      };
+      if (canWrite) {
+        let photoData = "";
+        const form = document.getElementById("gal-form");
+        fld(form, "photo").onchange = async () => {
+          if (!fld(form, "photo").files[0]) return;
+          try {
+            photoData = await compressImage(fld(form, "photo").files[0], 900, 220000);
+            document.getElementById("gal-preview").innerHTML =
+              `<img class="photo-preview" style="width:180px;height:135px;margin-top:8px" src="${photoData}" alt="">`;
+          } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+        };
+        form.onsubmit = async (ev) => {
+          ev.preventDefault();
+          if (!photoData) { msg.innerHTML = alertBox("error", "আগে ছবি বেছে নিন।"); return; }
+          const btn = form.querySelector("button[type=submit]");
+          btn.disabled = true; btn.textContent = "যোগ হচ্ছে…";
+          try {
+            await savePhoto({ photo_data: photoData,
+              caption: new FormData(form).get("caption") || "" });
+          } catch (e) { msg.innerHTML = alertBox("error", e.message); btn.disabled = false; btn.textContent = "ছবি যোগ করুন"; }
+        };
+        const swap = async (idx, dir) => {
+          const a = photos[idx], b = photos[idx + dir];
+          if (!a || !b) return;
+          try {
+            await API.rpc("admin_save_gallery_photo", { p_token: store.admin.token,
+              p: { id: a.id, caption: a.caption, sort_order: b.sort_order } });
+            await API.rpc("admin_save_gallery_photo", { p_token: store.admin.token,
+              p: { id: b.id, caption: b.caption, sort_order: a.sort_order } });
+            pageAdminGallery();
+          } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+        };
+        document.querySelectorAll("[data-gal-up]").forEach((btn) => btn.onclick = () =>
+          swap(photos.findIndex((x) => x.id === btn.dataset.galUp), -1));
+        document.querySelectorAll("[data-gal-down]").forEach((btn) => btn.onclick = () =>
+          swap(photos.findIndex((x) => x.id === btn.dataset.galDown), 1));
+        document.querySelectorAll("[data-gal-edit]").forEach((btn) => btn.onclick = async () => {
+          const p = photos.find((x) => x.id === btn.dataset.galEdit);
+          const caption = prompt("ছবির শিরোনাম:", p.caption || "");
+          if (caption === null) return;
+          try { await savePhoto({ id: p.id, caption, sort_order: p.sort_order }); }
+          catch (e) { msg.innerHTML = alertBox("error", e.message); }
+        });
+      }
+      document.querySelectorAll("[data-gal-del]").forEach((btn) => btn.onclick = async () => {
+        if (!confirm("ছবিটা মুছে ফেলবেন? ওয়েবসাইট থেকেও সরে যাবে।")) return;
+        try {
+          await API.rpc("admin_delete_gallery_photo",
+            { p_token: store.admin.token, p_id: btn.dataset.galDel });
+          pageAdminGallery();
+        } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+      });
+    } catch (e) { adminError(e); }
+  }
+
+  // ---------- অ্যাডমিন: ফাইল / PDF ----------
+  async function pageAdminFiles() {
+    if (!adminGuard()) return;
+    if (!moduleOn("files")) { location.hash = "#/admin/students"; return; }
+    const canWrite = ["muhtamim", "teacher"].includes(store.admin.role);
+    adminShell("files", `<div class="spinner">লোড হচ্ছে…</div>`);
+    try {
+      const [files, cats] = await Promise.all([
+        API.rpc("admin_list_files", { p_token: store.admin.token }),
+        API.rpc("admin_list_categories", { p_token: store.admin.token, p_kind: "file" }),
+      ]);
+      adminShell("files", `
+        <section class="card"><h2>ফাইল / পিডিএফ (${files.length})</h2>
+          <p class="muted">সর্বোচ্চ <strong>২ MB</strong> আকারের ফাইল দেওয়া যাবে (PDF, ছবি ইত্যাদি)।
+          "ওয়েবসাইটে দেখান" চালু থাকলে সবাই ওয়েবসাইট থেকে ডাউনলোড করতে পারবে;
+          বন্ধ থাকলে শুধু অভিভাবক লগইনে দেখাবে।</p>
+          <div id="file-msg"></div>
+          ${files.length ? files.map((f) => `<div class="notice-item file-row">
+            <div><span class="name-font">${esc(f.title)}</span>
+              <div class="muted">${esc(f.category_name || "ক্যাটাগরি ছাড়া")}${f.size_bytes ? " · " + fmtSize(f.size_bytes) : ""}
+              · ${f.is_public ? "ওয়েবসাইটে আছে" : "শুধু অভিভাবকদের জন্য"}</div></div>
+            <span>
+              <a class="btn plain small" href="${esc(f.file_url)}" download="${esc(f.file_name || f.title)}">ডাউনলোড</a>
+              ${canWrite ? `<button class="btn plain small" data-file-edit="${f.id}">সম্পাদনা</button>` : ""}
+              ${store.admin.role === "muhtamim" ? `<button class="btn danger small" data-file-del="${f.id}">মুছুন</button>` : ""}
+            </span></div>`).join("") : `<p class="muted">এখনো কোনো ফাইল যোগ হয়নি।</p>`}
+        </section>
+        ${canWrite ? `<section class="card"><h2 id="file-form-title">নতুন ফাইল যোগ করুন</h2>
+          <form id="file-form"><input type="hidden" name="id">
+            <div class="grid2">
+              <div><label>শিরোনাম *</label><input name="title" required placeholder="যেমন: হিফজ বিভাগের সিলেবাস"></div>
+              <div><label>ক্যাটাগরি</label><select name="category_id">
+                <option value="">— ক্যাটাগরি ছাড়া —</option>
+                ${cats.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}
+              </select></div>
+              <div><label>ফাইল (সর্বোচ্চ ২ MB)</label><input name="file" type="file"></div>
+            </div>
+            <label class="switch-line"><input type="checkbox" name="is_public" checked> ওয়েবসাইটে দেখান</label>
+            <div class="btn-row"><button class="btn" type="submit" id="file-submit">যোগ করুন</button>
+            <button class="btn plain" type="button" id="file-cancel" style="display:none">সম্পাদনা বাতিল</button></div>
+          </form>
+        </section>
+        <section class="card"><h2>ফাইলের ক্যাটাগরি</h2>
+          <p class="muted">নিজের মতো করে ক্যাটাগরি বানান — যেভাবে বানাবেন, সেই ক্রমেই থাকবে।</p>
+          ${cats.map((c) => `<div class="switch-row"><span class="name-font">${esc(c.name)}</span>
+            <span><button class="btn plain small" data-fcat-edit="${c.id}">সম্পাদনা</button>
+            <button class="btn danger small" data-fcat-del="${c.id}">মুছুন</button></span></div>`).join("")
+            || `<p class="muted">এখনো কোনো ক্যাটাগরি বানানো হয়নি।</p>`}
+          <form id="fcat-form"><label>নতুন ক্যাটাগরি</label>
+            <input name="name" required placeholder="যেমন: সিলেবাস">
+            <div class="btn-row"><button class="btn small" type="submit">যোগ করুন</button></div></form>
+        </section>` : ""}`);
+      const msg = document.getElementById("file-msg");
+      if (canWrite) {
+        const form = document.getElementById("file-form");
+        const reset = () => {
+          form.reset();
+          form.querySelector("[name=id]").value = "";
+          fld(form, "is_public").checked = true;
+          document.getElementById("file-form-title").textContent = "নতুন ফাইল যোগ করুন";
+          document.getElementById("file-submit").textContent = "যোগ করুন";
+          document.getElementById("file-cancel").style.display = "none";
+        };
+        document.getElementById("file-cancel").onclick = reset;
+        form.onsubmit = async (ev) => {
+          ev.preventDefault();
+          const fd = new FormData(form);
+          const btn = document.getElementById("file-submit");
+          const file = fld(form, "file").files[0];
+          if (file && file.size > 2 * 1024 * 1024) {
+            msg.innerHTML = alertBox("error",
+              `ফাইলটা ${fmtSize(file.size)} — ২ MB-এর বড় ফাইল দেওয়া যাবে না। ছোট করে আবার দিন।`);
+            return;
+          }
+          if (!fd.get("id") && !file) {
+            msg.innerHTML = alertBox("error", "ফাইল বেছে দিন।"); return;
+          }
+          btn.disabled = true; btn.textContent = "যোগ হচ্ছে…"; msg.innerHTML = "";
+          try {
+            const p = { id: fd.get("id") || null, title: fd.get("title"),
+              category_id: fd.get("category_id") || null,
+              is_public: fld(form, "is_public").checked };
+            if (file) {
+              p.file_url = await readFileDataUrl(file);
+              p.file_name = file.name;
+              p.size_bytes = file.size;
+            }
+            await API.rpc("admin_save_file", { p_token: store.admin.token, p });
+            msg.innerHTML = alertBox("ok", "ফাইল সংরক্ষণ হয়েছে।");
+            pageAdminFiles();
+          } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+          finally { btn.disabled = false; }
+        };
+        document.querySelectorAll("[data-file-edit]").forEach((btn) => btn.onclick = () => {
+          const f = files.find((x) => x.id === btn.dataset.fileEdit);
+          form.querySelector("[name=id]").value = f.id;
+          fld(form, "title").value = f.title;
+          fld(form, "category_id").value = f.category_id || "";
+          fld(form, "is_public").checked = !!f.is_public;
+          document.getElementById("file-form-title").textContent = "ফাইল সম্পাদনা";
+          document.getElementById("file-submit").textContent = "হালনাগাদ করুন";
+          document.getElementById("file-cancel").style.display = "";
+          form.scrollIntoView({ behavior: "smooth" });
+        });
+        document.getElementById("fcat-form").onsubmit = async (ev) => {
+          ev.preventDefault();
+          try {
+            await API.rpc("admin_save_category", { p_token: store.admin.token,
+              p: { kind: "file", name: new FormData(ev.target).get("name") } });
+            pageAdminFiles();
+          } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+        };
+        document.querySelectorAll("[data-fcat-edit]").forEach((btn) => btn.onclick = async () => {
+          const c = cats.find((x) => x.id === btn.dataset.fcatEdit);
+          const name = prompt("ক্যাটাগরির নাম:", c.name);
+          if (name === null) return;
+          try {
+            await API.rpc("admin_save_category", { p_token: store.admin.token,
+              p: { id: c.id, kind: "file", name } });
+            pageAdminFiles();
+          } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+        });
+        document.querySelectorAll("[data-fcat-del]").forEach((btn) => btn.onclick = async () => {
+          if (!confirm("ক্যাটাগরিটা মুছে ফেলবেন? ফাইলগুলো মুছবে না, শুধু ক্যাটাগরি ছাড়া হয়ে যাবে।")) return;
+          try {
+            await API.rpc("admin_delete_category",
+              { p_token: store.admin.token, p_id: btn.dataset.fcatDel });
+            pageAdminFiles();
+          } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+        });
+      }
+      document.querySelectorAll("[data-file-del]").forEach((btn) => btn.onclick = async () => {
+        if (!confirm("ফাইলটা মুছে ফেলবেন?")) return;
+        try {
+          await API.rpc("admin_delete_file", { p_token: store.admin.token, p_id: btn.dataset.fileDel });
+          pageAdminFiles();
+        } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+      });
+    } catch (e) { adminError(e); }
+  }
+
+  // ---------- অ্যাডমিন: নোটিশ ----------
+  async function pageAdminNotices() {
+    if (!adminGuard()) return;
+    if (!moduleOn("notices")) { location.hash = "#/admin/students"; return; }
+    const canWrite = ["muhtamim", "teacher"].includes(store.admin.role);
+    adminShell("notices", `<div class="spinner">লোড হচ্ছে…</div>`);
+    try {
+      const notices = await API.rpc("admin_list_notices", { p_token: store.admin.token });
+      adminShell("notices", `
+        ${canWrite ? `<section class="card"><h2 id="notice-form-title">নতুন নোটিশ</h2>
+          <div id="notice-msg"></div>
+          <form id="notice-form"><input type="hidden" name="id">
+            <div class="grid2">
+              <div><label>শিরোনাম *</label><input name="title" required placeholder="যেমন: ঈদের ছুটির নোটিশ"></div>
+              <div><label>তারিখ</label><input name="notice_date" type="date" value="${todayStr()}"></div>
+            </div>
+            <label>বিবরণ</label><textarea name="body" rows="4"></textarea>
+            <label class="switch-line"><input type="checkbox" name="is_public" checked>
+              ওয়েবসাইটে দেখান (বন্ধ থাকলে শুধু অভিভাবক লগইনে দেখাবে)</label>
+            <div class="btn-row"><button class="btn" type="submit" id="notice-submit">নোটিশ দিন</button>
+            <button class="btn plain" type="button" id="notice-cancel" style="display:none">সম্পাদনা বাতিল</button></div>
+          </form></section>` : `<div id="notice-msg"></div>`}
+        <section class="card"><h2>সব নোটিশ (${notices.length})</h2>
+          ${notices.length ? notices.map((n) => `<div class="notice-item">
+            <h3>${esc(n.title)}</h3>
+            <div class="muted">${bnDate(n.notice_date)} · ${n.is_public ? "ওয়েবসাইটে আছে" : "শুধু অভিভাবকদের জন্য"}</div>
+            <p>${esc(n.body || "")}</p>
+            ${canWrite ? `<div class="btn-row" style="margin-top:6px">
+              <button class="btn plain small" data-notice-edit="${n.id}">সম্পাদনা</button>
+              ${store.admin.role === "muhtamim" ? `<button class="btn danger small" data-notice-del="${n.id}">মুছুন</button>` : ""}
+            </div>` : ""}</div>`).join("")
+            : `<p class="muted">এখনো কোনো নোটিশ দেওয়া হয়নি।</p>`}
+        </section>`);
+      const msg = document.getElementById("notice-msg");
+      if (canWrite) {
+        const form = document.getElementById("notice-form");
+        const reset = () => {
+          form.reset();
+          form.querySelector("[name=id]").value = "";
+          fld(form, "notice_date").value = todayStr();
+          fld(form, "is_public").checked = true;
+          document.getElementById("notice-form-title").textContent = "নতুন নোটিশ";
+          document.getElementById("notice-submit").textContent = "নোটিশ দিন";
+          document.getElementById("notice-cancel").style.display = "none";
+        };
+        document.getElementById("notice-cancel").onclick = reset;
+        form.onsubmit = async (ev) => {
+          ev.preventDefault();
+          const fd = new FormData(form);
+          const btn = document.getElementById("notice-submit");
+          btn.disabled = true; btn.textContent = "সংরক্ষণ হচ্ছে…";
+          try {
+            await API.rpc("admin_save_notice", { p_token: store.admin.token, p: {
+              id: fd.get("id") || null, title: fd.get("title"), body: fd.get("body"),
+              notice_date: fd.get("notice_date") || null,
+              is_public: fld(form, "is_public").checked } });
+            msg.innerHTML = alertBox("ok", "নোটিশ সংরক্ষণ হয়েছে।");
+            await loadSite();
+            pageAdminNotices();
+          } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+          finally { btn.disabled = false; }
+        };
+        document.querySelectorAll("[data-notice-edit]").forEach((btn) => btn.onclick = () => {
+          const n = notices.find((x) => x.id === btn.dataset.noticeEdit);
+          form.querySelector("[name=id]").value = n.id;
+          fld(form, "title").value = n.title; fld(form, "body").value = n.body || "";
+          fld(form, "notice_date").value = n.notice_date || todayStr();
+          fld(form, "is_public").checked = !!n.is_public;
+          document.getElementById("notice-form-title").textContent = "নোটিশ সম্পাদনা";
+          document.getElementById("notice-submit").textContent = "হালনাগাদ করুন";
+          document.getElementById("notice-cancel").style.display = "";
+          form.scrollIntoView({ behavior: "smooth" });
+        });
+      }
+      document.querySelectorAll("[data-notice-del]").forEach((btn) => btn.onclick = async () => {
+        if (!confirm("নোটিশটা মুছে ফেলবেন?")) return;
+        try {
+          await API.rpc("admin_delete_notice",
+            { p_token: store.admin.token, p_id: btn.dataset.noticeDel });
+          await loadSite();
+          pageAdminNotices();
+        } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+      });
+    } catch (e) { adminError(e); }
+  }
+
+  // ---------- অ্যাডমিন: শিক্ষক ও বেতন ----------
+  async function pageAdminTeachers() {
+    if (!adminGuard()) return;
+    if (!moduleOn("teachers")) { location.hash = "#/admin/students"; return; }
+    if (roleBlock("teachers", ["muhtamim", "accountant"],
+      "শিক্ষক ও বেতনের তথ্য সংবেদনশীল — শুধু মুহতামিম ও হিসাবরক্ষক দেখতে পারেন।")) return;
+    const isMuhtamim = store.admin.role === "muhtamim";
+    adminShell("teachers", `<div class="spinner">লোড হচ্ছে…</div>`);
+    try {
+      const teachers = await API.rpc("admin_list_teachers", { p_token: store.admin.token });
+      adminShell("teachers", `
+        <section class="card"><h2>শিক্ষক তালিকা (${teachers.length})</h2>
+          <div id="teach-msg"></div>
+          <div class="table-scroll"><table class="list">
+            <thead><tr><th>নাম</th><th>পদ</th><th>মোবাইল</th><th>যোগদান</th><th>মাসিক বেতন</th><th>শেষ বেতন</th><th></th></tr></thead>
+            <tbody>${teachers.length ? teachers.map((t) => `<tr>
+              <td class="name-font">${esc(t.name)}${t.is_active ? "" : ` <span class="badge off">বন্ধ</span>`}</td>
+              <td>${esc(t.designation || "—")}</td><td>${esc(t.mobile || "—")}</td>
+              <td>${t.joining_date ? bnDate(t.joining_date) : "—"}</td>
+              <td>${taka(t.monthly_salary)}</td>
+              <td>${t.last_paid_month ? esc(t.last_paid_month) : "—"}</td>
+              <td style="white-space:nowrap">${isMuhtamim ? `<button class="btn plain small" data-teach-edit="${t.id}">সম্পাদনা</button>
+                <button class="btn danger small" data-teach-del="${t.id}">মুছুন</button>` : ""}</td></tr>`).join("")
+              : `<tr><td colspan="7" class="muted">এখনো কোনো শিক্ষক যোগ হয়নি।</td></tr>`}</tbody>
+          </table></div>
+          ${isMuhtamim ? `<form id="teach-form"><input type="hidden" name="id">
+            <div class="grid2">
+              <div><label>শিক্ষকের নাম *</label><input name="name" required></div>
+              <div><label>পদ</label><input name="designation" placeholder="যেমন: মুহাদ্দিস"></div>
+              <div><label>মোবাইল</label><input name="mobile" inputmode="tel" placeholder="01XXXXXXXXX"></div>
+              <div><label>যোগদানের তারিখ</label><input name="joining_date" type="date"></div>
+              <div><label>মাসিক বেতন (টাকা)</label><input name="monthly_salary" type="number" min="0" step="any" inputmode="decimal"></div>
+            </div>
+            <label class="switch-line"><input type="checkbox" name="is_active" checked> চালু আছেন</label>
+            <div class="btn-row"><button class="btn" type="submit" id="teach-submit">শিক্ষক যোগ করুন</button>
+            <button class="btn plain" type="button" id="teach-cancel" style="display:none">সম্পাদনা বাতিল</button></div>
+          </form>` : `<p class="muted">শিক্ষক যোগ/সম্পাদনা করতে পারেন শুধু মুহতামিম। বেতন রেকর্ড আপনি করতে পারবেন।</p>`}
+        </section>
+        <section class="card"><h2>বেতন রেকর্ড</h2>
+          <p class="muted">বেতন এখানে রেকর্ড করলেই আয়-ব্যয়ে আলাদা লাইনে ব্যয় ধরা হবে —
+          <strong>ম্যানুয়াল আয়-ব্যয় খাতায় বেতন আবার লিখবেন না</strong>, নইলে দ্বিগুণ গণনা হবে।
+          এক শিক্ষকের এক মাসে একটাই রেকর্ড থাকে; আবার দিলে আগেরটা হালনাগাদ হয়।</p>
+          <form id="salary-form"><div class="grid2">
+            <div><label>শিক্ষক *</label><select name="teacher_id" id="salary-teacher" required>
+              <option value="">— বেছে নিন —</option>
+              ${teachers.filter((t) => t.is_active).map((t) =>
+                `<option value="${t.id}" data-salary="${t.monthly_salary}">${esc(t.name)}${t.designation ? " (" + esc(t.designation) + ")" : ""}</option>`).join("")}
+            </select></div>
+            <div><label>কোন মাসের বেতন *</label><input name="month" type="month" value="${monthStr()}" required></div>
+            <div><label>পরিমাণ (টাকা) *</label><input name="amount" type="number" min="1" step="any" required inputmode="decimal"></div>
+            <div><label>পরিশোধের তারিখ</label><input name="paid_on" type="date" value="${todayStr()}"></div>
+            <div><label>নোট (থাকলে)</label><input name="note"></div>
+          </div>
+          <div class="btn-row"><button class="btn" type="submit">বেতন রেকর্ড করুন</button></div></form>
+          <label>মাসের বেতন তালিকা</label>
+          <input type="month" id="salary-month" value="${monthStr()}" style="max-width:220px">
+          <div id="salary-list" style="margin-top:12px"><div class="spinner">লোড হচ্ছে…</div></div>
+        </section>`);
+      const msg = document.getElementById("teach-msg");
+      const loadSalaries = async () => {
+        const el = document.getElementById("salary-list");
+        el.innerHTML = `<div class="spinner">লোড হচ্ছে…</div>`;
+        try {
+          const rows = await API.rpc("admin_list_salaries",
+            { p_token: store.admin.token, p_month: document.getElementById("salary-month").value || monthStr() });
+          const total = rows.reduce((a, r) => a + Number(r.amount || 0), 0);
+          el.innerHTML = rows.length ? `<div class="table-scroll"><table class="list">
+            <thead><tr><th>শিক্ষক</th><th>মাস</th><th>পরিমাণ</th><th>পরিশোধের তারিখ</th><th></th></tr></thead>
+            <tbody>${rows.map((r) => `<tr>
+              <td class="name-font">${esc(r.teacher_name)}${r.note ? `<br><span class="muted">${esc(r.note)}</span>` : ""}</td>
+              <td>${esc(r.month)}</td><td>${taka(r.amount)}</td><td>${bnDate(r.paid_on)}</td>
+              <td>${isMuhtamim ? `<button class="btn danger small" data-salary-del="${r.id}">মুছুন</button>` : ""}</td>
+            </tr>`).join("")}
+            <tr class="total-row"><td>মোট</td><td></td><td>${taka(total)}</td><td></td><td></td></tr>
+            </tbody></table></div>`
+            : `<p class="muted">এই মাসে এখনো কোনো বেতন রেকর্ড হয়নি।</p>`;
+          el.querySelectorAll("[data-salary-del]").forEach((btn) => btn.onclick = async () => {
+            if (!confirm("এই বেতন রেকর্ডটা মুছে ফেলবেন? আয়-ব্যয়ের হিসাব বদলে যাবে।")) return;
+            try {
+              await API.rpc("admin_delete_salary",
+                { p_token: store.admin.token, p_id: btn.dataset.salaryDel });
+              loadSalaries();
+            } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+          });
+        } catch (e) { el.innerHTML = alertBox("error", e.message); }
+      };
+      document.getElementById("salary-month").onchange = loadSalaries;
+      loadSalaries();
+      const salaryForm = document.getElementById("salary-form");
+      document.getElementById("salary-teacher").onchange = (e) => {
+        const opt = e.target.options[e.target.selectedIndex];
+        if (opt && opt.dataset.salary) fld(salaryForm, "amount").value = opt.dataset.salary;
+      };
+      salaryForm.onsubmit = async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(salaryForm);
+        const btn = salaryForm.querySelector("button[type=submit]");
+        btn.disabled = true; btn.textContent = "রেকর্ড হচ্ছে…";
+        try {
+          const r = await API.rpc("admin_record_salary", { p_token: store.admin.token, p: {
+            teacher_id: fd.get("teacher_id"), month: fd.get("month"),
+            amount: fd.get("amount"), paid_on: fd.get("paid_on") || null,
+            note: fd.get("note") || "" } });
+          msg.innerHTML = alertBox("ok",
+            `${r.teacher_name}-এর ${r.month} মাসের বেতন ${taka(r.amount)} রেকর্ড হয়েছে।`);
+          document.getElementById("salary-month").value = fd.get("month");
+          loadSalaries();
+        } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+        finally { btn.disabled = false; btn.textContent = "বেতন রেকর্ড করুন"; }
+      };
+      if (isMuhtamim) {
+        const form = document.getElementById("teach-form");
+        const reset = () => {
+          form.reset();
+          form.querySelector("[name=id]").value = "";
+          fld(form, "is_active").checked = true;
+          document.getElementById("teach-submit").textContent = "শিক্ষক যোগ করুন";
+          document.getElementById("teach-cancel").style.display = "none";
+        };
+        document.getElementById("teach-cancel").onclick = reset;
+        form.onsubmit = async (ev) => {
+          ev.preventDefault();
+          const fd = new FormData(form);
+          const btn = document.getElementById("teach-submit");
+          btn.disabled = true; btn.textContent = "সংরক্ষণ হচ্ছে…";
+          try {
+            await API.rpc("admin_save_teacher", { p_token: store.admin.token, p: {
+              id: fd.get("id") || null, name: fd.get("name"),
+              designation: fd.get("designation"), mobile: fd.get("mobile"),
+              joining_date: fd.get("joining_date") || null,
+              monthly_salary: fd.get("monthly_salary") || 0,
+              is_active: fld(form, "is_active").checked } });
+            msg.innerHTML = alertBox("ok", "শিক্ষকের তথ্য সংরক্ষণ হয়েছে।");
+            pageAdminTeachers();
+          } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+          finally { btn.disabled = false; }
+        };
+        document.querySelectorAll("[data-teach-edit]").forEach((btn) => btn.onclick = () => {
+          const t = teachers.find((x) => x.id === btn.dataset.teachEdit);
+          form.querySelector("[name=id]").value = t.id;
+          fld(form, "name").value = t.name; fld(form, "designation").value = t.designation || "";
+          fld(form, "mobile").value = t.mobile || "";
+          fld(form, "joining_date").value = t.joining_date || "";
+          fld(form, "monthly_salary").value = t.monthly_salary;
+          fld(form, "is_active").checked = !!t.is_active;
+          document.getElementById("teach-submit").textContent = "হালনাগাদ করুন";
+          document.getElementById("teach-cancel").style.display = "";
+          form.scrollIntoView({ behavior: "smooth" });
+        });
+        document.querySelectorAll("[data-teach-del]").forEach((btn) => btn.onclick = async () => {
+          const t = teachers.find((x) => x.id === btn.dataset.teachDel);
+          if (!confirm(`"${t.name}"-কে মুছে ফেলবেন? তার সব বেতন রেকর্ডও মুছে যাবে।`)) return;
+          try {
+            await API.rpc("admin_delete_teacher",
+              { p_token: store.admin.token, p_id: btn.dataset.teachDel });
+            pageAdminTeachers();
+          } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+        });
+      }
+    } catch (e) { adminError(e); }
+  }
+
+  // ---------- অ্যাডমিন: রিপোর্ট / CSV ----------
+  async function pageAdminReports() {
+    if (!adminGuard()) return;
+    if (!moduleOn("reports")) { location.hash = "#/admin/students"; return; }
+    if (roleBlock("reports", ["muhtamim", "accountant"],
+      "রিপোর্ট দেখার অনুমতি শুধু মুহতামিম ও হিসাবরক্ষকের আছে।")) return;
+    adminShell("reports", `<section class="card"><h2>রিপোর্ট ডাউনলোড (CSV)</h2>
+      <p class="muted">CSV ফাইল Excel-এ খুলবে, বাংলা ঠিকমতো দেখাবে।
+      ফি ও আয়-ব্যয়ের রিপোর্টে মাস বেছে নিন; ছাত্র তালিকা সবসময় পুরোটা আসবে।</p>
+      <div id="rep-msg"></div>
+      <label>মাস</label>
+      <input type="month" id="rep-month" value="${monthStr()}" style="max-width:220px">
+      <div class="btn-row">
+        <button class="btn" data-rep="students">ছাত্র তালিকা CSV</button>
+        <button class="btn" data-rep="fees">ফি পরিশোধ CSV</button>
+        <button class="btn" data-rep="attendance">হাজিরা (মাস) CSV</button>
+        <button class="btn" data-rep="accounts">আয়-ব্যয় CSV</button>
+      </div>
+      <p class="muted" style="margin-top:12px">আয়-ব্যয় CSV-তে ফি, অনুদান, ম্যানুয়াল এন্ট্রি ও
+      শিক্ষক বেতন — সব লাইন তারিখ অনুযায়ী থাকে; যাকাতের লাইনে তহবিল কলামে "যাকাত" লেখা থাকে।</p>
+      </section>`);
+    const msg = document.getElementById("rep-msg");
+    const SPECS = {
+      students: { file: () => "ছাত্র-তালিকা.csv",
+        headers: ["ID নম্বর", "নাম", "বাবার নাম", "মায়ের নাম", "জামাত", "রোল",
+          "জন্ম তারিখ", "রক্তের গ্রুপ", "অভিভাবকের নাম", "অভিভাবকের মোবাইল", "ঠিকানা", "চালু"],
+        row: (r) => [r.student_code, r.name, r.father_name, r.mother_name, r.class_name,
+          r.roll_no, r.date_of_birth || "", r.blood_group, r.guardian_name,
+          r.guardian_mobile, r.address, r.is_active ? "হ্যাঁ" : "না"] },
+      fees: { file: (m) => `ফি-পরিশোধ-${m}.csv`,
+        headers: ["তারিখ", "রসিদ নম্বর", "ছাত্রের নাম", "ID নম্বর", "জামাত", "খাত", "মাধ্যম", "পরিমাণ"],
+        row: (r) => [r.paid_on, r.receipt_no, r.student_name, r.student_code,
+          r.class_name, r.title, METHOD[r.method] || r.method, r.amount] },
+      attendance: { file: (m) => `হাজিরা-${m}.csv`,
+        headers: ["ছাত্রের নাম", "ID নম্বর", "জামাত", "রোল", "উপস্থিত", "অনুপস্থিত", "ছুটি"],
+        row: (r) => [r.student_name, r.student_code, r.class_name, r.roll_no,
+          r.present, r.absent, r.leave] },
+      accounts: { file: (m) => `আয়-ব্যয়-${m}.csv`,
+        headers: ["তারিখ", "ধরন", "তহবিল", "ক্যাটাগরি", "বিবরণ", "আয়", "ব্যয়"],
+        row: (r) => [r.date, r.type, r.fund, r.category, r.title, r.income, r.expense] },
+    };
+    document.querySelectorAll("[data-rep]").forEach((btn) => btn.onclick = async () => {
+      const kind = btn.dataset.rep;
+      const month = document.getElementById("rep-month").value || monthStr();
+      btn.disabled = true; btn.textContent = "তৈরি হচ্ছে…"; msg.innerHTML = "";
+      try {
+        const rows = await API.rpc("admin_report_data",
+          { p_token: store.admin.token, p_kind: kind, p_month: kind === "students" ? "" : month });
+        const spec = SPECS[kind];
+        downloadCsv(spec.file(month), spec.headers, rows.map(spec.row));
+        msg.innerHTML = alertBox("ok", `রিপোর্ট ডাউনলোড হয়েছে (${bnNum(rows.length)}টি সারি)।`);
+      } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+      finally { btn.disabled = false; btn.textContent = btn.dataset.label || btn.textContent; }
+    });
+    document.querySelectorAll("[data-rep]").forEach((btn) => { btn.dataset.label = btn.textContent; });
+  }
+
+  // ---------- অ্যাডমিন: ব্যাকআপ / restore ----------
+  async function pageAdminBackup() {
+    if (!adminGuard()) return;
+    if (!moduleOn("reports")) { location.hash = "#/admin/students"; return; }
+    if (roleBlock("backup", ["muhtamim"],
+      "ব্যাকআপ ডাউনলোড ও restore শুধু মুহতামিম করতে পারেন।")) return;
+    adminShell("backup", `
+      <section class="card"><h2>ব্যাকআপ ডাউনলোড</h2>
+        <p class="muted">আপনার মাদ্রাসার সব তথ্য (ছাত্র, ফি, হাজিরা, হিসাব, পরীক্ষা, লাইব্রেরি —
+        সব টেবিল) একটা JSON ফাইলে ডাউনলোড হবে। নিরাপত্তার জন্য ব্যাকআপে
+        <strong>PIN hash, লগইন session ও বিকাশের স্ক্রিনশট থাকে না</strong> —
+        তাই restore-এর পর অভিভাবকদের পিন আবার বসাতে হবে।</p>
+        <div id="bkp-msg"></div>
+        <div class="btn-row"><button class="btn" id="bkp-download">ব্যাকআপ ডাউনলোড করুন</button></div>
+      </section>
+      <section class="card"><h2>ব্যাকআপ থেকে restore</h2>
+        ${alertBox("error", "সতর্কতা: restore করলে এই মাদ্রাসার বর্তমান সব ডাটা মুছে গিয়ে ব্যাকআপের ডাটা বসবে। এটা ফেরত আনা যাবে না। আগে বর্তমান ডাটার ব্যাকআপ ডাউনলোড করে রাখুন। অন্য মাদ্রাসার ডাটা এতে ছোঁয়া হবে না।")}
+        <label>ব্যাকআপ ফাইল (.json)</label>
+        <input type="file" id="bkp-file" accept=".json,application/json">
+        <div class="btn-row"><button class="btn danger" id="bkp-restore">restore করুন</button></div>
+      </section>`);
+    const msg = document.getElementById("bkp-msg");
+    document.getElementById("bkp-download").onclick = async (ev) => {
+      const btn = ev.currentTarget;
+      btn.disabled = true; btn.textContent = "তৈরি হচ্ছে…"; msg.innerHTML = "";
+      try {
+        const data = await API.rpc("admin_backup_data", { p_token: store.admin.token });
+        downloadBlob(`madrasa-backup-${todayStr()}.json`,
+          JSON.stringify(data, null, 2), "application/json;charset=utf-8");
+        msg.innerHTML = alertBox("ok", "ব্যাকআপ ডাউনলোড হয়েছে। ফাইলটা নিরাপদ জায়গায় রাখুন।");
+      } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+      finally { btn.disabled = false; btn.textContent = "ব্যাকআপ ডাউনলোড করুন"; }
+    };
+    document.getElementById("bkp-restore").onclick = async (ev) => {
+      const file = document.getElementById("bkp-file").files[0];
+      if (!file) { msg.innerHTML = alertBox("error", "আগে ব্যাকআপ ফাইল বেছে নিন।"); return; }
+      let data;
+      try { data = JSON.parse(await file.text()); }
+      catch (_) { msg.innerHTML = alertBox("error", "ফাইলটা পড়া যাচ্ছে না। সঠিক ব্যাকআপ ফাইল দিন।"); return; }
+      if (data.format !== "madrasa-backup") {
+        msg.innerHTML = alertBox("error", "এই ফাইলটা এই সিস্টেমের ব্যাকআপ নয়।"); return;
+      }
+      const from = data.madrasa && data.madrasa.name ? ` (${data.madrasa.name})` : "";
+      if (!confirm(`সত্যিই restore করবেন?${from}\nএই মাদ্রাসার বর্তমান সব ডাটা মুছে ব্যাকআপের ডাটা বসবে।`)) return;
+      if (!confirm("আবার নিশ্চিত করুন — বর্তমান ডাটা ফেরত আনা যাবে না। restore শুরু করব?")) return;
+      const btn = ev.currentTarget;
+      btn.disabled = true; btn.textContent = "restore হচ্ছে…"; msg.innerHTML = "";
+      try {
+        const r = await API.rpc("admin_restore_data",
+          { p_token: store.admin.token, p: data });
+        const counts = r.counts || {};
+        msg.innerHTML = alertBox("ok",
+          `restore হয়েছে। ছাত্র ${bnNum(counts.students || 0)} জন, ফি পরিশোধ ${bnNum(counts.fee_payments || 0)}টি, ` +
+          `শিক্ষক ${bnNum(counts.teachers || 0)} জন ফিরে এসেছে। অভিভাবকদের পিন আবার বসিয়ে দিন।`);
+        await loadSite();
+      } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+      finally { btn.disabled = false; btn.textContent = "restore করুন"; }
+    };
+  }
+
+  // ---------- অ্যাডমিন: গেট SMS সেটিংস ----------
+  async function pageAdminSms() {
+    if (!adminGuard()) return;
+    if (!moduleOn("sms")) { location.hash = "#/admin/students"; return; }
+    if (roleBlock("sms", ["muhtamim"],
+      "গেট SMS সেটিংস শুধু মুহতামিম দেখতে ও বদলাতে পারেন।")) return;
+    adminShell("sms", `<div class="spinner">লোড হচ্ছে…</div>`);
+    try {
+      const [s, log] = await Promise.all([
+        API.rpc("admin_get_sms_settings", { p_token: store.admin.token }),
+        API.rpc("admin_list_sms_log", { p_token: store.admin.token }),
+      ]);
+      adminShell("sms", `
+        <section class="card"><h2>গেট SMS</h2>
+          ${alertBox("info", "মেশিন সংযোগের অপেক্ষায় — এখনো SMS যাবে না। গেটের মেশিন ও SMS গেটওয়ে সংযোগ হলে তবেই ছাত্র ঢোকা/বের হওয়ার বার্তা অভিভাবকের মোবাইলে যাবে। এখন শুধু সেটিংস ঠিক করে রাখা যাবে।")}
+          <div id="sms-msg"></div>
+          <form id="sms-form">
+            <div class="grid2">
+              <div><label>মেশিনের নাম</label><input name="device_name" value="${esc(s.device_name || "")}" placeholder="যেমন: প্রধান গেট"></div>
+              <div><label>মেশিনের ID / সিরিয়াল</label><input name="device_id" value="${esc(s.device_id || "")}"></div>
+              <div><label>SMS গেটওয়ের নাম</label><input name="gateway_name" value="${esc(s.gateway_name || "")}"></div>
+              <div><label>গেটওয়ের ঠিকানা (URL)</label><input name="gateway_url" value="${esc(s.gateway_url || "")}"></div>
+            </div>
+            <label class="switch-line"><input type="checkbox" name="send_on_entry" ${s.send_on_entry ? "checked" : ""}>
+              ছাত্র ঢুকলে SMS পাঠান</label>
+            <label class="switch-line"><input type="checkbox" name="send_on_exit" ${s.send_on_exit ? "checked" : ""}>
+              ছাত্র বের হলে SMS পাঠান</label>
+            <label>ঢোকার বার্তা</label>
+            <textarea name="entry_message" rows="2">${esc(s.entry_message || "")}</textarea>
+            <label>বের হওয়ার বার্তা</label>
+            <textarea name="exit_message" rows="2">${esc(s.exit_message || "")}</textarea>
+            <p class="muted">বার্তায় <strong>{নাম}</strong> লিখলে ছাত্রের নাম আর <strong>{সময়}</strong> লিখলে
+            ওই সময়টা বসে যাবে। উদাহরণ: <span id="sms-example"></span></p>
+            <div class="btn-row"><button class="btn" type="submit">সেটিংস সংরক্ষণ করুন</button></div>
+          </form>
+        </section>
+        <section class="card"><h2>পাঠানো SMS-এর তালিকা</h2>
+          ${log.length ? `<div class="table-scroll"><table class="list">
+            <thead><tr><th>সময়</th><th>ছাত্র</th><th>মোবাইল</th><th>বার্তা</th><th>অবস্থা</th></tr></thead>
+            <tbody>${log.map((l) => `<tr><td>${bnDate(l.created_at)}</td>
+              <td>${esc(l.student_name || "—")}</td><td>${esc(l.mobile)}</td>
+              <td>${esc(l.message)}</td><td>${esc(l.status)}</td></tr>`).join("")}</tbody>
+            </table></div>`
+            : `<p class="muted">এখনো কোনো SMS পাঠানো হয়নি। মেশিন সংযোগ হলে পাঠানো বার্তা এখানে দেখাবে।</p>`}
+        </section>`);
+      const form = document.getElementById("sms-form");
+      const example = () => {
+        document.getElementById("sms-example").textContent =
+          (fld(form, "entry_message").value || "")
+            .replaceAll("{নাম}", "আব্দুল্লাহ").replaceAll("{সময়}", "সকাল ৮:০৫");
+      };
+      fld(form, "entry_message").oninput = example;
+      example();
+      form.onsubmit = async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(form);
+        const btn = form.querySelector("button[type=submit]");
+        btn.disabled = true; btn.textContent = "সংরক্ষণ হচ্ছে…";
+        try {
+          await API.rpc("admin_save_sms_settings", { p_token: store.admin.token, p: {
+            device_name: fd.get("device_name"), device_id: fd.get("device_id"),
+            gateway_name: fd.get("gateway_name"), gateway_url: fd.get("gateway_url"),
+            send_on_entry: fld(form, "send_on_entry").checked,
+            send_on_exit: fld(form, "send_on_exit").checked,
+            entry_message: fd.get("entry_message"), exit_message: fd.get("exit_message") } });
+          document.getElementById("sms-msg").innerHTML =
+            alertBox("ok", "সেটিংস সংরক্ষণ হয়েছে। মেশিন সংযোগ না হওয়া পর্যন্ত SMS যাবে না।");
+        } catch (e) {
+          document.getElementById("sms-msg").innerHTML = alertBox("error", e.message);
+        } finally { btn.disabled = false; btn.textContent = "সেটিংস সংরক্ষণ করুন"; }
+      };
+    } catch (e) { adminError(e); }
+  }
+
+  // ---------- ID কার্ড প্রিভিউ (ছাত্র / ভর্তি আবেদন) ----------
+  function idCardModal(studentLike) {
+    const s = settings();
+    const back = document.createElement("div");
+    back.className = "modal-back";
+    back.innerHTML = `<div class="modal" style="max-width:760px">
+      <h2>ID কার্ড — ${esc(studentLike.name || "")}</h2>
+      <label>টেমপ্লেট বেছে নিন</label>
+      <select id="idc-template" style="max-width:280px">
+        ${window.IDCard.templates.map(([k, t]) =>
+          `<option value="${k}" ${k === (s.id_card_template || "green-wave") ? "selected" : ""}>${t}</option>`).join("")}
+      </select>
+      <div class="idc-preview-wrap" id="idc-preview" style="margin-top:14px"></div>
+      <p class="muted">ছাপা হবে প্রতি পাশ 54×85.6mm (সাধারণ ID কার্ডের মাপ)। সামনের পাশ এক পেজে, পেছনের পাশ পরের পেজে আসবে।</p>
+      <div class="btn-row">
+        <button class="btn" id="idc-print">ID কার্ড ছাপুন</button>
+        <button class="btn plain" id="idc-close">বন্ধ করুন</button>
+      </div></div>`;
+    document.body.appendChild(back);
+    const sel = back.querySelector("#idc-template");
+    const render = () => {
+      back.querySelector("#idc-preview").innerHTML =
+        window.IDCard.render(studentLike, s, sel.value);
+    };
+    sel.onchange = render;
+    render();
+    back.querySelector("#idc-close").onclick = () => back.remove();
+    back.querySelector("#idc-print").onclick = () =>
+      window.IDCard.print(studentLike, s, sel.value);
+  }
+
+  // ---------- সুপার অ্যাডমিন ----------
+  const MODULES = [["attendance", "হাজিরা"], ["fees", "ফি"], ["donors", "দাতা/যাকাত"],
+    ["accounts", "আয়-ব্যয়"],
+    ["files", "ফাইল/PDF"], ["notices", "নোটিশ"], ["gallery", "গ্যালারি"], ["exams", "পরীক্ষা"],
+    ["routine", "রুটিন"], ["leave", "ছুটি"], ["library", "লাইব্রেরি"], ["bkash", "বিকাশ"],
+    ["sms", "গেট SMS"], ["reports", "রিপোর্ট"], ["id_card", "আইডি কার্ড"],
+    ["teachers", "শিক্ষক ও বেতন"]];
+  async function pageSuper() {
+    if (!store.admin || store.admin.role !== "super_admin") { location.hash = "#/super-login"; return; }
+    shell(`<div class="spinner">লোড হচ্ছে…</div>`);
+    try {
+      const list = await API.rpc("super_list_madrasas", { p_token: store.admin.token });
+      shell(`<section class="card"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px">
+        <h2 style="margin:0">সুপার অ্যাডমিন — সব মাদ্রাসা</h2>
+        <span><button class="btn" id="add-madrasa">+ নতুন মাদ্রাসা</button>
+        <button class="btn plain" id="super-logout">লগআউট</button></span></div>
+        <div id="super-msg"></div></section>
+        ${list.map((m) => `<section class="card">
+          <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;align-items:center">
+            <div><span class="name-font" style="font-size:1.2rem">${esc(m.name)}</span>
+            <span class="muted"> (${esc(m.slug)}) · ছাত্র: ${m.students}</span>
+            ${m.is_active ? `<span class="badge">সাইট চালু</span>` : `<span class="badge off">সাইট বন্ধ</span>`}</div>
+            <span>
+              <button class="btn plain small" data-toggle="${m.id}" data-on="${m.is_active}">${m.is_active ? "সাইট বন্ধ করুন" : "সাইট চালু করুন"}</button>
+              <button class="btn plain small" data-admin="${m.id}">মুহতামিম অ্যাকাউন্ট বানান</button>
+            </span>
+          </div>
+          <div style="margin-top:8px"><strong>মডিউল চালু/বন্ধ:</strong>
+          ${MODULES.map(([k, t]) => `<div class="switch-row"><span>${t}</span>
+            <input type="checkbox" data-module="${k}" data-madrasa="${m.id}" ${m.modules[k] !== false ? "checked" : ""}></div>`).join("")}
+          </div></section>`).join("")}`);
+      const msg = document.getElementById("super-msg");
+      document.getElementById("super-logout").onclick = () => logout("admin");
+      document.getElementById("add-madrasa").onclick = async () => {
+        const name = prompt("মাদ্রাসার নাম:"); if (!name) return;
+        const slug = prompt("slug (ইংরেজি ছোট হাতের, যেমন: darul-ulum):"); if (!slug) return;
+        try {
+          await API.rpc("super_save_madrasa", { p_token: store.admin.token, p: { name, slug } });
+          pageSuper();
+        } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+      };
+      document.querySelectorAll("[data-toggle]").forEach((b) => b.onclick = async () => {
+        const turnOn = b.dataset.on !== "true";
+        if (!confirm(turnOn ? "সাইট চালু করবেন?" : "সাইট বন্ধ করবেন? তথ্য মুছবে না, শুধু সাইট বন্ধ থাকবে।")) return;
+        try {
+          await API.rpc("super_save_madrasa", { p_token: store.admin.token,
+            p: { id: b.dataset.toggle, is_active: turnOn } });
+          pageSuper();
+        } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+      });
+      document.querySelectorAll("[data-admin]").forEach((b) => b.onclick = async () => {
+        const username = prompt("মুহতামিমের ব্যবহারকারীর নাম (ইংরেজি):"); if (!username) return;
+        const display = prompt("নাম (বাংলায়):") || "";
+        const pin = prompt("পিন (কমপক্ষে ৪ সংখ্যা):"); if (!pin) return;
+        try {
+          await API.rpc("super_create_admin", { p_token: store.admin.token, p: {
+            madrasa_id: b.dataset.admin, username, display_name: display, role: "muhtamim", pin } });
+          msg.innerHTML = alertBox("ok", "মুহতামিম অ্যাকাউন্ট তৈরি হয়েছে। নাম ও পিন তাকে জানিয়ে দিন।");
+        } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+      });
+      document.querySelectorAll("[data-module]").forEach((cb) => cb.onchange = async () => {
+        try {
+          await API.rpc("super_set_module", { p_token: store.admin.token,
+            p_madrasa: cb.dataset.madrasa, p_key: cb.dataset.module, p_on: cb.checked });
+        } catch (e) { cb.checked = !cb.checked; msg.innerHTML = alertBox("error", e.message); }
+      });
+    } catch (e) {
+      if (/লগইন মেয়াদ/.test(e.message)) { store.admin = null; location.hash = "#/super-login"; return; }
+      shell(`<section class="card">${alertBox("error", e.message)}</section>`);
+    }
+  }
+
+  // ---------- রাউটিং ----------
+  async function loadSite() {
+    if (!API.configured()) { site = null; return; }
+    try { site = await API.rpc("public_site", { p_slug: API.slug }); }
+    catch (_) { site = null; }
+  }
+  async function route() {
+    const h = location.hash || "#/";
+    if (site === null && API.configured()) await loadSite();
+    if (h === "#/" || h === "") pageHome();
+    else if (h === "#/about") pageAbout();
+    else if (h === "#/admission") pageAdmission();
+    else if (h === "#/notices") pageNotices();
+    else if (h === "#/files") pageFiles();
+    else if (h === "#/gallery") pageGallery();
+    else if (h === "#/contact") pageContact();
+    else if (h === "#/admin-login") loginPage("admin");
+    else if (h === "#/guardian-login") loginPage("guardian");
+    else if (h === "#/super-login") loginPage("super");
+    else if (h === "#/guardian") pageGuardian();
+    else if (h === "#/super") pageSuper();
+    else if (h === "#/admin" || h === "#/admin/students") pageAdminStudents();
+    else if (h === "#/admin/applications") pageAdminApplications();
+    else if (h === "#/admin/classes") pageAdminClasses();
+    else if (h === "#/admin/attendance") pageAdminAttendance();
+    else if (h === "#/admin/fees") pageAdminFees();
+    else if (h === "#/admin/donors") pageAdminDonors();
+    else if (h === "#/admin/accounts") pageAdminAccounts();
+    else if (h === "#/admin/exams") pageAdminExams();
+    else if (h === "#/admin/routine") pageAdminRoutine();
+    else if (h === "#/admin/leave") pageAdminLeave();
+    else if (h === "#/admin/bkash") pageAdminBkash();
+    else if (h === "#/admin/library") pageAdminLibrary();
+    else if (h === "#/admin/gallery") pageAdminGallery();
+    else if (h === "#/admin/files") pageAdminFiles();
+    else if (h === "#/admin/notices") pageAdminNotices();
+    else if (h === "#/admin/teachers") pageAdminTeachers();
+    else if (h === "#/admin/reports") pageAdminReports();
+    else if (h === "#/admin/backup") pageAdminBackup();
+    else if (h === "#/admin/sms") pageAdminSms();
+    else if (h === "#/admin/settings") pageAdminSettings();
+    else pageHome();
+  }
+  window.addEventListener("hashchange", route);
+  route();
+})();
