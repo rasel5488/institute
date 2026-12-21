@@ -1235,3 +1235,252 @@ body.theme-dark .theme-btn { background: #2a1a1f; color: #ffd98a; border-color: 
   header.site-head .logo { width: 56px; height: 56px; }
 }
 .admission-band { background: #f7ecd4; }
+
+/* ===== v8: নরম মিনিমাল প্যালেট, মেনুতে আলোর effect, rectangle ছবি =====
+   মেরুন চোখে লাগছিল — বদলে নরম ঋষি/সবুজাভ-নীল মূল রঙ, হালকা পট,
+   সোনালি ছোঁয়া খুব কম। কাঠামো ও সেকশন ক্রম আগের নিজস্ব সাজেই আছে। */
+:root {
+  --deep: #4a8a76; --deep-dark: #356857; --orange: #b9975b; --orange-dark: #96793f;
+  --navy: #2c4238; --page-bg: #f7faf7; --head-bg: #ffffff; --sage: #e8f1ea;
+  --green: #4a8a76; --green-dark: #356857; --gold: #b9975b; --cream: #f7faf7;
+  --ink: #26332e; --muted: #6b7a72; --line: #dde8de;
+}
+body { background: var(--page-bg); color: var(--ink); }
+a { color: var(--deep-dark); }
+.btn { background: var(--deep); }
+.btn:hover { background: var(--deep-dark); }
+.btn-orange { background: var(--deep); color: #fff; }
+.btn-orange:hover { background: var(--deep-dark); }
+.btn-outline { color: var(--deep-dark); box-shadow: inset 0 0 0 2px var(--deep); }
+.btn-outline:hover { background: var(--deep); color: #fff; }
+.btn.plain { background: var(--sage); color: var(--deep-dark); }
+.alert.ok { background: var(--sage); color: var(--deep-dark); border-color: #c4dccb; }
+.badge, .class-chip { background: var(--sage); color: var(--deep-dark); }
+.side-nav a:hover, .side-nav a.active { background: var(--sage); color: var(--deep-dark); }
+.stat { background: #f0f5f0; }
+.avatar { background: var(--sage); }
+.routine-cell { background: #f0f5f0; }
+.sheet-head h1, .card h2, .sub-box h3, table.list th { color: var(--deep-dark); }
+
+/* হেডার ও টপবার: হালকা, গাঢ় ব্যান্ড কম */
+.topbar { background: var(--deep-dark); color: #eef5ef; }
+.marquee-item::after { color: #d9c491; }
+header.site-head { background: var(--head-bg); border-bottom: 1px solid var(--line); }
+.brand-name { color: var(--deep-dark); }
+.brand-slogan { color: var(--muted); }
+.logo-emblem { color: var(--deep-dark); }
+.theme-btn { border-color: var(--line); color: var(--deep-dark); background: #fff; }
+.lang-chip { color: var(--deep-dark); }
+
+/* মেনু বাটন: উপর থেকে আলো পড়ে নিচে feather-এর মতো মিশে যাওয়া
+   প্রতিটা আইটেমের উপরে উজ্জ্বল আলোর রেখা ও হালকা আভা, নিচে ধীরে মিলিয়ে যায়;
+   সক্রিয় মেনুতে আলোটা বেশি স্পষ্ট */
+nav.site-nav { background: #ffffff; border-bottom: 1px solid var(--line);
+  box-shadow: 0 4px 16px rgba(53,104,87,.08); }
+nav.site-nav a { position: relative; overflow: hidden; isolation: isolate;
+  color: var(--deep-dark); border-radius: 12px;
+  transition: color .2s ease, background .2s ease; }
+nav.site-nav a::before { content: ""; position: absolute; inset: 0; z-index: -1;
+  background:
+    radial-gradient(120% 90% at 50% -30%, rgba(255,246,214,.95), rgba(255,246,214,0) 55%),
+    linear-gradient(180deg, rgba(196,228,205,.85), rgba(196,228,205,.28) 45%, rgba(196,228,205,0) 78%);
+  opacity: .45; transition: opacity .25s ease; }
+nav.site-nav a::after { content: ""; position: absolute; top: 0; left: 18%; right: 18%;
+  height: 3px; border-radius: 0 0 6px 6px;
+  background: linear-gradient(90deg, transparent, rgba(217,196,145,.9), transparent);
+  opacity: .55; transition: opacity .25s ease; }
+nav.site-nav a:hover { background: transparent; color: var(--deep-dark); }
+nav.site-nav a:hover::before { opacity: .8; }
+nav.site-nav a:hover::after { opacity: .9; }
+nav.site-nav a.active { background: transparent; color: var(--deep-dark); font-weight: 800; }
+nav.site-nav a.active::before { opacity: 1;
+  background:
+    radial-gradient(130% 100% at 50% -35%, rgba(255,243,199,1), rgba(255,243,199,0) 58%),
+    linear-gradient(180deg, rgba(165,212,183,.95), rgba(165,212,183,.38) 48%, rgba(165,212,183,0) 82%); }
+nav.site-nav a.active::after { opacity: 1; left: 8%; right: 8%;
+  background: linear-gradient(90deg, transparent, var(--gold), transparent); }
+.nav-burger { color: var(--deep-dark); }
+
+/* হিরো: হালকা পট, ছবি rectangle soft rounded */
+.hero3 { background:
+    radial-gradient(circle at 88% 12%, rgba(185,151,91,.12), transparent 34%),
+    radial-gradient(circle at 6% 92%, rgba(74,138,118,.10), transparent 36%),
+    var(--page-bg);
+  border-bottom: 1px solid var(--line); }
+.hero3::before { background-image: radial-gradient(rgba(74,138,118,.22) 1.6px, transparent 1.7px); }
+.hero-kicker3 { color: var(--deep-dark); border-color: #c4dccb; background: rgba(255,255,255,.75); }
+.hero3-text h1 { color: var(--deep-dark); }
+.hero3-slogan { color: var(--deep); }
+.hero3-points li { color: var(--deep-dark); }
+.hero3-points svg { color: var(--deep); }
+.hero-arch { border-radius: 20px;
+  box-shadow: 0 18px 40px rgba(53,104,87,.18), 0 0 0 5px #fff; }
+.hero-arch-caption { background: rgba(53,104,87,.88); color: #f2f7f2; }
+.hero-dots3 button { border-color: var(--deep); }
+.hero-dots3 button.on { background: var(--deep); border-color: var(--deep); }
+
+/* নামাজের সারি: গাঢ় ব্যান্ডের বদলে হালকা ঋষি পট */
+.prayer-strip { background: var(--sage); color: var(--deep-dark);
+  border-bottom: 1px solid var(--line); }
+.prayer-strip b { color: var(--deep-dark); }
+.ps-date { color: var(--deep-dark); }
+.ps-dot { color: var(--gold); }
+.ps-waqt { background: rgba(255,255,255,.75); }
+
+/* সেকশন ও কার্ড: নরম ছায়া, সোনালি কম */
+.eyebrow { color: var(--deep); }
+.eyebrow::before { color: var(--gold); }
+.sec-head h2 { color: var(--deep-dark); }
+.dash-divider i { background: var(--deep); }
+.dash-divider i:nth-child(2) { background: var(--gold); }
+.home-sec.band { background: #eef4ee; }
+.home-sec.band-soft { background: #f2f7f2; }
+.goal-card, .fund-card, .article-card { box-shadow: 0 8px 24px rgba(53,104,87,.10); }
+.goal-tab { background: var(--deep); border-radius: 14px;
+  box-shadow: 0 6px 16px rgba(53,104,87,.28); }
+.goal-card h3, .fund-body h3, .article-body h3 { color: var(--deep-dark); }
+.fund-chip { color: var(--deep-dark); }
+.fund-img::after, .article-img::after {
+  background: linear-gradient(180deg, rgba(53,104,87,.22), transparent 55%); }
+.article-chip { background: var(--deep); }
+.article-link { color: var(--deep-dark); }
+.home-dept { border-top: 4px solid #c4dccb;
+  box-shadow: 0 8px 24px rgba(53,104,87,.09); }
+.home-dept h3 { color: var(--deep-dark); }
+.acad-icon { background: linear-gradient(145deg, #5d9a84, var(--deep)); color: #f4f8f4;
+  box-shadow: 0 7px 16px rgba(53,104,87,.26); }
+.dept-card h3 { color: var(--deep-dark); }
+.acad-card { border-top-color: #c4dccb; box-shadow: 0 8px 24px rgba(53,104,87,.09); }
+.exam-step { background: #f0f5f0; border-left-color: #c4dccb; }
+.exam-step strong { color: var(--deep-dark); }
+.acad-admission { background: linear-gradient(150deg, #eef4ee, #f7faf7); }
+.needs-mini svg { color: var(--deep); }
+.routine-sample td:first-child { color: var(--deep-dark); }
+.admission-band { background: var(--sage); }
+
+/* নোটিশ বোর্ড: গাঢ় প্যানেলের বদলে হালকা পট, সাদা কার্ড */
+.notice-board { background: #eef4ee;
+  box-shadow: inset 0 0 0 1px var(--line), 0 14px 34px rgba(53,104,87,.12); }
+.nb-title { color: var(--deep-dark); }
+.nb-sub { color: var(--muted); }
+.notice-card { border-top-color: #c4dccb; box-shadow: 0 8px 22px rgba(53,104,87,.12); }
+.notice-card:hover { box-shadow: 0 14px 28px rgba(53,104,87,.16); }
+.notice-cat { background: var(--sage); color: var(--deep-dark); }
+.notice-new { background: var(--deep); }
+.notice-card h3 { color: var(--deep-dark); }
+.notice-foot { border-top-color: var(--line); }
+.notice-foot-ic { color: var(--deep); }
+.notice-empty { color: var(--muted); }
+
+/* দান, ফাইল, যোগাযোগ */
+.donate-card2 { border-top: 4px solid #c4dccb;
+  box-shadow: 0 12px 30px rgba(53,104,87,.13); }
+.donate-card2 h2 { color: var(--deep-dark); }
+.amount-box span { color: var(--deep-dark); }
+.donate-alt { color: var(--deep-dark); }
+.files-block { border-color: var(--line); box-shadow: 0 6px 20px rgba(53,104,87,.07); }
+.files-block h2, .dl-meta strong { color: var(--deep-dark); }
+.files-sub { color: var(--deep-dark); }
+.dl-ic { background: var(--sage); color: var(--deep-dark); }
+.dl-row, .needs-rows li { border-color: var(--line); }
+.needs-no { background: var(--deep); color: #fff; }
+.contact-grid { border-color: var(--line); box-shadow: 0 6px 20px rgba(53,104,87,.07); }
+.contact-card + .contact-card { border-left-color: var(--line); }
+.contact-card p, .contact-card p a { color: var(--deep-dark); }
+.contact-card p a:hover { color: var(--deep); }
+.contact-map-info h3 { color: var(--deep-dark); }
+
+/* ছবির শেপ: সব rectangle, কোণা soft rounded */
+.about-photo { border-radius: 20px;
+  box-shadow: 16px 16px 0 rgba(185,151,91,.18), -16px -16px 0 rgba(74,138,118,.12); }
+.about-badge { background: var(--deep-dark); color: #f2f7f2;
+  box-shadow: 0 10px 24px rgba(53,104,87,.28); }
+.home-gallery img { border-radius: 16px; box-shadow: 0 10px 24px rgba(53,104,87,.14); }
+.home-gallery figcaption { color: var(--deep-dark); }
+.gallery-grid img, .gallery-big img, .gallery-admin-grid img { border-radius: 14px; }
+.fund-img, .article-img { border-radius: 0; }
+.contact-map { border-radius: 18px; }
+.hero-img { border-radius: 16px; }
+
+/* ফুটার: নরম গাঢ় ঋষি, চোখে বাঁধে না */
+footer.site-foot { background: #38594c; color: #dfeae1; }
+.foot-logo { color: #d9c491; }
+.foot-slogan { color: #d9c491; }
+.foot-brand p, .foot-col p { color: #c3d4c7; }
+.foot-col h3 { border-bottom-color: rgba(217,196,145,.7); }
+.foot-col a { color: #dfeae1; }
+.foot-col a:hover { color: #ffffff; }
+.to-top { background: var(--deep); box-shadow: 0 10px 24px rgba(53,104,87,.30); }
+.to-top:hover { background: var(--deep-dark); }
+
+/* Dark theme: নরম গাঢ় সবুজাভ */
+body.theme-dark { background: #14201b; color: #e2ece4; }
+body.theme-dark header.site-head { background: #1a2a22; border-bottom-color: #2c4238; }
+body.theme-dark .brand-name { color: #fff; }
+body.theme-dark .brand-slogan { color: #a9c4b2; }
+body.theme-dark .logo-emblem { color: #a9c4b2; }
+body.theme-dark .lang-chip { color: #e2ece4; }
+body.theme-dark nav.site-nav { background: #1a2a22; border-bottom-color: #2c4238;
+  box-shadow: 0 6px 18px rgba(0,0,0,.35); }
+body.theme-dark nav.site-nav a { color: #e2ece4; }
+body.theme-dark nav.site-nav a:hover { background: transparent; color: #fff; }
+body.theme-dark nav.site-nav a::before {
+  background:
+    radial-gradient(120% 90% at 50% -30%, rgba(255,246,214,.28), rgba(255,246,214,0) 55%),
+    linear-gradient(180deg, rgba(165,212,183,.30), rgba(165,212,183,.10) 45%, rgba(165,212,183,0) 78%); }
+body.theme-dark nav.site-nav a.active { background: transparent; color: #fff; }
+body.theme-dark nav.site-nav a.active::before {
+  background:
+    radial-gradient(130% 100% at 50% -35%, rgba(255,243,199,.38), rgba(255,243,199,0) 58%),
+    linear-gradient(180deg, rgba(165,212,183,.42), rgba(165,212,183,.14) 48%, rgba(165,212,183,0) 82%); }
+body.theme-dark .nav-burger { color: #e2ece4; }
+body.theme-dark .hero3 { background:
+  radial-gradient(circle at 88% 12%, rgba(185,151,91,.12), transparent 34%),
+  radial-gradient(circle at 6% 92%, rgba(74,138,118,.20), transparent 36%), #14201b;
+  border-bottom-color: #2c4238; }
+body.theme-dark .hero3-text h1 { color: #fff; }
+body.theme-dark .hero3-slogan { color: #a9c4b2; }
+body.theme-dark .hero3-sub, body.theme-dark .sec-head p, body.theme-dark .goal-card p,
+body.theme-dark .fund-body p, body.theme-dark .article-body p, body.theme-dark .home-dept p {
+  color: #b3c6b8; }
+body.theme-dark .hero-kicker3 { background: rgba(255,255,255,.06); color: #cfe3d4;
+  border-color: #2c5a43; }
+body.theme-dark .hero3-points li { color: #e2ece4; }
+body.theme-dark .prayer-strip { background: #1d2f26; color: #cfe3d4; border-bottom-color: #2c4238; }
+body.theme-dark .prayer-strip b, body.theme-dark .ps-date { color: #fff; }
+body.theme-dark .ps-waqt { background: rgba(255,255,255,.10); }
+body.theme-dark .btn-outline { color: #cfe3d4; box-shadow: inset 0 0 0 2px var(--deep); }
+body.theme-dark .btn-outline:hover { background: var(--deep); color: #fff; }
+body.theme-dark .home-sec, body.theme-dark .page-card, body.theme-dark .goal-card,
+body.theme-dark .fund-body, body.theme-dark .article-body, body.theme-dark .donate-card2,
+body.theme-dark .home-dept, body.theme-dark .acad-card, body.theme-dark .contact-card,
+body.theme-dark .needs-list li, body.theme-dark .file-card, body.theme-dark .exam-step {
+  background: #1d2f26; color: #e2ece4; }
+body.theme-dark .home-sec.band, body.theme-dark .home-sec.band-soft { background: #182820; }
+body.theme-dark .notice-board { background: #182820;
+  box-shadow: inset 0 0 0 1px #2c4238, 0 14px 34px rgba(0,0,0,.35); }
+body.theme-dark .nb-title { color: #fff; }
+body.theme-dark .nb-sub { color: #b3c6b8; }
+body.theme-dark .sec-head h2, body.theme-dark .goal-card h3, body.theme-dark .fund-body h3,
+body.theme-dark .article-body h3, body.theme-dark .donate-card2 h2,
+body.theme-dark .home-dept h3, body.theme-dark .acad-card h3, body.theme-dark .contact-card h3,
+body.theme-dark .exam-step strong, body.theme-dark .file-meta strong,
+body.theme-dark .home-gallery figcaption { color: #fff; }
+body.theme-dark .eyebrow { color: #a9c4b2; }
+body.theme-dark .page-card, body.theme-dark .card { background: #1d2f26; color: #e2ece4;
+  border-color: #2c4238; }
+body.theme-dark .files-block { background: #1d2f26; border-color: #2c4238; }
+body.theme-dark .dl-row, body.theme-dark .needs-rows li { border-color: #2c4238; }
+body.theme-dark .contact-grid { background: #1d2f26; border-color: #2c4238; }
+body.theme-dark .contact-card + .contact-card { border-color: #2c4238; }
+body.theme-dark .class-chip { background: #244034; color: #cfe3d4; }
+body.theme-dark .theme-btn { background: #1d2f26; color: #cfe3d4; border-color: #2c5a43; }
+
+/* ফোনে ছবির শেপও rectangle soft */
+@media (max-width: 768px) {
+  .hero-arch { height: 420px; border-radius: 18px; }
+}
+@media (max-width: 560px) {
+  .home-gallery img { height: 170px; border-radius: 14px; }
+  .about-photo { border-radius: 16px; }
+}
