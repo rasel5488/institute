@@ -2061,3 +2061,58 @@ body.theme-dark nav.site-nav a.active {
 }
 body.theme-dark nav.site-nav a.active::before { opacity: 1; }
 body.theme-dark nav.site-nav a.active::after { opacity: 1; }
+
+/* ===== v14: মেনু নরমাল, আলো পুরোপুরি বাদ (রাসেল ভাইয়ের শেষ কথা) =====
+   বাটন সাদামাটা থাকবে। সিলেক্ট করা (বর্তমান পেজের) বাটন কমলা
+   pill পটে বোল্ড লেখায় স্পষ্ট বোঝা যাবে। Hover-এ শুধু হালকা
+   পট বদল, কোনো আলো নয়। ডেস্কটপ, ফোন প্যানেল ও dark theme। */
+nav.site-nav a {
+  background: transparent;
+  box-shadow: none;
+  text-shadow: none;
+  color: #eaf5ef;
+  font-weight: 700;
+  transition: background .18s ease, color .18s ease;
+}
+nav.site-nav a::before,
+nav.site-nav a::after { content: none; display: none; }
+nav.site-nav a:hover {
+  background: rgba(255,255,255,.14);
+  box-shadow: none;
+  color: #fff;
+}
+nav.site-nav a:focus-visible {
+  outline: 2px solid #ffd98a;
+  outline-offset: -2px;
+  background: rgba(255,255,255,.14);
+  color: #fff;
+}
+nav.site-nav a.active {
+  background: var(--orange);
+  color: #fff;
+  font-weight: 800;
+  box-shadow: inset 0 -3px 0 rgba(255,255,255,.85);
+}
+nav.site-nav a.active:hover { background: var(--orange); color: #fff; }
+/* Dark theme-এও একই নরমাল ধাঁচ */
+body.theme-dark nav.site-nav a {
+  background: transparent;
+  box-shadow: none;
+  text-shadow: none;
+  color: #eaf5ef;
+}
+body.theme-dark nav.site-nav a::before,
+body.theme-dark nav.site-nav a::after { content: none; display: none; }
+body.theme-dark nav.site-nav a:hover,
+body.theme-dark nav.site-nav a:focus-visible {
+  background: rgba(255,255,255,.14);
+  box-shadow: none;
+  color: #fff;
+}
+body.theme-dark nav.site-nav a.active {
+  background: var(--orange);
+  color: #fff;
+  font-weight: 800;
+  box-shadow: inset 0 -3px 0 rgba(255,255,255,.85);
+}
+body.theme-dark nav.site-nav a.active:hover { background: var(--orange); color: #fff; }
