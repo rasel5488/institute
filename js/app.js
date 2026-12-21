@@ -18,46 +18,170 @@
   function settings() { return (site && site.settings) || { name: "জামিয়া নূরুল হুদা মাদ্রাসা" }; }
   function moduleOn(key) { return !site || !site.modules || site.modules[key] !== false; }
 
+  // ---------- পাবলিক চেহারা: হেডার/নামাজ widget/থিম ----------
+  let pubTimers = [];
+  function clearPubTimers() { pubTimers.forEach(clearInterval); pubTimers = []; }
+  const bnDigits = (v) => String(v).replace(/[0-9]/g, (d) => "০১২৩৪৫৬৭৮৯"[d]);
+  function hijriText() {
+    try {
+      return new Intl.DateTimeFormat("bn-BD-u-ca-islamic", { day: "numeric", month: "long", year: "numeric" }).format(new Date());
+    } catch (_) { return ""; }
+  }
+  function banglaDateText() {
+    // বাংলা সন: ১৪ এপ্রিল থেকে নতুন বছর (সরল হিসাব)
+    const now = new Date(), y = now.getFullYear();
+    const startThis = new Date(y, 3, 14);
+    const bnYear = now >= startThis ? y - 593 : y - 594;
+    const months = ["বৈশাখ", "জ্যৈষ্ঠ", "আষাঢ়", "শ্রাবণ", "ভাদ্র", "আশ্বিন", "কার্তিক", "অগ্রহায়ণ", "পৌষ", "মাঘ", "ফাল্গুন", "চৈত্র"];
+    const starts = [[3, 14], [4, 15], [5, 15], [6, 16], [7, 16], [8, 16], [9, 17], [10, 16], [11, 15], [0, 14], [1, 13], [2, 15]];
+    let mi = 0, day = 1;
+    for (let i = 0; i < 12; i++) {
+      const yy = starts[i][0] >= 3 ? (now >= startThis ? y : y - 1) : (now >= startThis ? y + 1 : y);
+      const st = new Date(yy, starts[i][0], starts[i][1]);
+      const nx = i < 11 ? new Date(starts[i + 1][0] >= 3 ? (now >= startThis ? y : y - 1) : (now >= startThis ? y + 1 : y), starts[i + 1][0], starts[i + 1][1])
+        : new Date(now >= startThis ? y + 1 : y, 3, 14);
+      if (now >= st && now < nx) { mi = i; day = Math.floor((now - st) / 86400000) + 1; break; }
+    }
+    return bnDigits(day) + " " + months[mi] + " " + bnDigits(bnYear) + " বঙ্গাব্দ";
+  }
+  // ঢাকার আনুমানিক সূর্যোদয়/সূর্যাস্ত ও ওয়াক্ত (সৌর হিসাব, স্থানীয় মসজিদের সময়ই চূড়ান্ত)
+  function sunTimes() {
+    const now = new Date();
+    const start = new Date(now.getFullYear(), 0, 0);
+    const doy = Math.floor((now - start) / 86400000);
+    const lat = 23.81 * Math.PI / 180;
+    const decl = -23.44 * Math.PI / 180 * Math.cos(2 * Math.PI * (doy + 10) / 365);
+    const cosH = Math.max(-1, Math.min(1, -Math.tan(lat) * Math.tan(decl)));
+    const halfDay = Math.acos(cosH) * 12 / Math.PI; // ঘণ্টা
+    const noon = 12.02; // ঢাকায় আনুমানিক সৌর মধ্যাহ্ন
+    const rise = noon - halfDay, set = noon + halfDay;
+    const fmt = (h) => {
+      let hh = Math.floor(h), mm = Math.round((h - hh) * 60);
+      if (mm === 60) { hh++; mm = 0; }
+      const ap = hh >= 12 ? "অপরাহ্ন" : "পূর্বাহ্ন";
+      const h12 = hh % 12 === 0 ? 12 : hh % 12;
+      return bnDigits(h12) + ":" + bnDigits(String(mm).padStart(2, "0")) + " " + ap;
+    };
+    const waqts = [["ফজর", rise - 1.25], ["যোহর", noon + 0.15], ["আসর", noon + (set - noon) * 0.55],
+      ["মাগরিব", set + 0.05], ["ইশা", set + 1.35]];
+    const curH = now.getHours() + now.getMinutes() / 60;
+    let cur = waqts[waqts.length - 1], next = waqts[0];
+    for (let i = 0; i < waqts.length; i++) {
+      if (curH >= waqts[i][1]) { cur = waqts[i]; next = waqts[(i + 1) % waqts.length]; }
+    }
+    return { rise: fmt(rise), set: fmt(set), cur: cur[0] + " " + fmt(cur[1]), next: next[0] + " " + fmt(next[1]) };
+  }
+  function prayerWidget() {
+    const t = sunTimes();
+    const en = new Date().toLocaleDateString("bn-BD", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+    return `<div class="prayer-card" title="ঢাকার আনুমানিক সময়; স্থানীয় মসজিদের সময়ই চূড়ান্ত">
+      <div class="prayer-dates"><span>${esc(hijriText())}</span><span>${esc(banglaDateText())}</span><span>${esc(en)}</span></div>
+      <div class="prayer-times">
+        <span>সূর্যোদয় <b>${t.rise}</b></span><span>সূর্যাস্ত <b>${t.set}</b></span>
+        <span class="waqt-cur">বর্তমান ওয়াক্ত <b>${t.cur}</b></span><span>পরের ওয়াক্ত <b>${t.next}</b></span>
+      </div></div>`;
+  }
+  function logoHtml(cls) {
+    const s = settings();
+    return s.logo_data ? `<img class="${cls}" src="${esc(s.logo_data)}" alt="">`
+      : `<div class="${cls} logo-emblem" aria-hidden="true"><span>ن</span></div>`;
+  }
+  function socialIcons() {
+    const s = settings();
+    const items = [
+      ["f", s.facebook_url, "Facebook"], ["▶", s.youtube_url, "YouTube"],
+      ["✉", s.email ? "mailto:" + s.email : "#/contact", "ইমেইল"],
+      ["☎", s.phone ? "tel:" + String(s.phone).replace(/[^0-9+]/g, "") : "#/contact", "ফোন"],
+    ];
+    return items.map(([icon, href, label]) =>
+      `<a class="social-dot" href="${esc(href || "#/contact")}" ${/^https?:/.test(href || "") ? 'target="_blank" rel="noopener"' : ""} aria-label="${label}" title="${label}">${icon}</a>`).join("");
+  }
+  function applyTheme() {
+    document.body.classList.toggle("theme-dark", localStorage.getItem("mm_theme") === "dark");
+  }
+
   function shell(mainHtml, nav) {
     const s = settings();
     document.title = s.name || "মাদ্রাসা";
+    clearPubTimers();
+    applyTheme();
+    const notices = (site && site.notices) || [];
+    const marquee = notices.length
+      ? notices.map((n) => esc(n.title)).join(" &nbsp;✦&nbsp; ")
+      : esc(s.slogan || "আসসালামু আলাইকুম ওয়া রাহমাতুল্লাহ");
+    const nameParts = String(s.name || "মাদ্রাসা").split(" ");
+    const nameTop = nameParts.slice(0, Math.ceil(nameParts.length / 2)).join(" ");
+    const nameBottom = nameParts.slice(Math.ceil(nameParts.length / 2)).join(" ");
     app.innerHTML = `
-      <div class="topbar"><div class="wrap topbar-in">
-        <span>${s.address ? esc(s.address) : ""}</span>
-        <span>${s.phone ? "মোবাইল: " + esc(s.phone) : ""}${s.email ? " · " + esc(s.email) : ""}</span>
-      </div></div>
-      <header class="site-head"><div class="wrap head-in">
-        ${s.logo_data ? `<img class="logo" src="${esc(s.logo_data)}" alt="">` : `<div class="logo logo-text">ن</div>`}
-        <div class="brand">
-          <h1>${esc(s.name || "মাদ্রাসা")}</h1>
-          ${s.slogan ? `<p class="slogan">${esc(s.slogan)}</p>` : ""}
-        </div>
-        <a class="btn gold head-cta" href="#/admission">ভর্তি আবেদন</a>
-      </div></header>
-      ${nav || ""}
-      <main>${mainHtml}</main>
-      <footer class="site-foot"><div class="wrap foot-grid">
-        <div><h3>${esc(s.name || "")}</h3><p>${esc(s.slogan || "")}</p></div>
-        <div><h3>দ্রুত লিংক</h3>
-          <a href="#/">হোম</a><a href="#/about">আমাদের সম্পর্কে</a>
-          <a href="#/admission">ভর্তি</a><a href="#/notices">নোটিশ</a></div>
-        <div><h3>যোগাযোগ</h3>
-          <p>${esc(s.address || "")}</p><p>${esc(s.phone || "")}</p><p>${esc(s.email || "")}</p></div>
-        <div><h3>লগইন</h3>
-          <a href="#/guardian-login">অভিভাবক লগইন</a>
-          <a href="#/admin-login">অ্যাডমিন লগইন</a>
-          <a href="#/super-login">সুপার অ্যাডমিন</a></div>
+      <div class="head-block">
+        <div class="topbar"><div class="marquee"><div class="marquee-track">
+          <span>${marquee}</span><span aria-hidden="true">${marquee}</span>
+        </div></div></div>
+        <header class="site-head"><div class="wrap head-in">
+          <a class="brand-lockup" href="#/">
+            ${logoHtml("logo")}
+            <span class="brand-lines">
+              <span class="brand-top">${esc(nameTop)}</span>
+              <span class="brand-bottom">${esc(nameBottom || s.slogan || "")}</span>
+            </span>
+          </a>
+          ${prayerWidget()}
+          <div class="head-actions">
+            <div class="head-btns">
+              <button class="theme-btn" id="theme-btn" type="button" aria-label="থিম বদলান" title="থিম বদলান">◐</button>
+              <a class="btn btn-orange" href="#/donate">দান করুন</a>
+              <a class="btn btn-deep" href="#/guardian-login">অ্যাকাউন্ট</a>
+            </div>
+            <div class="head-social"><span class="lang-chip">BD&nbsp;বাং</span>${socialIcons()}</div>
+          </div>
+        </div></header>
+        ${nav || publicNav("")}
       </div>
-      <div class="foot-bottom">© ${esc(s.name || "")} — সর্বস্বত্ব সংরক্ষিত</div></footer>`;
+      <main class="${nav ? "public-main" : "inner-main"}">${mainHtml}</main>
+      <footer class="site-foot">
+        <div class="wrap foot-center">
+          ${logoHtml("foot-logo")}
+          <div class="foot-name">${esc(s.name || "")}</div>
+          <nav class="foot-links">
+            <a href="#/">হোম</a><a href="#/about">আমাদের সম্পর্কে</a><a href="#/departments">বিভাগসমূহ</a>
+            <a href="#/admission">ভর্তি</a><a href="#/notices">নোটিশ বোর্ড</a><a href="#/gallery">গ্যালারি</a>
+            <a href="#/donate">দান</a><a href="#/contact">যোগাযোগ</a>
+          </nav>
+          <div class="foot-social">${socialIcons()}
+            ${s.phone ? `<a class="foot-phone" href="tel:${esc(String(s.phone).replace(/[^0-9+]/g, ""))}">☎ ${esc(s.phone)}</a>` : ""}
+          </div>
+        </div>
+        <div class="foot-bottom">© ${bnDigits(new Date().getFullYear())} ${esc(s.name || "")} — সর্বস্বত্ব সংরক্ষিত</div>
+      </footer>
+      <button class="to-top" id="to-top" type="button" aria-label="উপরে যান" title="উপরে যান">↑</button>`;
     window.scrollTo(0, 0);
+    document.getElementById("theme-btn").onclick = () => {
+      localStorage.setItem("mm_theme", localStorage.getItem("mm_theme") === "dark" ? "light" : "dark");
+      applyTheme();
+    };
+    document.getElementById("to-top").onclick = () => window.scrollTo({ top: 0, behavior: "smooth" });
+    const burger = document.getElementById("nav-burger");
+    if (burger) burger.onclick = () => document.getElementById("nav-links").classList.toggle("open");
   }
 
   function publicNav(active) {
-    const links = [["#/", "হোম"], ["#/about", "আমাদের সম্পর্কে"], ["#/admission", "ভর্তি"],
-      ["#/notices", "নোটিশ"], ["#/files", "ফাইল"], ["#/gallery", "ছবি"], ["#/contact", "যোগাযোগ"]];
-    return `<nav class="site-nav"><div class="wrap nav-in">${links
-      .filter(([h]) => (h !== "#/files" || moduleOn("files")) && (h !== "#/gallery" || moduleOn("gallery")) && (h !== "#/notices" || moduleOn("notices")))
-      .map(([h, t]) => `<a href="${h}" class="${h === active ? "active" : ""}">${t}</a>`).join("")}</div></nav>`;
+    const links = [["#/", "হোম"], ["#/about", "আমাদের সম্পর্কে"], ["#/departments", "বিভাগসমূহ"],
+      ["#/admission", "ভর্তি"], ["#/notices", "নোটিশ বোর্ড"], ["#/academic", "একাডেমিক"],
+      ["#/files", "ফাইল"], ["#/gallery", "গ্যালারি"], ["#/donate", "দান"],
+      ["#/contact", "যোগাযোগ"]];
+    const shown = links.filter(([h]) =>
+      (h !== "#/files" || moduleOn("files")) && (h !== "#/gallery" || moduleOn("gallery")) &&
+      (h !== "#/notices" || moduleOn("notices")));
+    return `<nav class="site-nav"><div class="wrap nav-bar">
+      <button class="nav-burger" id="nav-burger" type="button" aria-label="মেনু">☰</button>
+      <div class="nav-in" id="nav-links">${shown
+        .map(([h, t]) => `<a href="${h}" class="${h === active ? "active" : ""}">${t}</a>`).join("")}</div>
+    </div></nav>`;
+  }
+  function secHead(eyebrow, title, subtitle) {
+    return `<div class="sec-head"><span class="eyebrow">${esc(eyebrow)}</span>
+      <h2>${esc(title)}</h2><div class="dash-divider"><i></i><i></i><i></i></div>
+      ${subtitle ? `<p>${esc(subtitle)}</p>` : ""}</div>`;
   }
 
   const taka = (n) => "৳" + Number(n || 0).toLocaleString("bn-BD", { maximumFractionDigits: 2 });
@@ -125,101 +249,260 @@
   const compressPhoto = (file) => compressImage(file, 480, 70000);
 
   // ---------- পাবলিক পেজ ----------
+  const FUNDS = [
+    ["যাকাত", "যাকাতের অর্থ শরিয়তসম্মত খাতে আলাদা হিসাব রেখে ব্যয় করা হয়।", "#b7791f"],
+    ["সদকা", "সদকার অর্থ অসহায় ছাত্র ও দ্বীনি কাজে ব্যয় হয়।", "#0a7a5c"],
+    ["লিল্লাহ", "লিল্লাহর অর্থ মাদ্রাসার যেকোনো কল্যাণমূলক কাজে লাগে।", "#2563eb"],
+    ["সাধারণ", "সাধারণ দান মাদ্রাসার দৈনন্দিন পরিচালনায় সহায়তা করে।", "#04543f"],
+    ["ভবন নির্মাণ", "নতুন ভবন ও শ্রেণিকক্ষ নির্মাণে আপনার অংশগ্রহণ।", "#c2410c"],
+    ["এতিম তহবিল", "এতিম ছাত্রদের খাবার, পোশাক ও পড়াশোনার খরচ।", "#7c3aed"],
+    ["মসজিদ", "মসজিদের রক্ষণাবেক্ষণ ও প্রয়োজনীয় কাজে দান।", "#0f766e"],
+    ["ছাত্র বৃত্তি", "মেধাবী ও গরিব ছাত্রদের বৃত্তির জন্য সহায়তা।", "#be185d"],
+  ];
+  const ARTICLES = [
+    ["নামাজ", "পাঁচ ওয়াক্ত নামাজের যত্ন", "নামাজ মুমিনের জীবনের কেন্দ্র। সময়মতো জামাতের সঙ্গে নামাজ আদায়ের অভ্যাস ছোটবেলা থেকেই গড়ে তোলা আমাদের চেষ্টা। পরিবারের সবাই মিলে নামাজের পরিবেশ তৈরি করলে সন্তান সহজে অভ্যস্ত হয়।"],
+    ["কুরআন", "প্রতিদিন কুরআন তিলাওয়াত", "অল্প হলেও প্রতিদিন নিয়মিত কুরআন তিলাওয়াত করা উত্তম। অর্থ বুঝে পড়লে হৃদয়ে প্রভাব পড়ে বেশি। সন্তানকে প্রতিদিন নির্দিষ্ট সময়ে তিলাওয়াতে বসানোর অভ্যাস করুন।"],
+    ["আখলাক", "সুন্দর চরিত্রের গুরুত্ব", "ইলমের সঙ্গে আমল ও আখলাক না থাকলে শিক্ষা পূর্ণ হয় না। সত্যবাদিতা, বড়দের সম্মান আর ছোটদের স্নেহ — এগুলোই একজন ছাত্রের আসল পরিচয়।"],
+    ["দোয়া", "সকাল-সন্ধ্যার দোয়া", "সকাল ও সন্ধ্যায় মাসনুন দোয়াগুলো পড়লে সারাদিন আল্লাহর হেফাজতে থাকা যায়। পরিবারের সবাইকে নিয়ে অল্প সময় দোয়ার মজলিস বসানো যেতে পারে।"],
+    ["রোজা", "রমজানের প্রস্তুতি", "রমজান আসার আগেই নামাজ, তিলাওয়াত ও দান-সদকার অভ্যাস বাড়িয়ে নিলে মাসটি কাজে লাগানো সহজ হয়। ছোটদের ধীরে ধীরে রোজায় অভ্যস্ত করুন।"],
+    ["পরিবার", "সন্তানের দ্বীনি পরিবেশ", "ঘরে দ্বীনি বই, নামাজের জায়গা আর ভালো সঙ্গ থাকলে সন্তান নিজে থেকেই দ্বীনের দিকে ঝুঁকে। বাবা-মায়ের আমলই সন্তানের প্রথম পাঠ।"],
+  ];
+  function donateFormHtml() {
+    return `<section class="donate-wrap"><form class="donate-card2" id="donate-form">
+      <h2>দান করুন</h2>
+      <div class="donate-row">
+        <select name="fund" aria-label="দান তহবিল">${FUNDS.map(([f]) => `<option>${f}</option>`).join("")}</select>
+        <input name="contact" placeholder="ফোন / ইমেইল" aria-label="ফোন বা ইমেইল">
+        <div class="amount-box"><span>৳</span><input name="amount" type="number" min="1" inputmode="decimal" placeholder="পরিমাণ" aria-label="পরিমাণ"></div>
+        <button class="btn btn-orange donate-submit" type="submit">দান করুন</button>
+      </div>
+      <div id="donate-msg"></div>
+      <a class="donate-alt" href="#/donate">অন্য মাধ্যমে দান করতে চাইলে এখানে দেখুন</a>
+    </form></section>`;
+  }
+  function wireDonateForm() {
+    const form = document.getElementById("donate-form");
+    if (!form) return;
+    form.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const s = settings();
+      const fund = form.fund.value, amount = form.amount.value, contact = form.contact.value.trim();
+      const msg = document.getElementById("donate-msg");
+      if (!amount || Number(amount) <= 0) {
+        msg.innerHTML = alertBox("error", "অনুগ্রহ করে দানের পরিমাণ লিখুন।"); return;
+      }
+      msg.innerHTML = `<div class="alert ok">
+        <strong>${esc(fund)} খাতে ${taka(amount)} দানের জন্য ধন্যবাদ।</strong><br>
+        ${s.bkash_number ? `বিকাশ নম্বর <b class="name-font">${esc(s.bkash_number)}</b>-এ টাকা পাঠিয়ে
+          ${s.phone ? `<a href="tel:${esc(String(s.phone).replace(/[^0-9+]/g, ""))}">${esc(s.phone)}</a> নম্বরে` : "অফিসে"}
+          জানালে রসিদ দেওয়া হবে।` : `দান পাঠানোর নম্বর জানতে <a href="#/contact">যোগাযোগ করুন</a>।`}
+        ${contact ? `<br>আপনার যোগাযোগ: ${esc(contact)}` : ""}
+      </div>`;
+    });
+    document.querySelectorAll("[data-fund]").forEach((b) => b.onclick = () => {
+      form.fund.value = b.dataset.fund;
+      form.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+  }
+  function autoCarousel(id) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    pubTimers.push(setInterval(() => {
+      if (!document.body.contains(el)) return;
+      const card = el.querySelector(":scope > *");
+      const step = card ? card.offsetWidth + 18 : 300;
+      if (el.scrollLeft + el.clientWidth >= el.scrollWidth - 10) el.scrollTo({ left: 0, behavior: "smooth" });
+      else el.scrollBy({ left: step, behavior: "smooth" });
+    }, 3500));
+  }
   function pageHome() {
     const s = settings();
-    const notices = (site && site.notices) || [];
     const gallery = (site && site.gallery) || [];
-    const classes = (site && site.classes) || [];
-    const deps = (s.departments || "").split("\n").map((x) => x.trim()).filter(Boolean);
+    const slides = gallery.length ? gallery.slice(0, 5) : [null];
     shell(`
-      ${!API.configured() ? alertBox("info", "ব্যাকএন্ড এখনো সংযোগ করা হয়নি। README দেখে Supabase সেটআপ করে config.js-এ তথ্য বসান।") : ""}
-      ${site && site.active === false ? alertBox("error", "এই মাদ্রাসার সাইট এখন বন্ধ আছে।") : ""}
-      <section class="hero">
-        <div class="hero-text">
-          <p class="hero-kicker">আসসালামু আলাইকুম ওয়া রাহমাতুল্লাহ</p>
-          <h2>${esc(s.name || "মাদ্রাসা")}</h2>
-          <p>${esc(s.about || "আমাদের মাদ্রাসায় আপনাকে স্বাগতম।")}</p>
-          <div class="btn-row">
-            <a class="btn gold" href="#/admission">অনলাইনে ভর্তির আবেদন করুন</a>
-            <a class="btn plain" href="#/about">আমাদের সম্পর্কে জানুন</a>
-          </div>
+      ${!API.configured() ? `<div class="wrap">${alertBox("info", "ব্যাকএন্ড এখনো সংযোগ করা হয়নি। README দেখে Supabase সেটআপ করে config.js-এ তথ্য বসান।")}</div>` : ""}
+      ${site && site.active === false ? `<div class="wrap">${alertBox("error", "এই মাদ্রাসার সাইট এখন বন্ধ আছে।")}</div>` : ""}
+      <section class="hero2">
+        ${slides.map((p, i) => `<div class="hero-slide ${i === 0 ? "on" : ""}">
+          ${p ? `<img src="${esc(p.photo_data)}" alt="">` : `<div class="hero-blank"></div>`}
+        </div>`).join("")}
+        <div class="hero-shade"></div>
+        <div class="wrap hero-content">
+          <p class="hero-kicker2">আসসালামু আলাইকুম ওয়া রাহমাতুল্লাহ</p>
+          <h1>${esc(s.name || "মাদ্রাসা")}</h1>
+          <p>${esc(s.slogan || s.about || "ইলম ও আমলের সমন্বয়ে আলোকিত প্রজন্ম গড়ি")}</p>
         </div>
-        ${gallery.length ? `<img class="hero-img" src="${esc(gallery[0].photo_data)}" alt="">` : ""}
+        ${slides.length > 1 ? `<div class="hero-dots">${slides.map((_, i) =>
+          `<button type="button" data-slide="${i}" class="${i === 0 ? "on" : ""}" aria-label="ছবি ${bnDigits(i + 1)}"></button>`).join("")}</div>` : ""}
       </section>
-      ${notices.length && moduleOn("notices") ? `<div class="notice-bar">
-        <strong>নোটিশ:</strong> <a href="#/notices">${esc(notices[0].title)}</a></div>` : ""}
-      ${deps.length ? `<section class="card"><h2 class="sec-title">আমাদের বিভাগসমূহ</h2>
-        <div class="dept-grid">${deps.map((d) => `<div class="dept-card">
-          <h3>${esc(d)}</h3>
-          <p class="muted">${classes.filter((c) => d.includes(c.name.replace(/ বিভাগ$/, ""))).length
-            ? classes.filter((c) => d.includes(c.name.replace(/ বিভাগ$/, "")))
-                .map((c) => esc(c.name) + (c.section ? " (" + esc(c.section) + ")" : "")).join(", ")
-            : "ভর্তি চলছে"}</p>
-          <a href="#/admission">ভর্তি আবেদন →</a></div>`).join("")}</div></section>` : ""}
-      <div class="home-cols">
-        ${moduleOn("notices") ? `<section class="card"><h2 class="sec-title">সাম্প্রতিক নোটিশ</h2>
-          ${notices.length ? notices.slice(0, 5).map(noticeHtml).join("") : `<p class="muted">এখন কোনো নোটিশ নেই।</p>`}
-          <div class="btn-row"><a class="btn plain small" href="#/notices">সব নোটিশ</a></div>
-        </section>` : ""}
-        <section class="card donate-card"><h2 class="sec-title">দান ও সহায়তা</h2>
-          <p>যাকাত, সদকা ও লিল্লাহ — প্রতিটি খাতের হিসাব আলাদাভাবে সংরক্ষণ করা হয়।</p>
-          ${s.bkash_number ? `<p><strong>বিকাশ:</strong> <span class="name-font">${esc(s.bkash_number)}</span></p>` : ""}
-          <p class="muted">দান পাঠিয়ে অফিসে জানালে রসিদ দেওয়া হবে।</p>
-          <div class="btn-row"><a class="btn gold" href="#/contact">যোগাযোগ করুন</a></div>
-        </section>
-      </div>
-      ${gallery.length && moduleOn("gallery") ? `<section class="card">
-        <h2 class="sec-title">ছবি গ্যালারি</h2>
-        <div class="gallery-grid">${gallery.slice(0, 8).map((p) =>
-          `<figure><img src="${esc(p.photo_data)}" alt=""><figcaption>${esc(p.caption || "")}</figcaption></figure>`).join("")}</div>
-        <div class="btn-row"><a class="btn plain small" href="#/gallery">সব ছবি</a></div>
-      </section>` : ""}
-      ${s.admission_info ? `<section class="card admission-band">
-        <h2 class="sec-title">ভর্তি তথ্য</h2><p>${esc(s.admission_info)}</p>
-        <div class="btn-row"><a class="btn" href="#/admission">এখনই আবেদন করুন</a></div>
-      </section>` : ""}`, publicNav("#/"));
+      ${donateFormHtml()}
+      <section class="home-sec"><div class="wrap">
+        ${secHead("আমাদের লক্ষ্য", "মূল লক্ষ্য ও উদ্দেশ্য")}
+        <div class="goal-grid">
+          ${[["শিক্ষা", "কুরআন-সুন্নাহর আলোকে মানসম্মত দ্বীনি শিক্ষা পৌঁছে দেওয়া।", "📖"],
+             ["সেবা", "ছাত্র ও সমাজের সেবায় নিজেকে নিয়োজিত রাখা।", "🤲"],
+             ["শুদ্ধি", "আত্মশুদ্ধি ও সুন্দর চরিত্র গঠনে যত্ন নেওয়া।", "🌿"]]
+            .map(([t, d, icon]) => `<div class="goal-card"><span class="goal-tab">${icon}</span>
+              <h3>${t}</h3><p>${d}</p></div>`).join("")}
+        </div>
+      </div></section>
+      <section class="home-sec band"><div class="wrap">
+        ${secHead("দান-সদকা", "দানের ধরনসমূহ", "আপনার পছন্দের খাতে দান করুন; প্রতিটি খাতের হিসাব আলাদাভাবে সংরক্ষণ করা হয়।")}
+        <div class="carousel" id="fund-carousel">
+          ${FUNDS.map(([f, d, color]) => `<article class="fund-card">
+            <div class="fund-img" style="background:linear-gradient(135deg,${color},#04543f)">
+              <span class="fund-chip">${esc(f)}</span><span class="fund-mark">✦</span></div>
+            <div class="fund-body"><h3>${esc(f)}</h3><p>${esc(d)}</p>
+            <button class="btn btn-deep fund-btn" type="button" data-fund="${esc(f)}">এখনই দান করুন</button></div>
+          </article>`).join("")}
+        </div>
+      </div></section>
+      <section class="home-sec"><div class="wrap">
+        ${secHead("ইসলামী জীবন", "ইসলামী জীবন", "দৈনন্দিন জীবনের জন্য ছোট ছোট উপকারী লেখা।")}
+        <div class="carousel" id="article-carousel">
+          ${ARTICLES.map(([cat, title, body], i) => `<article class="article-card">
+            <div class="article-img"><span class="article-mark">📖</span>
+              <span class="article-chip">${esc(cat)}</span></div>
+            <div class="article-body"><h3>${esc(title)}</h3>
+              <p>${esc(body.slice(0, 90))}…</p>
+              <button class="article-link" type="button" data-article="${i}">দেখুন →</button></div>
+          </article>`).join("")}
+        </div>
+      </div></section>
+      <section class="home-sec band-soft"><div class="wrap about-cols">
+        <div class="about-photo-wrap">
+          ${gallery.length ? `<img class="about-photo" src="${esc(gallery[0].photo_data)}" alt="">`
+            : `<div class="about-photo about-blank">ن</div>`}
+          <div class="about-badge">${esc(s.name || "")}</div>
+        </div>
+        <div class="about-text">
+          ${secHead("আমাদের সম্পর্কে", s.name || "আমাদের সম্পর্কে")}
+          <p>${esc(s.about || "আমাদের মাদ্রাসায় আপনাকে স্বাগতম।")}</p>
+          <a class="btn btn-deep" href="#/about">আরও পড়ুন →</a>
+        </div>
+      </div></section>
+      <div id="article-modal"></div>`, publicNav("#/"));
+    // হিরো slider
+    let cur = 0;
+    const slideEls = document.querySelectorAll(".hero-slide");
+    const dotEls = document.querySelectorAll(".hero-dots button");
+    const show = (i) => {
+      cur = i;
+      slideEls.forEach((el, j) => el.classList.toggle("on", j === i));
+      dotEls.forEach((el, j) => el.classList.toggle("on", j === i));
+    };
+    dotEls.forEach((b) => b.onclick = () => show(Number(b.dataset.slide)));
+    if (slideEls.length > 1) pubTimers.push(setInterval(() => show((cur + 1) % slideEls.length), 4500));
+    wireDonateForm();
+    autoCarousel("fund-carousel");
+    autoCarousel("article-carousel");
+    document.querySelectorAll("[data-article]").forEach((b) => b.onclick = () => {
+      const [cat, title, body] = ARTICLES[Number(b.dataset.article)];
+      const box = document.getElementById("article-modal");
+      box.innerHTML = `<div class="modal-back"><div class="modal">
+        <span class="eyebrow">${esc(cat)}</span><h2>${esc(title)}</h2><p>${esc(body)}</p>
+        <div class="btn-row"><button class="btn plain" id="article-close" type="button">বন্ধ করুন</button></div>
+      </div></div>`;
+      document.getElementById("article-close").onclick = () => box.innerHTML = "";
+      box.querySelector(".modal-back").onclick = (e) => { if (e.target === e.currentTarget) box.innerHTML = ""; };
+    });
   }
   function noticeHtml(n) {
     return `<div class="notice-item"><h3>${esc(n.title)}</h3>
       <div class="muted">${bnDate(n.notice_date || n.created_at)}</div><p>${esc(n.body || "")}</p></div>`;
   }
+  function pageWrap(eyebrow, title, inner, active, subtitle) {
+    shell(`<section class="home-sec page-sec"><div class="wrap">
+      ${secHead(eyebrow, title, subtitle)}${inner}</div></section>`, publicNav(active));
+  }
   function pageAbout() {
     const s = settings();
     const deps = (s.departments || "").split("\n").map((x) => x.trim()).filter(Boolean);
-    shell(`<section class="card"><h2>আমাদের সম্পর্কে</h2><p>${esc(s.about || "")}</p></section>
-      <section class="card"><h2>বিভাগসমূহ</h2>
+    pageWrap("আমাদের সম্পর্কে", s.name || "আমাদের সম্পর্কে", `
+      <div class="card page-card"><p>${esc(s.about || "")}</p>
+      ${s.slogan ? `<p><strong>${esc(s.slogan)}</strong></p>` : ""}
+      <p><strong>ঠিকানা:</strong> ${esc(s.address || "—")}</p></div>
+      <div class="card page-card"><h2>বিভাগসমূহ</h2>
       ${deps.length ? `<ul>${deps.map((d) => `<li>${esc(d)}</li>`).join("")}</ul>` : `<p class="muted">তথ্য শীঘ্রই দেওয়া হবে।</p>`}
-      </section>`, publicNav("#/about"));
+      <div class="btn-row"><a class="btn btn-deep" href="#/departments">বিভাগসমূহ দেখুন</a>
+      <a class="btn btn-orange" href="#/admission">ভর্তি আবেদন</a></div></div>`, "#/about");
+  }
+  function pageDepartments() {
+    const s = settings();
+    const classes = (site && site.classes) || [];
+    const deps = (s.departments || "").split("\n").map((x) => x.trim()).filter(Boolean);
+    pageWrap("বিভাগসমূহ", "আমাদের বিভাগসমূহ", `
+      <div class="dept-grid">${(deps.length ? deps : ["নূরানী বিভাগ", "নাজেরা বিভাগ", "হিফজ বিভাগ", "কিতাব বিভাগ"])
+        .map((d) => `<div class="dept-card"><h3>${esc(d)}</h3>
+          <p class="muted">${classes.filter((c) => d.includes(c.name.replace(/ বিভাগ$/, ""))).length
+            ? classes.filter((c) => d.includes(c.name.replace(/ বিভাগ$/, "")))
+                .map((c) => esc(c.name) + (c.section ? " (" + esc(c.section) + ")" : "")).join(", ")
+            : "ভর্তি চলছে"}</p>
+          <a href="#/admission">ভর্তি আবেদন →</a></div>`).join("")}</div>
+      ${classes.length ? `<div class="card page-card"><h2>জামাতসমূহ</h2>
+        <div class="class-chips">${classes.map((c) =>
+          `<span class="class-chip">${esc(c.name)}${c.section ? " (" + esc(c.section) + ")" : ""}</span>`).join("")}</div></div>` : ""}`,
+      "#/departments", "প্রতিটি বিভাগে অভিজ্ঞ শিক্ষকের তত্ত্বাবধানে পাঠদান করা হয়।");
+  }
+  function pageAcademic() {
+    const classes = (site && site.classes) || [];
+    pageWrap("একাডেমিক", "একাডেমিক তথ্য", `
+      <div class="card page-card"><h2>ক্লাস রুটিন</h2>
+        <p>প্রতিটি জামাতের সাপ্তাহিক রুটিন অভিভাবক অ্যাকাউন্টে লগইন করে দেখা যায়।
+        ${classes.length ? "জামাতসমূহ: " + classes.map((c) => esc(c.name)).join(", ") + "।" : ""}</p>
+        <div class="btn-row"><a class="btn btn-deep" href="#/guardian-login">অ্যাকাউন্টে লগইন করুন</a></div></div>
+      <div class="card page-card"><h2>পরীক্ষা ও ফলাফল</h2>
+        <p>সাময়িক পরীক্ষার ফলাফল ও মার্কশিট অভিভাবক অ্যাকাউন্টে পাওয়া যায়। ${esc(GRADE_RULE)}</p></div>
+      <div class="card page-card"><h2>ভর্তি তথ্য</h2>
+        <p>${esc(settings().admission_info || "ভর্তির তথ্য জানতে অফিসে যোগাযোগ করুন।")}</p>
+        <div class="btn-row"><a class="btn btn-orange" href="#/admission">অনলাইনে আবেদন করুন</a></div></div>`,
+      "#/academic");
+  }
+  function pageDonate() {
+    const s = settings();
+    shell(`<section class="home-sec page-sec"><div class="wrap">
+      ${secHead("দান-সদকা", "দান করুন", "যাকাত, সদকা ও লিল্লাহ — প্রতিটি খাতের হিসাব আলাদাভাবে সংরক্ষণ করা হয়।")}
+      </div></section>${donateFormHtml()}
+      <section class="home-sec"><div class="wrap">
+      <div class="card page-card"><h2>বিকাশে দান</h2>
+        ${s.bkash_number ? `<p>বিকাশ নম্বর: <strong class="name-font">${esc(s.bkash_number)}</strong></p>
+        <p class="muted">টাকা পাঠিয়ে ${s.phone ? esc(s.phone) + " নম্বরে" : "অফিসে"} জানালে রসিদ দেওয়া হবে।</p>`
+        : `<p class="muted">দান পাঠানোর নম্বর জানতে যোগাযোগ করুন।</p>`}
+        <div class="btn-row"><a class="btn btn-deep" href="#/contact">যোগাযোগ করুন</a></div></div>
+      </div></section>`, publicNav("#/donate"));
+    wireDonateForm();
   }
   function pageNotices() {
     const notices = (site && site.notices) || [];
-    shell(`<section class="card"><h2>নোটিশ</h2>
-      ${notices.length ? notices.map(noticeHtml).join("") : `<p class="muted">এখন কোনো নোটিশ নেই।</p>`}</section>`,
-      publicNav("#/notices"));
+    pageWrap("নোটিশ বোর্ড", "নোটিশ বোর্ড",
+      `<div class="card page-card">${notices.length ? notices.map(noticeHtml).join("") : `<p class="muted">এখন কোনো নোটিশ নেই।</p>`}</div>`,
+      "#/notices");
   }
   function pageFiles() {
     const files = (site && site.files) || [];
-    shell(`<section class="card"><h2>ফাইল ও পিডিএফ</h2>
-      ${files.length ? files.map((f) => `<div class="notice-item file-row">
+    pageWrap("ফাইল", "ফাইল ও পিডিএফ",
+      `<div class="card page-card">${files.length ? files.map((f) => `<div class="notice-item file-row">
           <span><span class="name-font">${esc(f.title)}</span>
           ${f.category_name ? `<br><span class="muted">${esc(f.category_name)}</span>` : ""}</span>
           <a class="btn plain small" href="${esc(f.file_url)}" download="${esc(f.file_name || f.title)}">ডাউনলোড</a></div>`).join("")
-        : `<p class="muted">এখন কোনো ফাইল নেই।</p>`}</section>`, publicNav("#/files"));
+        : `<p class="muted">এখন কোনো ফাইল নেই।</p>`}</div>`, "#/files");
   }
   function pageGallery() {
     const g = (site && site.gallery) || [];
-    shell(`<section class="card"><h2>ছবি</h2>
-      ${g.length ? `<div class="gallery-grid">${g.map((p) =>
+    pageWrap("গ্যালারি", "ছবি গ্যালারি",
+      `<div class="card page-card">${g.length ? `<div class="gallery-grid gallery-big">${g.map((p) =>
         `<figure><img src="${esc(p.photo_data)}" alt=""><figcaption>${esc(p.caption || "")}</figcaption></figure>`).join("")}</div>`
-        : `<p class="muted">এখন কোনো ছবি নেই।</p>`}</section>`, publicNav("#/gallery"));
+        : `<p class="muted">এখন কোনো ছবি নেই।</p>`}</div>`, "#/gallery");
   }
   function pageContact() {
     const s = settings();
-    shell(`<section class="card"><h2>যোগাযোগ</h2>
+    pageWrap("যোগাযোগ", "যোগাযোগ করুন", `
+      <div class="card page-card">
       <p><strong>ঠিকানা:</strong> ${esc(s.address || "—")}</p>
-      <p><strong>মোবাইল:</strong> ${esc(s.phone || "—")}</p>
-      ${s.email ? `<p><strong>ইমেইল:</strong> ${esc(s.email)}</p>` : ""}
-      </section>`, publicNav("#/contact"));
+      <p><strong>মোবাইল:</strong> ${s.phone ? `<a href="tel:${esc(String(s.phone).replace(/[^0-9+]/g, ""))}">${esc(s.phone)}</a>` : "—"}</p>
+      ${s.email ? `<p><strong>ইমেইল:</strong> <a href="mailto:${esc(s.email)}">${esc(s.email)}</a></p>` : ""}
+      <div class="head-social contact-social">${socialIcons()}</div>
+      </div>`, "#/contact");
   }
 
   function pageAdmission() {
@@ -300,7 +583,8 @@
         <div class="btn-row"><button class="btn" type="submit" style="flex:1">লগইন করুন</button></div>
       </form>
       <p class="muted" style="margin-top:14px"><a href="#/">← ওয়েবসাইটে ফিরে যান</a></p>
-      </section>`);
+      </section>`, publicNav(""));
+    document.querySelector("main").classList.add("login-main");
     const form = document.getElementById("login-form");
     const msg = document.getElementById("login-msg");
     form.addEventListener("submit", async (ev) => {
@@ -3483,14 +3767,17 @@
     if (site === null && API.configured()) await loadSite();
     if (h === "#/" || h === "") pageHome();
     else if (h === "#/about") pageAbout();
+    else if (h === "#/departments") pageDepartments();
     else if (h === "#/admission") pageAdmission();
     else if (h === "#/notices") pageNotices();
+    else if (h === "#/academic") pageAcademic();
     else if (h === "#/files") pageFiles();
     else if (h === "#/gallery") pageGallery();
+    else if (h === "#/donate") pageDonate();
     else if (h === "#/contact") pageContact();
-    else if (h === "#/admin-login") loginPage("admin");
+    else if (h === "#porichalona" || h === "#/admin-login") loginPage("admin");
     else if (h === "#/guardian-login") loginPage("guardian");
-    else if (h === "#/super-login") loginPage("super");
+    else if (h === "#superadmin" || h === "#/super-login") loginPage("super");
     else if (h === "#/guardian") pageGuardian();
     else if (h === "#/super") pageSuper();
     else if (h === "#/admin" || h === "#/admin/students") pageAdminStudents();
