@@ -71,22 +71,25 @@
     }
     return { rise: fmt(rise), set: fmt(set), cur: cur[0] + " " + fmt(cur[1]), next: next[0] + " " + fmt(next[1]) };
   }
-  function prayerStrip() {
+  // নামাজ ও তারিখ: হেডারে ছোট কার্ড (আগে হিরোর নিচে বড় সারি ছিল, রাসেল ভাইয়ের কথায় সরানো)
+  function prayerHead() {
     const t = sunTimes();
     const en = new Date().toLocaleDateString("bn-BD", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
-    return `<div class="prayer-strip" title="ঢাকার আনুমানিক সময়; স্থানীয় মসজিদের সময়ই চূড়ান্ত">
-      <div class="wrap prayer-strip-in">
-        <span class="ps-date">${esc(hijriText())}</span>
-        <span class="ps-dot" aria-hidden="true">◆</span>
+    return `<div class="prayer-head" title="ঢাকার আনুমানিক সময়; স্থানীয় মসজিদের সময়ই চূড়ান্ত">
+      <div class="ph-dates">
+        <strong>${esc(hijriText())}</strong>
+        <i aria-hidden="true">◆</i>
         <span>${esc(banglaDateText())}</span>
-        <span class="ps-dot" aria-hidden="true">◆</span>
+        <i aria-hidden="true">◆</i>
         <span>${esc(en)}</span>
-        <span class="ps-spacer"></span>
+      </div>
+      <div class="ph-times">
         <span>সূর্যোদয় <b>${t.rise}</b></span>
         <span>সূর্যাস্ত <b>${t.set}</b></span>
-        <span class="ps-waqt">বর্তমান ওয়াক্ত <b>${t.cur}</b></span>
+        <span class="ph-waqt">বর্তমান ওয়াক্ত <b>${t.cur}</b></span>
         <span>পরের ওয়াক্ত <b>${t.next}</b></span>
-      </div></div>`;
+      </div>
+    </div>`;
   }
   function logoHtml(cls) {
     const s = settings();
@@ -146,6 +149,7 @@
             <span class="brand-slogan">${esc(s.slogan || "")}</span>
           </span>
         </a>
+        ${prayerHead()}
         <div class="head-actions">
           <div class="head-btns">
             <button class="theme-btn" id="theme-btn" type="button" aria-label="থিম বদলান" title="থিম বদলান">◐</button>
@@ -469,7 +473,6 @@
               `<button type="button" data-slide="${i}" class="${i === 0 ? "on" : ""}" aria-label="ছবি ${bnDigits(i + 1)}"></button>`).join("")}</div>` : ""}
           </div>
         </div>
-        ${prayerStrip()}
       </section>
       ${moduleOn("notices") ? `<section class="home-sec notice-sec"><div class="wrap">
         ${secHead("ঘোষণা", "সর্বশেষ নোটিশ")}
