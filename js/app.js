@@ -22,30 +22,42 @@
     const s = settings();
     document.title = s.name || "মাদ্রাসা";
     app.innerHTML = `
-      <header class="site-head">
-        ${s.logo_data ? `<img class="logo" src="${esc(s.logo_data)}" alt="">` : ""}
-        <h1>${esc(s.name || "মাদ্রাসা")}</h1>
-        ${s.slogan ? `<p class="slogan">${esc(s.slogan)}</p>` : ""}
-        ${nav || ""}
-      </header>
-      <main>${mainHtml}</main>
-      <footer class="site-foot">
-        <div>${esc(s.name || "")}${s.address ? " · " + esc(s.address) : ""}${s.phone ? " · " + esc(s.phone) : ""}</div>
-        <div class="login-links">
-          <a href="#/guardian-login">অভিভাবক লগইন</a>·
-          <a href="#/admin-login">অ্যাডমিন লগইন</a>·
-          <a href="#/super-login">সুপার অ্যাডমিন</a>
+      <div class="topbar"><div class="wrap topbar-in">
+        <span>${s.address ? esc(s.address) : ""}</span>
+        <span>${s.phone ? "মোবাইল: " + esc(s.phone) : ""}${s.email ? " · " + esc(s.email) : ""}</span>
+      </div></div>
+      <header class="site-head"><div class="wrap head-in">
+        ${s.logo_data ? `<img class="logo" src="${esc(s.logo_data)}" alt="">` : `<div class="logo logo-text">ن</div>`}
+        <div class="brand">
+          <h1>${esc(s.name || "মাদ্রাসা")}</h1>
+          ${s.slogan ? `<p class="slogan">${esc(s.slogan)}</p>` : ""}
         </div>
-      </footer>`;
+        <a class="btn gold head-cta" href="#/admission">ভর্তি আবেদন</a>
+      </div></header>
+      ${nav || ""}
+      <main>${mainHtml}</main>
+      <footer class="site-foot"><div class="wrap foot-grid">
+        <div><h3>${esc(s.name || "")}</h3><p>${esc(s.slogan || "")}</p></div>
+        <div><h3>দ্রুত লিংক</h3>
+          <a href="#/">হোম</a><a href="#/about">আমাদের সম্পর্কে</a>
+          <a href="#/admission">ভর্তি</a><a href="#/notices">নোটিশ</a></div>
+        <div><h3>যোগাযোগ</h3>
+          <p>${esc(s.address || "")}</p><p>${esc(s.phone || "")}</p><p>${esc(s.email || "")}</p></div>
+        <div><h3>লগইন</h3>
+          <a href="#/guardian-login">অভিভাবক লগইন</a>
+          <a href="#/admin-login">অ্যাডমিন লগইন</a>
+          <a href="#/super-login">সুপার অ্যাডমিন</a></div>
+      </div>
+      <div class="foot-bottom">© ${esc(s.name || "")} — সর্বস্বত্ব সংরক্ষিত</div></footer>`;
     window.scrollTo(0, 0);
   }
 
   function publicNav(active) {
     const links = [["#/", "হোম"], ["#/about", "আমাদের সম্পর্কে"], ["#/admission", "ভর্তি"],
       ["#/notices", "নোটিশ"], ["#/files", "ফাইল"], ["#/gallery", "ছবি"], ["#/contact", "যোগাযোগ"]];
-    return `<nav class="site-nav">${links
+    return `<nav class="site-nav"><div class="wrap nav-in">${links
       .filter(([h]) => (h !== "#/files" || moduleOn("files")) && (h !== "#/gallery" || moduleOn("gallery")) && (h !== "#/notices" || moduleOn("notices")))
-      .map(([h, t]) => `<a href="${h}" class="${h === active ? "active" : ""}">${t}</a>`).join("")}</nav>`;
+      .map(([h, t]) => `<a href="${h}" class="${h === active ? "active" : ""}">${t}</a>`).join("")}</div></nav>`;
   }
 
   const taka = (n) => "৳" + Number(n || 0).toLocaleString("bn-BD", { maximumFractionDigits: 2 });
@@ -116,15 +128,55 @@
   function pageHome() {
     const s = settings();
     const notices = (site && site.notices) || [];
+    const gallery = (site && site.gallery) || [];
+    const classes = (site && site.classes) || [];
+    const deps = (s.departments || "").split("\n").map((x) => x.trim()).filter(Boolean);
     shell(`
       ${!API.configured() ? alertBox("info", "ব্যাকএন্ড এখনো সংযোগ করা হয়নি। README দেখে Supabase সেটআপ করে config.js-এ তথ্য বসান।") : ""}
       ${site && site.active === false ? alertBox("error", "এই মাদ্রাসার সাইট এখন বন্ধ আছে।") : ""}
-      <section class="card"><h2>আসসালামু আলাইকুম</h2>
-        <p>${esc(s.about || "আমাদের মাদ্রাসায় আপনাকে স্বাগতম।")}</p>
-        <div class="btn-row"><a class="btn gold" href="#/admission">অনলাইনে ভর্তির আবেদন করুন</a></div>
+      <section class="hero">
+        <div class="hero-text">
+          <p class="hero-kicker">আসসালামু আলাইকুম ওয়া রাহমাতুল্লাহ</p>
+          <h2>${esc(s.name || "মাদ্রাসা")}</h2>
+          <p>${esc(s.about || "আমাদের মাদ্রাসায় আপনাকে স্বাগতম।")}</p>
+          <div class="btn-row">
+            <a class="btn gold" href="#/admission">অনলাইনে ভর্তির আবেদন করুন</a>
+            <a class="btn plain" href="#/about">আমাদের সম্পর্কে জানুন</a>
+          </div>
+        </div>
+        ${gallery.length ? `<img class="hero-img" src="${esc(gallery[0].photo_data)}" alt="">` : ""}
       </section>
-      ${moduleOn("notices") ? `<section class="card"><h2>সাম্প্রতিক নোটিশ</h2>
-        ${notices.length ? notices.slice(0, 5).map(noticeHtml).join("") : `<p class="muted">এখন কোনো নোটিশ নেই।</p>`}
+      ${notices.length && moduleOn("notices") ? `<div class="notice-bar">
+        <strong>নোটিশ:</strong> <a href="#/notices">${esc(notices[0].title)}</a></div>` : ""}
+      ${deps.length ? `<section class="card"><h2 class="sec-title">আমাদের বিভাগসমূহ</h2>
+        <div class="dept-grid">${deps.map((d) => `<div class="dept-card">
+          <h3>${esc(d)}</h3>
+          <p class="muted">${classes.filter((c) => d.includes(c.name.replace(/ বিভাগ$/, ""))).length
+            ? classes.filter((c) => d.includes(c.name.replace(/ বিভাগ$/, "")))
+                .map((c) => esc(c.name) + (c.section ? " (" + esc(c.section) + ")" : "")).join(", ")
+            : "ভর্তি চলছে"}</p>
+          <a href="#/admission">ভর্তি আবেদন →</a></div>`).join("")}</div></section>` : ""}
+      <div class="home-cols">
+        ${moduleOn("notices") ? `<section class="card"><h2 class="sec-title">সাম্প্রতিক নোটিশ</h2>
+          ${notices.length ? notices.slice(0, 5).map(noticeHtml).join("") : `<p class="muted">এখন কোনো নোটিশ নেই।</p>`}
+          <div class="btn-row"><a class="btn plain small" href="#/notices">সব নোটিশ</a></div>
+        </section>` : ""}
+        <section class="card donate-card"><h2 class="sec-title">দান ও সহায়তা</h2>
+          <p>যাকাত, সদকা ও লিল্লাহ — প্রতিটি খাতের হিসাব আলাদাভাবে সংরক্ষণ করা হয়।</p>
+          ${s.bkash_number ? `<p><strong>বিকাশ:</strong> <span class="name-font">${esc(s.bkash_number)}</span></p>` : ""}
+          <p class="muted">দান পাঠিয়ে অফিসে জানালে রসিদ দেওয়া হবে।</p>
+          <div class="btn-row"><a class="btn gold" href="#/contact">যোগাযোগ করুন</a></div>
+        </section>
+      </div>
+      ${gallery.length && moduleOn("gallery") ? `<section class="card">
+        <h2 class="sec-title">ছবি গ্যালারি</h2>
+        <div class="gallery-grid">${gallery.slice(0, 8).map((p) =>
+          `<figure><img src="${esc(p.photo_data)}" alt=""><figcaption>${esc(p.caption || "")}</figcaption></figure>`).join("")}</div>
+        <div class="btn-row"><a class="btn plain small" href="#/gallery">সব ছবি</a></div>
+      </section>` : ""}
+      ${s.admission_info ? `<section class="card admission-band">
+        <h2 class="sec-title">ভর্তি তথ্য</h2><p>${esc(s.admission_info)}</p>
+        <div class="btn-row"><a class="btn" href="#/admission">এখনই আবেদন করুন</a></div>
       </section>` : ""}`, publicNav("#/"));
   }
   function noticeHtml(n) {
