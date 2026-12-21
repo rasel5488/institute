@@ -113,17 +113,22 @@
     clearPubTimers();
     applyTheme();
     const notices = (site && site.notices) || [];
-    const marquee = notices.length
-      ? notices.map((n) => esc(n.title)).join(" &nbsp;✦&nbsp; ")
-      : esc(s.slogan || "আসসালামু আলাইকুম ওয়া রাহমাতুল্লাহ");
+    const marqueeItems = notices.length
+      ? notices.map((n) => n.title)
+      : [s.slogan || "আসসালামু আলাইকুম ওয়া রাহমাতুল্লাহ"];
+    // seamless loop: একই অর্ধেক দুইবার, প্রতিটা অর্ধেক পর্দার চেয়ে চওড়া হতে যথেষ্টবার পুনরাবৃত্তি
+    const marqueeHalf = (hidden) => {
+      const reps = Math.max(2, Math.ceil(6 / marqueeItems.length));
+      const items = Array.from({ length: reps }, () => marqueeItems).flat()
+        .map((t) => `<span class="marquee-item">${esc(t)}</span>`).join("");
+      return `<div class="marquee-half" ${hidden ? 'aria-hidden="true"' : ""}>${items}</div>`;
+    };
     const nameParts = String(s.name || "মাদ্রাসা").split(" ");
     const nameTop = nameParts.slice(0, Math.ceil(nameParts.length / 2)).join(" ");
     const nameBottom = nameParts.slice(Math.ceil(nameParts.length / 2)).join(" ");
     app.innerHTML = `
       <div class="head-block">
-        <div class="topbar"><div class="marquee"><div class="marquee-track">
-          <span>${marquee}</span><span aria-hidden="true">${marquee}</span>
-        </div></div></div>
+        <div class="topbar"><div class="marquee"><div class="marquee-track">${marqueeHalf(false)}${marqueeHalf(true)}</div></div></div>
         <header class="site-head"><div class="wrap head-in">
           <a class="brand-lockup" href="#/">
             ${logoHtml("logo")}
@@ -369,18 +374,29 @@
     "পূর্বের মাদ্রাসা/স্কুলের ছাড়পত্র (প্রযোজ্য ক্ষেত্রে)",
     "অভিভাবকের সচল মোবাইল নম্বর",
   ];
-  function noticeCard(n, i) {
+  function noticeCategory(n) {
+    if (n.category || n.category_name) return n.category || n.category_name;
+    const t = String(n.title || "") + " " + String(n.body || "");
+    const rules = [
+      [/ভর্তি/, "ভর্তি সংক্রান্ত"], [/পরীক্ষা|ফলাফল|মার্কশিট/, "পরীক্ষা সংক্রান্ত"],
+      [/ছুটি|বন্ধ/, "ছুটির ঘোষণা"], [/ফি|বেতন|খোরাকি|টাকা/, "ফি সংক্রান্ত"],
+      [/রুটিন|ক্লাস|পাঠ/, "পাঠ সংক্রান্ত"], [/সভা|মিটিং|অভিভাবক/, "সভার ঘোষণা"],
+      [/দান|যাকাত|সদকা/, "দান সংক্রান্ত"],
+    ];
+    const hit = rules.find(([re]) => re.test(t));
+    return hit ? hit[1] : "সাধারণ ঘোষণা";
+  }
+  function noticeCard(n) {
     const d = new Date(n.notice_date || n.created_at || Date.now());
     const isNew = (Date.now() - d.getTime()) < 14 * 86400000;
-    const day = isNaN(d) ? "" : d.toLocaleDateString("bn-BD", { day: "numeric" });
-    const mon = isNaN(d) ? "" : d.toLocaleDateString("bn-BD", { month: "short" });
-    return `<article class="notice-card tilt-${i % 3}">
-      <span class="notice-pin" aria-hidden="true"></span>
-      ${isNew ? `<span class="notice-new">নতুন</span>` : ""}
-      <div class="notice-date"><b>${esc(day)}</b><span>${esc(mon)}</span></div>
+    return `<article class="notice-card">
+      <div class="notice-card-top">
+        <span class="notice-cat">${esc(noticeCategory(n))}</span>
+        ${isNew ? `<span class="notice-new">নতুন</span>` : ""}
+      </div>
       <h3>${esc(n.title)}</h3>
       <p>${esc(cleanText(n.body))}</p>
-      <div class="notice-foot">${bnDate(n.notice_date || n.created_at)}</div>
+      <div class="notice-foot"><span class="notice-foot-ic">${ICON.cal}</span>${bnDate(n.notice_date || n.created_at)}</div>
     </article>`;
   }
   function noticeBoard(notices, limit) {
@@ -608,9 +624,15 @@
       noticeBoard(notices),
       "#/notices", "মাদ্রাসার সব গুরুত্বপূর্ণ ঘোষণা এখানে পিন করা থাকে।");
   }
-  async function downloadNeedsCard() {
-    const s = settings();
+  async function loadCanvasFonts() {
     try { await document.fonts.load('700 64px Kalpurush'); await document.fonts.load('40px "Hind Siliguri"'); } catch (_) {}
+  }
+  function canvasBlob(cv) {
+    return new Promise((resolve, reject) =>
+      cv.toBlob((b) => b ? resolve(b) : reject(new Error("ছবি তৈরি হয়নি")), "image/jpeg", 0.92));
+  }
+  function drawNeedsCanvas() {
+    const s = settings();
     const cv = document.createElement("canvas"); cv.width = 1240; cv.height = 1600;
     const x = cv.getContext("2d");
     x.fillStyle = "#fdfaf1"; x.fillRect(0, 0, 1240, 1600);
@@ -646,39 +668,124 @@
     x.fillText("যোগাযোগ: " + (s.phone || "অফিসে যোগাযোগ করুন"), 620, y + 88);
     x.fillStyle = "#5c6a62"; x.font = "36px 'Hind Siliguri', sans-serif";
     x.fillText("অনলাইনে আবেদন করলেও মূল কাগজপত্র অফিসে জমা দিতে হবে।", 620, y + 152);
-    cv.toBlob((blob) => {
+    return cv;
+  }
+  // হাতে পূরণ করে অফিসে জমা দেওয়ার ভর্তি ফরম (A4 অনুপাত, ছাপানোর মতো)
+  function drawAdmissionFormCanvas() {
+    const s = settings();
+    const cv = document.createElement("canvas"); cv.width = 1240; cv.height = 1754;
+    const x = cv.getContext("2d");
+    x.fillStyle = "#ffffff"; x.fillRect(0, 0, 1240, 1754);
+    x.strokeStyle = "#04543f"; x.lineWidth = 6; x.strokeRect(36, 36, 1168, 1682);
+    x.strokeStyle = "#c98a12"; x.lineWidth = 2; x.strokeRect(52, 52, 1136, 1650);
+    x.textAlign = "center";
+    x.fillStyle = "#04543f"; x.font = "700 40px Kalpurush, sans-serif";
+    x.fillText("بسم الله الرحمن الرحيم", 620, 128);
+    x.fillStyle = "#12314e"; x.font = "700 62px Kalpurush, sans-serif";
+    x.fillText(s.name || "মাদ্রাসা", 620, 208);
+    x.fillStyle = "#5c6a62"; x.font = "34px 'Hind Siliguri', sans-serif";
+    x.fillText(cleanText(s.address || "") + (s.phone ? "  ·  মোবাইল: " + s.phone : ""), 620, 262);
+    // শিরোনাম ব্যান্ড
+    x.fillStyle = "#04543f"; x.fillRect(320, 300, 600, 76);
+    x.fillStyle = "#ffffff"; x.font = "700 46px Kalpurush, sans-serif";
+    x.fillText("ভর্তি আবেদন ফরম", 620, 354);
+    x.fillStyle = "#5c6a62"; x.font = "30px 'Hind Siliguri', sans-serif";
+    x.fillText("ফরমটি হাতে পূরণ করে প্রয়োজনীয় কাগজপত্রসহ মাদ্রাসা অফিসে জমা দিন।", 620, 428);
+    // ছবির ঘর
+    x.strokeStyle = "#8aa79a"; x.lineWidth = 2; x.setLineDash([8, 6]);
+    x.strokeRect(972, 462, 180, 220); x.setLineDash([]);
+    x.fillStyle = "#5c6a62"; x.font = "28px 'Hind Siliguri', sans-serif";
+    x.fillText("ছাত্রের ছবি", 1062, 562);
+    x.fillText("(পাসপোর্ট সাইজ)", 1062, 602);
+    const fields = [
+      "ছাত্রের নাম", "পিতার নাম", "মাতার নাম", "জন্ম তারিখ",
+      "যে জামাতে ভর্তি হতে চায়", "রক্তের গ্রুপ",
+      "পূর্বের মাদ্রাসা/স্কুলের নাম (যদি থাকে)", "স্থায়ী ঠিকানা",
+      "বর্তমান ঠিকানা", "অভিভাবকের নাম", "অভিভাবকের মোবাইল নম্বর",
+    ];
+    x.textAlign = "left";
+    let y = 490;
+    fields.forEach((label, i) => {
+      const wide = i >= 3; // প্রথম ৩টি ছবির ঘরের পাশে ছোট, বাকিগুলো পুরো প্রস্থ
+      const lineX = 470, lineEnd = wide ? 1152 : 940;
+      x.fillStyle = "#12314e"; x.font = "700 33px 'Hind Siliguri', sans-serif";
+      x.fillText(label, 96, y);
+      x.strokeStyle = "#9db8ab"; x.lineWidth = 2;
+      x.beginPath(); x.moveTo(lineX, y + 10); x.lineTo(lineEnd, y + 10); x.stroke();
+      y += i === 2 ? 96 : 72;
+    });
+    y += 6;
+    x.fillStyle = "#43524a"; x.font = "32px 'Hind Siliguri', sans-serif";
+    x.fillText("আমি অঙ্গীকার করছি, উপরের তথ্য সঠিক এবং মাদ্রাসার নিয়মকানুন মেনে চলব ইনশাআল্লাহ।", 96, y);
+    y += 130;
+    [["অভিভাবকের স্বাক্ষর", 96], ["ছাত্রের স্বাক্ষর", 500], ["তারিখ", 880]].forEach(([label, lx]) => {
+      x.strokeStyle = "#9db8ab"; x.beginPath(); x.moveTo(lx, y); x.lineTo(lx + 260, y); x.stroke();
+      x.fillStyle = "#12314e"; x.font = "700 30px 'Hind Siliguri', sans-serif";
+      x.fillText(label, lx, y + 46);
+    });
+    // অফিসের জন্য
+    y += 100;
+    x.fillStyle = "#f4f8f2"; x.fillRect(84, y, 1072, 140);
+    x.strokeStyle = "#bfe0cd"; x.strokeRect(84, y, 1072, 140);
+    x.fillStyle = "#04543f"; x.font = "700 32px Kalpurush, sans-serif";
+    x.fillText("অফিসের জন্য (পূরণ করবেন না)", 110, y + 52);
+    x.fillStyle = "#43524a"; x.font = "30px 'Hind Siliguri', sans-serif";
+    x.fillText("আইডি নম্বর: ……………………    জামাত: ……………………    ভর্তির তারিখ: ……………………", 110, y + 112);
+    return cv;
+  }
+  // JPG ছবি ডাউনলোড (ভর্তি ফরম / কাগজপত্রের তালিকা)
+  async function downloadJpg(btn, draw, filename) {
+    const old = btn.innerHTML;
+    btn.disabled = true; btn.textContent = "তৈরি হচ্ছে…";
+    try {
+      await loadCanvasFonts();
+      const blob = await canvasBlob(draw());
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
-      a.download = "bhortir-proyojoniyo-kagojpotro.png";
+      a.download = filename;
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-    }, "image/png");
+    } catch (e) {
+      alert("ছবি তৈরি করা যায়নি। আবার চেষ্টা করুন।");
+    } finally { btn.disabled = false; btn.innerHTML = old; }
   }
   function pageFiles() {
     const files = (site && site.files) || [];
     pageWrap("ডাউনলোড", "ফাইল ও ডাউনলোড", `
-      <div class="card page-card needs-card">
-        <div class="needs-head"><span class="acad-icon">${ICON.file}</span>
-          <div><h2>ভর্তির জন্য যা যা লাগবে</h2>
-          <p class="muted">ভর্তির সময় নিচের কাগজপত্রগুলো সঙ্গে আনুন। তালিকাটি ছবি আকারে ডাউনলোড করে রাখতে পারেন।</p></div></div>
-        <ul class="needs-list">${ADMISSION_NEEDS.map((x, i) =>
-          `<li><span class="needs-no">${bnDigits(i + 1)}</span><span>${x}</span></li>`).join("")}</ul>
-        <div class="btn-row">
-          <button class="btn btn-orange" id="needs-dl" type="button">${ICON.dl} তালিকা ডাউনলোড করুন (ছবি)</button>
-          <a class="btn btn-deep" href="#/admission">অনলাইনে ভর্তি আবেদন</a>
+      <div class="files-panel">
+        <div class="files-block">
+          <h2>ভর্তির ফরম ও কাগজপত্র</h2>
+          <p class="muted files-note">ফরমটি JPG ছবি আকারে ডাউনলোড করে ছাপিয়ে হাতে পূরণ করে অফিসে জমা দিন।</p>
+          <div class="dl-row">
+            <span class="dl-ic">${ICON.file}</span>
+            <span class="dl-meta"><strong>ভর্তি আবেদন ফরম</strong><small>JPG ছবি · ছাপানোর উপযোগী</small></span>
+            <button class="btn btn-orange small" id="form-dl" type="button">${ICON.dl} JPG ডাউনলোড</button>
+          </div>
+          <div class="dl-row">
+            <span class="dl-ic">${ICON.check}</span>
+            <span class="dl-meta"><strong>প্রয়োজনীয় কাগজপত্রের তালিকা</strong><small>JPG ছবি</small></span>
+            <button class="btn plain small" id="needs-dl" type="button">${ICON.dl} JPG ডাউনলোড</button>
+          </div>
+          <h3 class="files-sub">ভর্তির সময় যা যা সঙ্গে আনবেন</h3>
+          <ul class="needs-rows">${ADMISSION_NEEDS.map((x, i) =>
+            `<li><span class="needs-no">${bnDigits(i + 1)}</span><span>${x}</span></li>`).join("")}</ul>
+          <p class="files-note muted">অনলাইনেও আবেদন করা যায় — <a href="#/admission">ভর্তি আবেদন করুন</a></p>
         </div>
-      </div>
-      <div class="card page-card">
-        <h2>মাদ্রাসার ফাইলসমূহ</h2>
-        ${files.length ? `<div class="file-grid">${files.map((f) => `<div class="file-card">
-            <span class="file-ic">${ICON.file}</span>
-            <div class="file-meta"><strong>${esc(cleanText(f.title))}</strong>
-            ${f.category_name ? `<span class="muted">${esc(f.category_name)}</span>` : ""}</div>
-            <a class="btn plain small" href="${esc(f.file_url)}" download="${esc(f.file_name || f.title)}">${ICON.dl} ডাউনলোড</a>
-          </div>`).join("")}</div>`
-        : `<p class="muted">এখন আর কোনো ফাইল দেওয়া নেই। নতুন ফাইল এলে এখান থেকে ডাউনলোড করা যাবে।</p>`}
-      </div>`, "#/files", "প্রয়োজনীয় তালিকা ও ফাইল এক ক্লিকেই ডাউনলোড করুন।");
-    document.getElementById("needs-dl").onclick = downloadNeedsCard;
+        <div class="files-block">
+          <h2>মাদ্রাসার ফাইলসমূহ</h2>
+          ${files.length ? files.map((f) => `<div class="dl-row">
+              <span class="dl-ic">${ICON.file}</span>
+              <span class="dl-meta"><strong>${esc(cleanText(f.title))}</strong>
+              ${f.category_name ? `<small>${esc(f.category_name)}</small>` : ""}</span>
+              <a class="btn plain small" href="${esc(f.file_url)}" download="${esc(f.file_name || f.title)}">${ICON.dl} ডাউনলোড</a>
+            </div>`).join("")
+          : `<p class="muted files-note">এখন আর কোনো ফাইল দেওয়া নেই। নতুন ফাইল এলে এখান থেকে ডাউনলোড করা যাবে।</p>`}
+        </div>
+      </div>`, "#/files", "প্রয়োজনীয় ফরম ও তালিকা JPG ছবি আকারে ডাউনলোড করুন।");
+    document.getElementById("form-dl").onclick = (e) =>
+      downloadJpg(e.currentTarget, drawAdmissionFormCanvas, "bhorti-form.jpg");
+    document.getElementById("needs-dl").onclick = (e) =>
+      downloadJpg(e.currentTarget, drawNeedsCanvas, "proyojoniyo-kagojpotro.jpg");
   }
   function pageGallery() {
     const g = sitePhotos();
