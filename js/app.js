@@ -95,7 +95,7 @@
       <path d="M32 3c9 7 20 10 20 24v34H12V27C12 13 23 10 32 3z" fill="none" stroke="currentColor" stroke-width="3.2"/>
       <path d="M32 17.5a7.5 7.5 0 1 0 5.4 12.6A9 9 0 0 1 32 17.5z" fill="currentColor"/>
       <path d="M14 47c6-2.6 12-2.6 18 .8 6-3.4 12-3.4 18-.8v9c-6-2.6-12-2.6-18 .8-6-3.4-12-3.4-18-.8z" fill="currentColor"/>
-      <path d="M32 47.8v9" stroke="#470d1c" stroke-width="2"/>
+      <path d="M32 47.8v9" stroke="#f7faf7" stroke-width="2"/>
     </svg></span>`;
   }
   const SOCIAL_SVG = {
