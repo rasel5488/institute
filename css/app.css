@@ -827,3 +827,111 @@ body.theme-dark .needs-mini li { color: #e6eef2; }
   .file-grid { grid-template-columns: 1fr; }
   .file-card { flex-wrap: wrap; }
 }
+
+/* ===== v6: seamless marquee, পরিষ্কার নোটিশ কার্ড, মিনিমাল ফাইল ও যোগাযোগ ===== */
+/* Marquee: দুই হুবহু অর্ধেক পাশাপাশি, track -50% গেলেই দ্বিতীয় অর্ধেক প্রথমটার জায়গায় —
+   কোনো লাফ, ফাঁক বা মাঝখান থেকে শুরু নয় */
+.marquee { padding: 7px 0; }
+.marquee-track { display: flex; width: max-content; gap: 0;
+  animation: marquee-move 45s linear infinite; }
+.marquee-half { display: flex; flex: none; align-items: center; }
+.marquee-item { flex: none; padding: 0 26px; position: relative; font-weight: 700; }
+.marquee-item::after { content: "✦"; position: absolute; right: -7px; color: #ffd98a; font-size: .8em; }
+@media (prefers-reduced-motion: reduce) { .marquee-track { animation: none; } }
+
+/* নোটিশ বোর্ড: হালকা প্যানেলে সমান মাপের পরিষ্কার কার্ড */
+.notice-board { background: linear-gradient(165deg, #0a6b4f, #04543f 65%, #03392b);
+  border: none; border-radius: 22px; padding: 30px 30px 34px;
+  box-shadow: inset 0 0 0 1.5px rgba(255,217,138,.4), 0 18px 40px rgba(18,49,78,.20); }
+.notice-grid { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 18px; align-items: stretch; }
+.notice-card { display: flex; flex-direction: column; background: #ffffff;
+  border-radius: 16px; padding: 18px 20px 16px; background-image: none;
+  box-shadow: 0 10px 24px rgba(0,0,0,.22); border-top: 4px solid var(--orange);
+  transform: none; transition: transform .18s ease, box-shadow .18s ease; }
+.notice-card.tilt-0, .notice-card.tilt-1, .notice-card.tilt-2 { transform: none; }
+.notice-card:hover { transform: translateY(-3px); box-shadow: 0 16px 30px rgba(0,0,0,.26); }
+.notice-pin { display: none; }
+.notice-card-top { display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; margin-bottom: 10px; }
+.notice-cat { background: #e7f4ec; color: var(--deep); font-weight: 800; font-size: .82rem;
+  padding: 3px 13px; border-radius: 999px; }
+.notice-new { position: static; background: var(--orange); color: #fff; font-weight: 800;
+  font-size: .78rem; padding: 3px 12px; border-radius: 999px; box-shadow: none; }
+.notice-card h3 { margin: 0 0 7px; font-size: 1.18rem; }
+.notice-card p { clear: none; flex: 1; color: #4a5a51; font-size: .97rem; }
+.notice-foot { display: flex; align-items: center; gap: 7px; margin-top: 14px;
+  padding-top: 11px; border-top: 1px solid #e6eee8; color: var(--muted);
+  font-size: .88rem; font-weight: 700; }
+.notice-foot-ic { display: inline-flex; color: var(--deep); }
+.notice-foot-ic svg { width: 17px; height: 17px; }
+
+/* ফাইল পেজ: ছোট মিনিমাল সারি */
+.files-panel { max-width: 860px; margin: 0 auto; display: grid; gap: 18px; }
+.files-block { background: #fff; border: 1px solid #e2ebe4; border-radius: 18px;
+  padding: 22px 24px; box-shadow: 0 6px 20px rgba(18,49,78,.07); }
+.files-block h2 { margin: 0 0 6px; color: var(--navy); font-size: 1.3rem; }
+.files-note { margin: 4px 0 12px; font-size: .95rem; }
+.files-sub { margin: 18px 0 8px; color: var(--deep); font-size: 1.05rem; }
+.dl-row { display: flex; align-items: center; gap: 13px; padding: 12px 4px;
+  border-bottom: 1px solid #edf2ee; }
+.dl-row:last-of-type { border-bottom: none; }
+.dl-ic { flex: none; width: 38px; height: 38px; border-radius: 11px; background: #e7f4ec;
+  color: var(--deep); display: inline-flex; align-items: center; justify-content: center; }
+.dl-ic svg { width: 21px; height: 21px; }
+.dl-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.4; }
+.dl-meta strong { color: var(--navy); font-size: 1rem; overflow-wrap: anywhere; }
+.dl-meta small { color: var(--muted); font-size: .86rem; }
+.dl-row .btn { flex: none; }
+.dl-row .btn svg { width: 17px; height: 17px; vertical-align: -3px; }
+.needs-rows { list-style: none; margin: 0; padding: 0; }
+.needs-rows li { display: flex; align-items: center; gap: 12px; padding: 9px 4px;
+  border-bottom: 1px dashed #e2ebe4; color: #2c3a33; font-weight: 600; }
+.needs-rows li:last-child { border-bottom: none; }
+.needs-rows .needs-no { width: 27px; height: 27px; font-size: .92rem; }
+body.theme-dark .files-block { background: #16262f; border-color: #28404d; }
+body.theme-dark .files-block h2, body.theme-dark .dl-meta strong { color: #fff; }
+body.theme-dark .dl-row, body.theme-dark .needs-rows li { border-color: #28404d; }
+body.theme-dark .needs-rows li { color: #e6eef2; }
+
+/* যোগাযোগ: এক সারিতে সংযুক্ত ছোট কার্ড */
+.contact-grid { gap: 0; max-width: 1180px; margin-bottom: 18px;
+  background: #fff; border: 1px solid #e2ebe4; border-radius: 18px; overflow: hidden;
+  box-shadow: 0 6px 20px rgba(18,49,78,.07); }
+.contact-card { background: transparent; border-radius: 0; border-bottom: none;
+  box-shadow: none; padding: 18px 16px; text-align: left;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.contact-card + .contact-card { border-left: 1px solid #e6eee8; }
+.contact-card .acad-icon { width: 36px; height: 36px; border-radius: 11px; margin-bottom: 8px;
+  box-shadow: none; }
+.contact-card .acad-icon svg { width: 20px; height: 20px; }
+.contact-card h3 { font-size: .92rem; color: var(--muted); margin: 0; font-weight: 800; }
+.contact-card p { font-size: .99rem; color: var(--navy); }
+.contact-card p a { color: var(--navy); text-decoration: none; }
+.contact-card p a:hover { color: var(--deep); text-decoration: underline; }
+.contact-wa { margin-top: 8px; padding: 5px 14px; font-size: .88rem; }
+.contact-cols { max-width: 1180px; gap: 18px; }
+.contact-form-card { padding: 22px 24px; }
+.contact-form-card h2 { font-size: 1.3rem; margin-bottom: 4px; }
+.contact-map { min-height: 360px; border-radius: 18px; }
+.contact-map-info { padding: 14px 16px; }
+body.theme-dark .contact-grid { background: #16262f; border-color: #28404d; }
+body.theme-dark .contact-card + .contact-card { border-color: #28404d; }
+body.theme-dark .contact-card p, body.theme-dark .contact-card p a { color: #fff; }
+
+@media (max-width: 1020px) {
+  .contact-grid { grid-template-columns: 1fr 1fr; }
+  .contact-card:nth-child(3) { border-left: none; }
+  .contact-card:nth-child(n+3) { border-top: 1px solid #e6eee8; }
+  body.theme-dark .contact-card:nth-child(n+3) { border-color: #28404d; }
+}
+@media (max-width: 640px) {
+  .notice-board { padding: 22px 16px 26px; }
+  .notice-grid { grid-template-columns: 1fr; gap: 14px; }
+  .files-block { padding: 18px 16px; }
+  .dl-row { flex-wrap: wrap; }
+  .dl-row .btn { margin-left: 51px; }
+  .contact-grid { grid-template-columns: 1fr 1fr; }
+  .contact-card { padding: 15px 13px; }
+  .contact-map { min-height: 300px; }
+}
