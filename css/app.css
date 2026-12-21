@@ -680,3 +680,150 @@ main.public-main > .card { width: min(96vw, 1100px); max-width: 1100px; }
   .sign-row div { min-width: 120px; }
   input, select, textarea { font-size: 16px; } /* iOS zoom বন্ধ */
 }
+
+/* ===== v5: নিজস্ব পরিচিতি (সোনালি ছোঁয়া), নোটিশ বোর্ড, একাডেমিক, ফাইল, যোগাযোগ ===== */
+:root { --orange: #c98a12; --orange-dark: #a96f08; --gold-soft: #f3e5b8; --page-bg: #edf2ec; --head-bg: #e6efe4; }
+.eyebrow { background: #e7f4ec; color: var(--deep); box-shadow: inset 0 0 0 1.5px #bfe0cd; }
+.dash-divider { align-items: center; gap: 10px; }
+.dash-divider i { width: 46px; height: 3px; background: var(--deep); opacity: .35; }
+.dash-divider i:first-child { width: 46px; background: var(--deep); }
+.dash-divider i:nth-child(2) { width: 11px; height: 11px; border-radius: 2px; background: var(--orange); opacity: 1; transform: rotate(45deg); }
+.hero-shade { background: linear-gradient(90deg, rgba(2,41,30,.88), rgba(2,41,30,.42) 58%, rgba(2,41,30,.10)); }
+.hero2 { border-bottom: 6px solid var(--orange); }
+.hero-kicker2 { display: inline-block; align-self: flex-start; background: rgba(2,41,30,.55);
+  border: 1.5px solid var(--orange); color: #ffe9bd; padding: 4px 18px; border-radius: 999px; }
+.brand-top { color: var(--orange-dark); }
+.logo-emblem { border-color: var(--orange); }
+.about-photo { box-shadow: 18px 18px 0 rgba(201,138,18,.30), -18px -18px 0 rgba(4,84,63,.18); }
+.about-badge { color: #ffd98a; }
+body.theme-dark .eyebrow { background: #1d3a2c; color: #ffd98a; box-shadow: inset 0 0 0 1.5px #2c5a43; }
+
+/* নোটিশ বোর্ড: সবুজ ফ্রেমের বোর্ডে পিন করা কাগজ */
+.notice-board { background: linear-gradient(160deg, #0a6b4f, #04543f 60%, #03392b);
+  border: 10px solid #7a5230; border-radius: 20px; padding: 26px 26px 32px;
+  box-shadow: inset 0 0 0 3px rgba(255,217,138,.35), 0 18px 40px rgba(18,49,78,.22);
+  max-width: 1320px; margin: 0 auto; }
+.notice-board-head { text-align: center; margin-bottom: 24px; }
+.nb-title { display: inline-block; background: #fdfaf1; color: var(--deep); font-weight: 800;
+  font-size: 1.5rem; padding: 6px 34px; border-radius: 999px;
+  font-family: "KalpurushDigits", "Kalpurush", sans-serif;
+  box-shadow: 0 6px 16px rgba(0,0,0,.25); }
+.nb-sub { display: block; color: #cfe6da; margin-top: 8px; font-size: .95rem; }
+.notice-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 24px; }
+.notice-card { position: relative; background: #fffdf4; border-radius: 6px;
+  padding: 30px 22px 18px; box-shadow: 0 12px 26px rgba(0,0,0,.30);
+  background-image: repeating-linear-gradient(180deg, transparent 0 30px, rgba(4,84,63,.07) 30px 31px); }
+.notice-card.tilt-0 { transform: rotate(-1.1deg); }
+.notice-card.tilt-1 { transform: rotate(.8deg); }
+.notice-card.tilt-2 { transform: rotate(-.4deg); }
+.notice-card:hover { transform: rotate(0) translateY(-3px); transition: transform .2s ease; }
+.notice-pin { position: absolute; top: -11px; left: 50%; transform: translateX(-50%);
+  width: 22px; height: 22px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #ff9d9d, #d93025 65%, #a31f16);
+  box-shadow: 0 4px 8px rgba(0,0,0,.35), inset 0 -3px 5px rgba(0,0,0,.25); }
+.notice-new { position: absolute; top: 14px; right: -8px; background: var(--orange); color: #fff;
+  font-weight: 800; font-size: .82rem; padding: 3px 14px; border-radius: 999px 0 0 999px;
+  box-shadow: 0 4px 10px rgba(0,0,0,.25); }
+.notice-date { float: left; margin: 2px 14px 8px 0; width: 62px; text-align: center;
+  background: var(--deep); color: #fff; border-radius: 12px; padding: 7px 0 5px;
+  box-shadow: 0 5px 12px rgba(4,84,63,.35); }
+.notice-date b { display: block; font-size: 1.45rem; line-height: 1.15;
+  font-family: "KalpurushDigits", "Kalpurush", sans-serif; }
+.notice-date span { display: block; font-size: .82rem; color: #ffd98a; font-weight: 700; }
+.notice-card h3 { margin: 0 0 8px; color: var(--navy); font-size: 1.22rem; line-height: 1.4; }
+.notice-card p { margin: 0; color: #43524a; clear: both; }
+.notice-foot { margin-top: 14px; padding-top: 10px; border-top: 1.5px dashed #d8cfae;
+  color: var(--muted); font-size: .88rem; font-weight: 700; }
+.notice-empty { text-align: center; color: #e7f4ec; font-size: 1.05rem; padding: 22px 0; }
+.notice-sec .btn-row { margin-top: 26px; }
+
+/* একাডেমিক */
+.acad-icon { display: inline-flex; width: 52px; height: 52px; border-radius: 16px; flex: none;
+  background: linear-gradient(145deg, #0a7a5c, var(--deep)); color: #ffd98a;
+  align-items: center; justify-content: center; box-shadow: 0 7px 16px rgba(4,84,63,.32); }
+.acad-icon svg { width: 28px; height: 28px; }
+.acad-card { background: #fff; border: none; border-radius: 18px; padding: 24px;
+  box-shadow: 0 8px 26px rgba(18,49,78,.10); border-top: 5px solid var(--orange); }
+.acad-card .acad-icon { margin-bottom: 14px; }
+.acad-card p { color: var(--muted); }
+.acad-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; max-width: 1320px; margin: 0 auto; align-items: start; }
+.acad-panel { width: 100%; }
+.acad-panel .acad-icon { margin-bottom: 10px; }
+.routine-sample td:first-child { white-space: nowrap; font-weight: 700; color: var(--deep); width: 150px; }
+.exam-steps { display: grid; gap: 12px; margin: 14px 0; }
+.exam-step { display: flex; flex-direction: column; background: #f4f8f2; border-left: 5px solid var(--orange);
+  border-radius: 10px; padding: 12px 16px; }
+.exam-step strong { color: var(--navy); font-family: "KalpurushDigits", "Kalpurush", sans-serif; font-size: 1.08rem; }
+.exam-step span { color: var(--muted); font-size: .95rem; }
+.acad-admission { text-align: center; background: linear-gradient(150deg, #e7f4ec, #fdf6dd); }
+.needs-mini { list-style: none; padding: 0; margin: 16px auto; max-width: 560px; text-align: left; display: grid; gap: 8px; }
+.needs-mini li { display: flex; gap: 10px; align-items: center; font-weight: 700; color: #2c3a33; }
+.needs-mini svg { width: 22px; height: 22px; color: var(--deep); flex: none; }
+.acad-admission .btn-row { justify-content: center; }
+
+/* ফাইল / ডাউনলোড */
+.needs-card { background: linear-gradient(150deg, #fff, #fdf8ea); border-top: 5px solid var(--orange); }
+.needs-head { display: flex; gap: 16px; align-items: flex-start; }
+.needs-head h2 { margin-bottom: 4px; }
+.needs-list { list-style: none; padding: 0; margin: 20px 0 6px; display: grid;
+  grid-template-columns: 1fr 1fr; gap: 12px; }
+.needs-list li { display: flex; gap: 12px; align-items: center; background: #fff;
+  border: 1px solid var(--line); border-radius: 14px; padding: 13px 16px; font-weight: 700; color: #2c3a33;
+  box-shadow: 0 4px 14px rgba(18,49,78,.06); }
+.needs-no { flex: none; width: 36px; height: 36px; border-radius: 50%; background: var(--deep);
+  color: #ffd98a; display: inline-flex; align-items: center; justify-content: center;
+  font-family: "KalpurushDigits", "Kalpurush", sans-serif; font-size: 1.05rem; }
+#needs-dl svg, .file-card .btn svg { width: 20px; height: 20px; vertical-align: -4px; margin-right: 4px; }
+.file-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; margin-top: 14px; }
+.file-card { display: flex; align-items: center; gap: 14px; background: #f8faf6;
+  border: 1px solid var(--line); border-radius: 16px; padding: 16px; }
+.file-ic { flex: none; width: 50px; height: 50px; border-radius: 14px; background: #fdeeda;
+  color: var(--orange-dark); display: inline-flex; align-items: center; justify-content: center; }
+.file-ic svg { width: 28px; height: 28px; }
+.file-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.file-meta strong { color: var(--navy); overflow-wrap: anywhere; }
+
+/* যোগাযোগ */
+.contact-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px;
+  max-width: 1320px; margin: 0 auto 22px; }
+.contact-card { background: #fff; border-radius: 18px; padding: 24px 20px; text-align: center;
+  box-shadow: 0 8px 26px rgba(18,49,78,.10); border-bottom: 5px solid var(--orange); }
+.contact-card .acad-icon { margin-bottom: 12px; }
+.contact-card h3 { margin: 0 0 6px; color: var(--navy); }
+.contact-card p { margin: 0; color: #43524a; font-weight: 700; overflow-wrap: anywhere; }
+.contact-wa { display: inline-block; margin-top: 10px; background: #128c4a; color: #fff;
+  font-weight: 800; text-decoration: none; padding: 8px 18px; border-radius: 999px; }
+.contact-wa:hover { background: #0d7039; }
+.contact-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 22px;
+  max-width: 1320px; margin: 0 auto; align-items: stretch; }
+.contact-form-card { width: 100%; margin: 0; }
+.contact-map { position: relative; border-radius: 18px; overflow: hidden; min-height: 420px;
+  box-shadow: 0 8px 26px rgba(18,49,78,.14); }
+.contact-map img, .contact-map iframe { position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; border: 0; display: block; }
+.contact-map-info { position: absolute; left: 18px; right: 18px; bottom: 18px;
+  background: rgba(255,255,255,.95); border-radius: 16px; padding: 18px 20px;
+  box-shadow: 0 12px 28px rgba(0,0,0,.22); }
+.contact-map-info h3 { margin: 0 0 4px; color: var(--deep);
+  font-family: "KalpurushDigits", "Kalpurush", sans-serif; }
+.contact-map-info p { margin: 0 0 12px; color: #43524a; font-weight: 700; }
+body.theme-dark .acad-card, body.theme-dark .contact-card, body.theme-dark .needs-list li,
+body.theme-dark .file-card, body.theme-dark .exam-step { background: #16262f; color: #e6eef2; }
+body.theme-dark .acad-card h3, body.theme-dark .contact-card h3, body.theme-dark .exam-step strong,
+body.theme-dark .file-meta strong { color: #fff; }
+body.theme-dark .needs-mini li { color: #e6eef2; }
+
+@media (max-width: 1020px) {
+  .contact-grid { grid-template-columns: 1fr 1fr; }
+  .acad-cols, .contact-cols { grid-template-columns: 1fr; }
+  .contact-map { min-height: 340px; }
+}
+@media (max-width: 640px) {
+  .notice-board { padding: 20px 14px 24px; border-width: 7px; }
+  .notice-grid { grid-template-columns: 1fr; gap: 20px; }
+  .needs-list { grid-template-columns: 1fr; }
+  .contact-grid { grid-template-columns: 1fr; }
+  .needs-head { flex-direction: column; }
+  .file-grid { grid-template-columns: 1fr; }
+  .file-card { flex-wrap: wrap; }
+}
