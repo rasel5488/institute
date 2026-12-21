@@ -86,15 +86,22 @@
     return s.logo_data ? `<img class="${cls}" src="${esc(s.logo_data)}" alt="">`
       : `<div class="${cls} logo-emblem" aria-hidden="true"><span>ن</span></div>`;
   }
+  const SOCIAL_SVG = {
+    facebook: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M13.6 21.5v-7.2h2.42l.36-2.8H13.6V9.71c0-.81.23-1.36 1.39-1.36h1.48V5.85c-.26-.03-1.14-.11-2.16-.11-2.14 0-3.6 1.3-3.6 3.7v2.06H8.28v2.8h2.43v7.2h2.89z"/></svg>',
+    youtube: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.6" y="5.6" width="18.8" height="12.8" rx="3.6" fill="#fff"/><path fill="#ff0000" d="M10.1 9.3v5.4l4.9-2.7z"/></svg>',
+    email: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.4" y="6" width="17.2" height="12" rx="2.2" fill="#fff"/><path d="M4.2 7.4 12 13.1l7.8-5.7" fill="none" stroke="#d93025" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    call: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z"/></svg>',
+  };
   function socialIcons() {
     const s = settings();
     const items = [
-      ["f", s.facebook_url, "Facebook"], ["▶", s.youtube_url, "YouTube"],
-      ["✉", s.email ? "mailto:" + s.email : "#/contact", "ইমেইল"],
-      ["☎", s.phone ? "tel:" + String(s.phone).replace(/[^0-9+]/g, "") : "#/contact", "ফোন"],
+      ["facebook", s.facebook_url, "Facebook"],
+      ["youtube", s.youtube_url, "YouTube"],
+      ["email", s.email ? "mailto:" + s.email : "#/contact", "ইমেইল করুন"],
+      ["call", s.phone ? "tel:" + String(s.phone).replace(/[^0-9+]/g, "") : "#/contact", "কল করুন"],
     ];
-    return items.map(([icon, href, label]) =>
-      `<a class="social-dot" href="${esc(href || "#/contact")}" ${/^https?:/.test(href || "") ? 'target="_blank" rel="noopener"' : ""} aria-label="${label}" title="${label}">${icon}</a>`).join("");
+    return items.map(([kind, href, label]) =>
+      `<a class="social-dot social-${kind}" href="${esc(href || "#/contact")}" ${/^https?:/.test(href || "") ? 'target="_blank" rel="noopener"' : ""} aria-label="${label}" title="${label}">${SOCIAL_SVG[kind]}</a>`).join("");
   }
   function applyTheme() {
     document.body.classList.toggle("theme-dark", localStorage.getItem("mm_theme") === "dark");
@@ -148,7 +155,7 @@
             <a href="#/donate">দান</a><a href="#/contact">যোগাযোগ</a>
           </nav>
           <div class="foot-social">${socialIcons()}
-            ${s.phone ? `<a class="foot-phone" href="tel:${esc(String(s.phone).replace(/[^0-9+]/g, ""))}">☎ ${esc(s.phone)}</a>` : ""}
+            ${s.phone ? `<a class="foot-phone" href="tel:${esc(String(s.phone).replace(/[^0-9+]/g, ""))}">${esc(s.phone)}</a>` : ""}
           </div>
         </div>
         <div class="foot-bottom">© ${bnDigits(new Date().getFullYear())} ${esc(s.name || "")} — সর্বস্বত্ব সংরক্ষিত</div>
@@ -267,6 +274,33 @@
     ["রোজা", "রমজানের প্রস্তুতি", "রমজান আসার আগেই নামাজ, তিলাওয়াত ও দান-সদকার অভ্যাস বাড়িয়ে নিলে মাসটি কাজে লাগানো সহজ হয়। ছোটদের ধীরে ধীরে রোজায় অভ্যস্ত করুন।"],
     ["পরিবার", "সন্তানের দ্বীনি পরিবেশ", "ঘরে দ্বীনি বই, নামাজের জায়গা আর ভালো সঙ্গ থাকলে সন্তান নিজে থেকেই দ্বীনের দিকে ঝুঁকে। বাবা-মায়ের আমলই সন্তানের প্রথম পাঠ।"],
   ];
+  // সাইটের নিজস্ব ছবি (img/ ফোল্ডার) — গ্যালারিতে আসল ছবি থাকলে সেগুলোও যোগ হয়
+  const SITE_PHOTOS = [
+    { src: "img/building.webp", caption: "মাদ্রাসা ভবন",
+      title: "শিক্ষা ও আদর্শের সমন্বয়ে আলোকিত প্রজন্ম",
+      sub: "কুরআন-সুন্নাহর আলোকে দ্বীনি শিক্ষার পাশাপাশি সুন্দর চরিত্র গঠনই আমাদের অঙ্গীকার।" },
+    { src: "img/classroom.webp", caption: "ক্লাসরুম",
+      title: "যত্নে গড়ে ওঠে প্রতিটি ছাত্র",
+      sub: "অভিজ্ঞ শিক্ষকমণ্ডলীর তত্ত্বাবধানে নূরানী থেকে কিতাব বিভাগ পর্যন্ত পাঠদান করা হয়।" },
+    { src: "img/library.webp", caption: "লাইব্রেরি",
+      title: "ইলমের ভান্ডার, পাঠের আনন্দ",
+      sub: "সমৃদ্ধ লাইব্রেরিতে ছাত্ররা প্রতিদিন বই পড়ে জ্ঞান অর্জন করে।" },
+    { src: "img/courtyard.webp", caption: "মাদ্রাসা আঙিনা",
+      title: "আনন্দময় পরিবেশে বেড়ে ওঠা",
+      sub: "খেলাধুলা ও বন্ধুত্বের মধ্য দিয়ে সুস্থ-সুন্দর শৈশব গড়ে ওঠে আমাদের আঙিনায়।" },
+  ];
+  // গ্যালারির placeholder (রঙিন বাক্স) বাদ দিয়ে আসল ছবি; নিজস্ব ছবির সঙ্গে মিলিয়ে ডুপ্লিকেট বাদ
+  // পুরনো ডাটায় থাকা বন্ধনীর ডেমো-লেবেল প্রদর্শনে বাদ
+  const cleanText = (t) => String(t || "").replace(/\s*\((?:ডেমো|Demo)[^)]*\)/g, "").replace(/^ডেমো ঠিকানা:\s*/, "").trim();
+  function sitePhotos() {
+    const real = ((site && site.gallery) || [])
+      .filter((g) => g.photo_data && !String(g.photo_data).startsWith("data:image/svg"))
+      .map((g) => ({ src: g.photo_data,
+        caption: cleanText(g.caption),
+        title: "", sub: "" }));
+    const seen = new Set(SITE_PHOTOS.map((x) => x.src));
+    return SITE_PHOTOS.concat(real.filter((x) => !seen.has(x.src)));
+  }
   function donateFormHtml() {
     return `<section class="donate-wrap"><form class="donate-card2" id="donate-form">
       <h2>দান করুন</h2>
@@ -317,20 +351,19 @@
   }
   function pageHome() {
     const s = settings();
-    const gallery = (site && site.gallery) || [];
-    const slides = gallery.length ? gallery.slice(0, 5) : [null];
+    const slides = sitePhotos().slice(0, 7);
     shell(`
       ${!API.configured() ? `<div class="wrap">${alertBox("info", "ব্যাকএন্ড এখনো সংযোগ করা হয়নি। README দেখে Supabase সেটআপ করে config.js-এ তথ্য বসান।")}</div>` : ""}
       ${site && site.active === false ? `<div class="wrap">${alertBox("error", "এই মাদ্রাসার সাইট এখন বন্ধ আছে।")}</div>` : ""}
       <section class="hero2">
         ${slides.map((p, i) => `<div class="hero-slide ${i === 0 ? "on" : ""}">
-          ${p ? `<img src="${esc(p.photo_data)}" alt="">` : `<div class="hero-blank"></div>`}
+          <img src="${esc(p.src)}" alt="${esc(p.caption || "")}" ${i ? 'loading="lazy"' : ""}>
         </div>`).join("")}
         <div class="hero-shade"></div>
         <div class="wrap hero-content">
           <p class="hero-kicker2">আসসালামু আলাইকুম ওয়া রাহমাতুল্লাহ</p>
-          <h1>${esc(s.name || "মাদ্রাসা")}</h1>
-          <p>${esc(s.slogan || s.about || "ইলম ও আমলের সমন্বয়ে আলোকিত প্রজন্ম গড়ি")}</p>
+          <h1 id="hero-title">${esc(slides[0].title || s.name || "মাদ্রাসা")}</h1>
+          <p id="hero-sub">${esc(slides[0].sub || s.slogan || "ইলম ও আমলের সমন্বয়ে আলোকিত প্রজন্ম গড়ি")}</p>
         </div>
         ${slides.length > 1 ? `<div class="hero-dots">${slides.map((_, i) =>
           `<button type="button" data-slide="${i}" class="${i === 0 ? "on" : ""}" aria-label="ছবি ${bnDigits(i + 1)}"></button>`).join("")}</div>` : ""}
@@ -339,9 +372,9 @@
       <section class="home-sec"><div class="wrap">
         ${secHead("আমাদের লক্ষ্য", "মূল লক্ষ্য ও উদ্দেশ্য")}
         <div class="goal-grid">
-          ${[["শিক্ষা", "কুরআন-সুন্নাহর আলোকে মানসম্মত দ্বীনি শিক্ষা পৌঁছে দেওয়া।", "📖"],
-             ["সেবা", "ছাত্র ও সমাজের সেবায় নিজেকে নিয়োজিত রাখা।", "🤲"],
-             ["শুদ্ধি", "আত্মশুদ্ধি ও সুন্দর চরিত্র গঠনে যত্ন নেওয়া।", "🌿"]]
+          ${[["শিক্ষা", "কুরআন-সুন্নাহর আলোকে মানসম্মত দ্বীনি শিক্ষা পৌঁছে দেওয়া।", '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M12 5.2C10.6 3.9 8.6 3.2 5.8 3.2c-.7 0-1.4.1-2 .2v15.4c.6-.1 1.3-.2 2-.2 2.8 0 4.8.7 6.2 2 1.4-1.3 3.4-2 6.2-2 .7 0 1.4.1 2 .2V3.4c-.6-.1-1.3-.2-2-.2-2.8 0-4.8.7-6.2 2zm0 13.1c-1.2-1-3-1.6-5.2-1.6-.3 0-.6 0-.9.1V5.4c.3 0 .6-.1.9-.1 2.2 0 4 .6 5.2 1.6v11.4zm6.1-1.6c-2.2 0-4 .6-5.2 1.6V6.9c1.2-1 3-1.6 5.2-1.6.3 0 .6 0 .9.1v11.4c-.3-.1-.6-.1-.9-.1z"/></svg>'],
+             ["সেবা", "ছাত্র ও সমাজের সেবায় নিজেকে নিয়োজিত রাখা।", '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M12 21s-7.5-4.7-10-9.3C.4 8.6 2.2 5 5.7 5c2 0 3.4 1.1 4.3 2.4h4C15 6.1 16.4 5 18.3 5c3.5 0 5.3 3.6 3.7 6.7C19.5 16.3 12 21 12 21z" transform="scale(.92) translate(1,0)"/></svg>'],
+             ["শুদ্ধি", "আত্মশুদ্ধি ও সুন্দর চরিত্র গঠনে যত্ন নেওয়া।", '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M20 4C10 4 4 10 4 18c0 .7.1 1.4.3 2H6c0-6 4.5-10.5 11-11.5C12.6 10.6 8.6 15 7.4 20H10c5.5-.6 10-6.4 10-16z"/></svg>']]
             .map(([t, d, icon]) => `<div class="goal-card"><span class="goal-tab">${icon}</span>
               <h3>${t}</h3><p>${d}</p></div>`).join("")}
         </div>
@@ -349,9 +382,10 @@
       <section class="home-sec band"><div class="wrap">
         ${secHead("দান-সদকা", "দানের ধরনসমূহ", "আপনার পছন্দের খাতে দান করুন; প্রতিটি খাতের হিসাব আলাদাভাবে সংরক্ষণ করা হয়।")}
         <div class="carousel" id="fund-carousel">
-          ${FUNDS.map(([f, d, color]) => `<article class="fund-card">
-            <div class="fund-img" style="background:linear-gradient(135deg,${color},#04543f)">
-              <span class="fund-chip">${esc(f)}</span><span class="fund-mark">✦</span></div>
+          ${FUNDS.map(([f, d], i) => `<article class="fund-card">
+            <div class="fund-img">
+              <img src="${SITE_PHOTOS[i % SITE_PHOTOS.length].src}" alt="${esc(f)}" loading="lazy">
+              <span class="fund-chip">${esc(f)}</span></div>
             <div class="fund-body"><h3>${esc(f)}</h3><p>${esc(d)}</p>
             <button class="btn btn-deep fund-btn" type="button" data-fund="${esc(f)}">এখনই দান করুন</button></div>
           </article>`).join("")}
@@ -361,7 +395,7 @@
         ${secHead("ইসলামী জীবন", "ইসলামী জীবন", "দৈনন্দিন জীবনের জন্য ছোট ছোট উপকারী লেখা।")}
         <div class="carousel" id="article-carousel">
           ${ARTICLES.map(([cat, title, body], i) => `<article class="article-card">
-            <div class="article-img"><span class="article-mark">📖</span>
+            <div class="article-img"><img src="${SITE_PHOTOS[i % SITE_PHOTOS.length].src}" alt="${esc(title)}" loading="lazy">
               <span class="article-chip">${esc(cat)}</span></div>
             <div class="article-body"><h3>${esc(title)}</h3>
               <p>${esc(body.slice(0, 90))}…</p>
@@ -371,13 +405,12 @@
       </div></section>
       <section class="home-sec band-soft"><div class="wrap about-cols">
         <div class="about-photo-wrap">
-          ${gallery.length ? `<img class="about-photo" src="${esc(gallery[0].photo_data)}" alt="">`
-            : `<div class="about-photo about-blank">ن</div>`}
+          <img class="about-photo" src="img/building.webp" alt="মাদ্রাসা ভবন">
           <div class="about-badge">${esc(s.name || "")}</div>
         </div>
         <div class="about-text">
           ${secHead("আমাদের সম্পর্কে", s.name || "আমাদের সম্পর্কে")}
-          <p>${esc(s.about || "আমাদের মাদ্রাসায় আপনাকে স্বাগতম।")}</p>
+          <p>${esc(cleanText(s.about) || "আমাদের মাদ্রাসায় আপনাকে স্বাগতম।")}</p>
           <a class="btn btn-deep" href="#/about">আরও পড়ুন →</a>
         </div>
       </div></section>
@@ -386,10 +419,14 @@
     let cur = 0;
     const slideEls = document.querySelectorAll(".hero-slide");
     const dotEls = document.querySelectorAll(".hero-dots button");
+    const heroTitle = document.getElementById("hero-title");
+    const heroSub = document.getElementById("hero-sub");
     const show = (i) => {
       cur = i;
       slideEls.forEach((el, j) => el.classList.toggle("on", j === i));
       dotEls.forEach((el, j) => el.classList.toggle("on", j === i));
+      if (heroTitle && slides[i].title) heroTitle.textContent = slides[i].title;
+      if (heroSub && slides[i].sub) heroSub.textContent = slides[i].sub;
     };
     dotEls.forEach((b) => b.onclick = () => show(Number(b.dataset.slide)));
     if (slideEls.length > 1) pubTimers.push(setInterval(() => show((cur + 1) % slideEls.length), 4500));
@@ -409,7 +446,7 @@
   }
   function noticeHtml(n) {
     return `<div class="notice-item"><h3>${esc(n.title)}</h3>
-      <div class="muted">${bnDate(n.notice_date || n.created_at)}</div><p>${esc(n.body || "")}</p></div>`;
+      <div class="muted">${bnDate(n.notice_date || n.created_at)}</div><p>${esc(cleanText(n.body))}</p></div>`;
   }
   function pageWrap(eyebrow, title, inner, active, subtitle) {
     shell(`<section class="home-sec page-sec"><div class="wrap">
@@ -419,9 +456,9 @@
     const s = settings();
     const deps = (s.departments || "").split("\n").map((x) => x.trim()).filter(Boolean);
     pageWrap("আমাদের সম্পর্কে", s.name || "আমাদের সম্পর্কে", `
-      <div class="card page-card"><p>${esc(s.about || "")}</p>
+      <div class="card page-card"><p>${esc(cleanText(s.about))}</p>
       ${s.slogan ? `<p><strong>${esc(s.slogan)}</strong></p>` : ""}
-      <p><strong>ঠিকানা:</strong> ${esc(s.address || "—")}</p></div>
+      <p><strong>ঠিকানা:</strong> ${esc(cleanText(s.address) || "—")}</p></div>
       <div class="card page-card"><h2>বিভাগসমূহ</h2>
       ${deps.length ? `<ul>${deps.map((d) => `<li>${esc(d)}</li>`).join("")}</ul>` : `<p class="muted">তথ্য শীঘ্রই দেওয়া হবে।</p>`}
       <div class="btn-row"><a class="btn btn-deep" href="#/departments">বিভাগসমূহ দেখুন</a>
@@ -454,7 +491,7 @@
       <div class="card page-card"><h2>পরীক্ষা ও ফলাফল</h2>
         <p>সাময়িক পরীক্ষার ফলাফল ও মার্কশিট অভিভাবক অ্যাকাউন্টে পাওয়া যায়। ${esc(GRADE_RULE)}</p></div>
       <div class="card page-card"><h2>ভর্তি তথ্য</h2>
-        <p>${esc(settings().admission_info || "ভর্তির তথ্য জানতে অফিসে যোগাযোগ করুন।")}</p>
+        <p>${esc(cleanText(settings().admission_info) || "ভর্তির তথ্য জানতে অফিসে যোগাযোগ করুন।")}</p>
         <div class="btn-row"><a class="btn btn-orange" href="#/admission">অনলাইনে আবেদন করুন</a></div></div>`,
       "#/academic");
   }
@@ -482,25 +519,25 @@
     const files = (site && site.files) || [];
     pageWrap("ফাইল", "ফাইল ও পিডিএফ",
       `<div class="card page-card">${files.length ? files.map((f) => `<div class="notice-item file-row">
-          <span><span class="name-font">${esc(f.title)}</span>
+          <span><span class="name-font">${esc(cleanText(f.title))}</span>
           ${f.category_name ? `<br><span class="muted">${esc(f.category_name)}</span>` : ""}</span>
           <a class="btn plain small" href="${esc(f.file_url)}" download="${esc(f.file_name || f.title)}">ডাউনলোড</a></div>`).join("")
         : `<p class="muted">এখন কোনো ফাইল নেই।</p>`}</div>`, "#/files");
   }
   function pageGallery() {
-    const g = (site && site.gallery) || [];
+    const g = sitePhotos();
     pageWrap("গ্যালারি", "ছবি গ্যালারি",
-      `<div class="card page-card">${g.length ? `<div class="gallery-grid gallery-big">${g.map((p) =>
-        `<figure><img src="${esc(p.photo_data)}" alt=""><figcaption>${esc(p.caption || "")}</figcaption></figure>`).join("")}</div>`
-        : `<p class="muted">এখন কোনো ছবি নেই।</p>`}</div>`, "#/gallery");
+      `<div class="card page-card"><div class="gallery-grid gallery-big">${g.map((p) =>
+        `<figure><img src="${esc(p.src)}" alt="${esc(p.caption || "")}" loading="lazy"><figcaption>${esc(p.caption || "")}</figcaption></figure>`).join("")}</div></div>`,
+      "#/gallery");
   }
   function pageContact() {
     const s = settings();
     pageWrap("যোগাযোগ", "যোগাযোগ করুন", `
       <div class="card page-card">
-      <p><strong>ঠিকানা:</strong> ${esc(s.address || "—")}</p>
+      <p><strong>ঠিকানা:</strong> ${esc(cleanText(s.address) || "—")}</p>
       <p><strong>মোবাইল:</strong> ${s.phone ? `<a href="tel:${esc(String(s.phone).replace(/[^0-9+]/g, ""))}">${esc(s.phone)}</a>` : "—"}</p>
-      ${s.email ? `<p><strong>ইমেইল:</strong> <a href="mailto:${esc(s.email)}">${esc(s.email)}</a></p>` : ""}
+      ${s.email && !/^demo@/i.test(s.email) ? `<p><strong>ইমেইল:</strong> <a href="mailto:${esc(s.email)}">${esc(s.email)}</a></p>` : ""}
       <div class="head-social contact-social">${socialIcons()}</div>
       </div>`, "#/contact");
   }
@@ -509,7 +546,7 @@
     const s = settings();
     const classes = (site && site.classes) || [];
     shell(`<section class="card"><h2>ভর্তির আবেদন</h2>
-      ${s.admission_info ? `<p>${esc(s.admission_info)}</p>` : ""}
+      ${s.admission_info ? `<p>${esc(cleanText(s.admission_info))}</p>` : ""}
       <div id="adm-msg"></div>
       <form id="adm-form">
         <div class="grid2">
