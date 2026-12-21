@@ -635,38 +635,38 @@
     const s = settings();
     const cv = document.createElement("canvas"); cv.width = 1240; cv.height = 1600;
     const x = cv.getContext("2d");
-    x.fillStyle = "#fdfaf1"; x.fillRect(0, 0, 1240, 1600);
-    x.fillStyle = "#04543f"; x.fillRect(0, 0, 1240, 300);
-    x.fillStyle = "#c98a12"; x.fillRect(0, 300, 1240, 14);
+    x.fillStyle = "#fffffffff"; x.fillRect(0, 0, 1240, 1600);
+    x.fillStyle = "#000000"; x.fillRect(0, 0, 1240, 300);
+    x.fillStyle = "#000000"; x.fillRect(0, 300, 1240, 14);
     x.textAlign = "center";
-    x.fillStyle = "#ffd98a"; x.font = "700 44px Kalpurush, sans-serif";
-    x.fillText("بسم الله الرحمن الرحيم", 620, 92);
-    x.fillStyle = "#ffffff"; x.font = "700 66px Kalpurush, sans-serif";
+    x.fillStyle = "#fffffffff"; x.font = "700 44px Kalpurush, sans-serif";
+    x.fillText("বিসমিল্লাহির রাহমানির রাহিম", 620, 92);
+    x.fillStyle = "#fffffffff"; x.font = "700 66px Kalpurush, sans-serif";
     x.fillText(s.name || "মাদ্রাসা", 620, 190);
-    x.fillStyle = "#cfe6da"; x.font = "38px 'Hind Siliguri', sans-serif";
+    x.fillStyle = "#fffffffff"; x.font = "38px 'Hind Siliguri', sans-serif";
     x.fillText(cleanText(s.address || ""), 620, 252);
-    x.fillStyle = "#12314e"; x.font = "700 58px Kalpurush, sans-serif";
+    x.fillStyle = "#000000"; x.font = "700 58px Kalpurush, sans-serif";
     x.fillText("ভর্তির জন্য প্রয়োজনীয় কাগজপত্র", 620, 440);
-    x.fillStyle = "#c98a12"; x.fillRect(470, 478, 300, 8);
+    x.fillStyle = "#000000"; x.fillRect(470, 478, 300, 8);
     x.textAlign = "left";
     let y = 610;
     ADMISSION_NEEDS.forEach((item, i) => {
       x.beginPath(); x.arc(150, y - 16, 34, 0, Math.PI * 2);
-      x.fillStyle = "#04543f"; x.fill();
-      x.fillStyle = "#fff"; x.font = "700 40px Kalpurush, sans-serif"; x.textAlign = "center";
+      x.fillStyle = "#000000"; x.fill();
+      x.fillStyle = "#ffffff"; x.font = "700 40px Kalpurush, sans-serif"; x.textAlign = "center";
       x.fillText(bnDigits(i + 1), 150, y - 2);
-      x.textAlign = "left"; x.fillStyle = "#1c2420";
+      x.textAlign = "left"; x.fillStyle = "#000000";
       x.font = "44px 'Hind Siliguri', sans-serif";
       x.fillText(item, 220, y);
       y += 128;
     });
     y += 30;
-    x.fillStyle = "#e7f4ec"; x.beginPath();
+    x.fillStyle = "#fffffffff"; x.beginPath();
     if (x.roundRect) x.roundRect(90, y, 1060, 210, 24); else x.rect(90, y, 1060, 210);
-    x.fill();
-    x.fillStyle = "#04543f"; x.font = "700 42px Kalpurush, sans-serif"; x.textAlign = "center";
+    x.fill(); x.strokeStyle = "#000000"; x.lineWidth = 3; x.stroke();
+    x.fillStyle = "#000000"; x.font = "700 42px Kalpurush, sans-serif"; x.textAlign = "center";
     x.fillText("যোগাযোগ: " + (s.phone || "অফিসে যোগাযোগ করুন"), 620, y + 88);
-    x.fillStyle = "#5c6a62"; x.font = "36px 'Hind Siliguri', sans-serif";
+    x.fillStyle = "#000000"; x.font = "36px 'Hind Siliguri', sans-serif";
     x.fillText("অনলাইনে আবেদন করলেও মূল কাগজপত্র অফিসে জমা দিতে হবে।", 620, y + 152);
     return cv;
   }
@@ -675,26 +675,26 @@
     const s = settings();
     const cv = document.createElement("canvas"); cv.width = 1240; cv.height = 1754;
     const x = cv.getContext("2d");
-    x.fillStyle = "#ffffff"; x.fillRect(0, 0, 1240, 1754);
-    x.strokeStyle = "#04543f"; x.lineWidth = 6; x.strokeRect(36, 36, 1168, 1682);
-    x.strokeStyle = "#c98a12"; x.lineWidth = 2; x.strokeRect(52, 52, 1136, 1650);
+    x.fillStyle = "#fffffffff"; x.fillRect(0, 0, 1240, 1754);
+    x.strokeStyle = "#000000"; x.lineWidth = 6; x.strokeRect(36, 36, 1168, 1682);
+    x.strokeStyle = "#000000"; x.lineWidth = 2; x.strokeRect(52, 52, 1136, 1650);
     x.textAlign = "center";
-    x.fillStyle = "#04543f"; x.font = "700 40px Kalpurush, sans-serif";
-    x.fillText("بسم الله الرحمن الرحيم", 620, 128);
-    x.fillStyle = "#12314e"; x.font = "700 62px Kalpurush, sans-serif";
+    x.fillStyle = "#000000"; x.font = "700 40px Kalpurush, sans-serif";
+    x.fillText("বিসমিল্লাহির রাহমানির রাহিম", 620, 128);
+    x.fillStyle = "#000000"; x.font = "700 62px Kalpurush, sans-serif";
     x.fillText(s.name || "মাদ্রাসা", 620, 208);
-    x.fillStyle = "#5c6a62"; x.font = "34px 'Hind Siliguri', sans-serif";
+    x.fillStyle = "#000000"; x.font = "34px 'Hind Siliguri', sans-serif";
     x.fillText(cleanText(s.address || "") + (s.phone ? "  ·  মোবাইল: " + s.phone : ""), 620, 262);
     // শিরোনাম ব্যান্ড
-    x.fillStyle = "#04543f"; x.fillRect(320, 300, 600, 76);
-    x.fillStyle = "#ffffff"; x.font = "700 46px Kalpurush, sans-serif";
+    x.fillStyle = "#000000"; x.fillRect(320, 300, 600, 76);
+    x.fillStyle = "#fffffffff"; x.font = "700 46px Kalpurush, sans-serif";
     x.fillText("ভর্তি আবেদন ফরম", 620, 354);
-    x.fillStyle = "#5c6a62"; x.font = "30px 'Hind Siliguri', sans-serif";
+    x.fillStyle = "#000000"; x.font = "30px 'Hind Siliguri', sans-serif";
     x.fillText("ফরমটি হাতে পূরণ করে প্রয়োজনীয় কাগজপত্রসহ মাদ্রাসা অফিসে জমা দিন।", 620, 428);
     // ছবির ঘর
-    x.strokeStyle = "#8aa79a"; x.lineWidth = 2; x.setLineDash([8, 6]);
+    x.strokeStyle = "#000000"; x.lineWidth = 2; x.setLineDash([8, 6]);
     x.strokeRect(972, 462, 180, 220); x.setLineDash([]);
-    x.fillStyle = "#5c6a62"; x.font = "28px 'Hind Siliguri', sans-serif";
+    x.fillStyle = "#000000"; x.font = "28px 'Hind Siliguri', sans-serif";
     x.fillText("ছাত্রের ছবি", 1062, 562);
     x.fillText("(পাসপোর্ট সাইজ)", 1062, 602);
     const fields = [
@@ -708,28 +708,28 @@
     fields.forEach((label, i) => {
       const wide = i >= 3; // প্রথম ৩টি ছবির ঘরের পাশে ছোট, বাকিগুলো পুরো প্রস্থ
       const lineX = 470, lineEnd = wide ? 1152 : 940;
-      x.fillStyle = "#12314e"; x.font = "700 33px 'Hind Siliguri', sans-serif";
+      x.fillStyle = "#000000"; x.font = "700 33px 'Hind Siliguri', sans-serif";
       x.fillText(label, 96, y);
-      x.strokeStyle = "#9db8ab"; x.lineWidth = 2;
+      x.strokeStyle = "#000000"; x.lineWidth = 2;
       x.beginPath(); x.moveTo(lineX, y + 10); x.lineTo(lineEnd, y + 10); x.stroke();
       y += i === 2 ? 96 : 72;
     });
     y += 6;
-    x.fillStyle = "#43524a"; x.font = "32px 'Hind Siliguri', sans-serif";
+    x.fillStyle = "#000000"; x.font = "32px 'Hind Siliguri', sans-serif";
     x.fillText("আমি অঙ্গীকার করছি, উপরের তথ্য সঠিক এবং মাদ্রাসার নিয়মকানুন মেনে চলব ইনশাআল্লাহ।", 96, y);
     y += 130;
     [["অভিভাবকের স্বাক্ষর", 96], ["ছাত্রের স্বাক্ষর", 500], ["তারিখ", 880]].forEach(([label, lx]) => {
-      x.strokeStyle = "#9db8ab"; x.beginPath(); x.moveTo(lx, y); x.lineTo(lx + 260, y); x.stroke();
-      x.fillStyle = "#12314e"; x.font = "700 30px 'Hind Siliguri', sans-serif";
+      x.strokeStyle = "#000000"; x.beginPath(); x.moveTo(lx, y); x.lineTo(lx + 260, y); x.stroke();
+      x.fillStyle = "#000000"; x.font = "700 30px 'Hind Siliguri', sans-serif";
       x.fillText(label, lx, y + 46);
     });
     // অফিসের জন্য
     y += 100;
-    x.fillStyle = "#f4f8f2"; x.fillRect(84, y, 1072, 140);
-    x.strokeStyle = "#bfe0cd"; x.strokeRect(84, y, 1072, 140);
-    x.fillStyle = "#04543f"; x.font = "700 32px Kalpurush, sans-serif";
+    x.fillStyle = "#fffffffff"; x.fillRect(84, y, 1072, 140);
+    x.strokeStyle = "#000000"; x.strokeRect(84, y, 1072, 140);
+    x.fillStyle = "#000000"; x.font = "700 32px Kalpurush, sans-serif";
     x.fillText("অফিসের জন্য (পূরণ করবেন না)", 110, y + 52);
-    x.fillStyle = "#43524a"; x.font = "30px 'Hind Siliguri', sans-serif";
+    x.fillStyle = "#000000"; x.font = "30px 'Hind Siliguri', sans-serif";
     x.fillText("আইডি নম্বর: ……………………    জামাত: ……………………    ভর্তির তারিখ: ……………………", 110, y + 112);
     return cv;
   }
