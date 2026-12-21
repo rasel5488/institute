@@ -578,3 +578,99 @@ body.theme-dark .brand-bottom { color: #7fd6b2; }
 body.theme-dark .prayer-times { color: #b9c9d1; }
 body.theme-dark .page-card, body.theme-dark .card { background: #16262f; color: #e6eef2; border-color: #28404d; }
 body.theme-dark .card h2, body.theme-dark .notice-item h3 { color: #fff; }
+
+/* ===== Responsive v4: ডেস্কটপে পুরো প্রস্থ, ফোনে user-friendly ===== */
+html, body { overflow-x: hidden; }
+.wrap { width: min(96vw, 1680px); max-width: 1680px; margin: 0 auto; padding: 0 10px; }
+main.inner-main, main.login-main { width: min(96vw, 1680px); max-width: 1680px; padding: 22px 10px 34px; }
+main.public-main > .card { width: min(96vw, 1100px); max-width: 1100px; }
+.donate-wrap { width: min(96vw, 1400px); max-width: 1400px; padding: 0 10px; }
+.page-card { width: min(100%, 1200px); max-width: 1200px; }
+.dept-grid { max-width: none; }
+.hero2 { height: clamp(440px, 62vh, 640px); }
+.hero-content h1 { font-size: clamp(2.4rem, 4.2vw, 4rem); max-width: 980px; }
+.hero-content p:last-child { max-width: 820px; font-size: clamp(1.1rem, 1.6vw, 1.4rem); }
+.sec-head h2 { font-size: clamp(1.9rem, 3vw, 2.8rem); }
+.sec-head p { max-width: 900px; }
+@media (min-width: 1400px) {
+  .carousel > * { flex-basis: calc(20% - 15px); }
+  .goal-grid { gap: 34px; }
+  .home-sec { padding: 76px 0; }
+  nav.site-nav a { padding: 14px 20px; font-size: 1.05rem; }
+  .brand-top, .brand-bottom { font-size: 1.8rem; }
+}
+@media (min-width: 1021px) and (max-width: 1399px) {
+  .carousel > * { flex-basis: calc(25% - 14px); }
+}
+/* ট্যাবলেট */
+@media (max-width: 1020px) {
+  .head-in { gap: 14px; }
+  .prayer-card { min-width: 0; width: 100%; }
+}
+/* ফোন */
+@media (max-width: 768px) {
+  .wrap { width: 100%; padding: 0 12px; }
+  main.inner-main, main.login-main { width: 100%; padding: 16px 12px 28px; }
+  header.site-head { padding: 12px 0; }
+  .head-in { flex-direction: column; align-items: center; text-align: center; gap: 12px; }
+  .brand-lockup { max-width: 100%; justify-content: center; }
+  .prayer-card { order: 2; width: 100%; padding: 10px 12px; }
+  .head-actions { order: 3; width: 100%; align-items: center; }
+  .head-btns { width: 100%; justify-content: center; flex-wrap: wrap; }
+  .head-btns .btn { flex: 1 1 130px; min-height: 50px; display: inline-flex; align-items: center; justify-content: center; }
+  .theme-btn { width: 50px; height: 50px; flex: none; }
+  .social-dot { width: 44px; height: 44px; }
+  .nav-burger { min-height: 50px; width: 100%; text-align: left; padding: 10px 4px; }
+  nav.site-nav a { min-height: 50px; display: flex; align-items: center; justify-content: center; margin: 2px 0; }
+  .hero2 { height: 430px; }
+  .hero-content h1 { font-size: 2.05rem; }
+  .hero-dots { bottom: 78px; }
+  .hero-dots button { width: 16px; height: 16px; }
+  .donate-wrap { width: 100%; padding: 0 12px; }
+  .donate-card2 { padding: 20px 16px 16px; }
+  .donate-card2 h2 { font-size: 1.45rem; }
+  .home-sec { padding: 44px 0; }
+  .sec-head { margin-bottom: 28px; }
+  .about-cols { gap: 34px; }
+  .about-badge { white-space: normal; text-align: center; width: max-content; max-width: 92%; }
+  .foot-links a { padding: 8px 4px; }
+  .to-top { width: 52px; height: 52px; right: 14px; bottom: 14px; }
+  /* অ্যাডমিন/অভিভাবক প্যানেল ফোনে */
+  .admin-wrap { grid-template-columns: 1fr; gap: 12px; }
+  .side-nav { display: flex; overflow-x: auto; gap: 4px; padding: 8px; -webkit-overflow-scrolling: touch; }
+  .side-nav a, .side-nav span.soon { flex: none; white-space: nowrap; min-height: 46px; display: inline-flex; align-items: center; }
+  .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
+  table.list { min-width: 560px; }
+  .receipt table.list, .sheet table.list { min-width: 0; }
+  .card { padding: 14px; }
+  .btn-row .btn { flex: 1 1 140px; }
+  .seg { width: 100%; }
+  .seg button { flex: 1; min-height: 50px; padding: 10px 6px; }
+  .att-row { align-items: stretch; }
+  .modal-back { padding: 10px 8px; }
+  .modal { padding: 16px 14px; }
+  .gallery-big { grid-template-columns: 1fr 1fr; }
+  .page-card { padding: 18px 14px; }
+}
+@media (max-width: 640px) {
+  .donate-row { grid-template-columns: 1fr; }
+  .donate-row select, .donate-row input, .donate-submit { min-height: 52px; font-size: 1.02rem; }
+  .goal-grid { grid-template-columns: 1fr; }
+  .carousel > * { flex-basis: 88%; }
+}
+@media (max-width: 480px) {
+  .brand-top, .brand-bottom { font-size: 1.12rem; }
+  header.site-head .logo { width: 54px; height: 54px; }
+  .brand-lockup { gap: 10px; text-align: left; }
+  .prayer-dates { font-size: .88rem; gap: 4px 10px; }
+  .prayer-times { font-size: .86rem; gap: 4px 10px; }
+  .hero2 { height: 400px; }
+  .hero-content h1 { font-size: 1.8rem; }
+  .hero-content p:last-child { font-size: 1rem; }
+  .sec-head h2 { font-size: 1.65rem; }
+  .stat-grid { grid-template-columns: 1fr 1fr; }
+  .gallery-grid, .gallery-big { grid-template-columns: 1fr 1fr; }
+  .gallery-admin-grid { grid-template-columns: 1fr 1fr; }
+  .sign-row div { min-width: 120px; }
+  input, select, textarea { font-size: 16px; } /* iOS zoom বন্ধ */
+}
