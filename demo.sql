@@ -99,13 +99,13 @@ begin
   update institution_settings set
     name = 'জামিয়া নূরুল হুদা মাদ্রাসা',
     slogan = 'ইলম ও আমলের সমন্বয়ে আলোকিত প্রজন্ম গড়ি',
-    address = 'ডেমো ঠিকানা: মাদ্রাসা রোড, কুমিল্লা',
+    address = 'মাদ্রাসা রোড, কুমিল্লা',
     phone = '01700000000',
-    email = 'demo@example.com',
+    email = 'office@jamianurulhuda.edu.bd',
     website = 'https://institute-eight-phi.vercel.app',
-    about = 'জামিয়া নূরুল হুদা মাদ্রাসা একটি দ্বীনি শিক্ষা প্রতিষ্ঠান। নূরানী থেকে কিতাব বিভাগ পর্যন্ত অভিজ্ঞ শিক্ষকমণ্ডলীর তত্ত্বাবধানে কুরআন, হাদীস, ফিকহ ও আরবি ভাষা শিক্ষা দেওয়া হয়। আবাসিক ও অনাবাসিক উভয় ব্যবস্থা রয়েছে। (এটি ডেমো বিবরণ)',
+    about = 'জামিয়া নূরুল হুদা মাদ্রাসা একটি দ্বীনি শিক্ষা প্রতিষ্ঠান। নূরানী থেকে কিতাব বিভাগ পর্যন্ত অভিজ্ঞ শিক্ষকমণ্ডলীর তত্ত্বাবধানে কুরআন, হাদীস, ফিকহ ও আরবি ভাষা শিক্ষা দেওয়া হয়। আবাসিক ও অনাবাসিক উভয় ব্যবস্থা রয়েছে।',
     departments = E'নূরানী বিভাগ\nনাজেরা বিভাগ\nহিফজ বিভাগ\nকিতাব বিভাগ',
-    admission_info = 'নতুন শিক্ষাবর্ষে সব জামাতে ভর্তি চলছে। অনলাইনে আবেদন করুন অথবা অফিসে যোগাযোগ করুন। ভর্তির সময় জন্ম নিবন্ধনের ফটোকপি ও ছবি লাগবে। (ডেমো তথ্য)',
+    admission_info = 'নতুন শিক্ষাবর্ষে সব জামাতে ভর্তি চলছে। অনলাইনে আবেদন করুন অথবা অফিসে যোগাযোগ করুন। ভর্তির সময় জন্ম নিবন্ধনের ফটোকপি ও ছবি লাগবে।',
     bkash_number = '01700000000',
     opening_balance = 50000,
     opening_zakat_balance = 20000,
@@ -257,27 +257,23 @@ begin
 
   -- নোটিশ
   insert into notices (madrasa_id, title, body, is_public, notice_date) values
-    (v_mid, 'নতুন শিক্ষাবর্ষে ভর্তি চলছে', 'সব জামাতে ভর্তি চলছে। অনলাইনে আবেদন করুন অথবা অফিসে যোগাযোগ করুন। (ডেমো নোটিশ)', true, current_date),
-    (v_mid, 'প্রথম সাময়িক পরীক্ষার ফলাফল', 'প্রথম সাময়িক পরীক্ষার ফলাফল প্রকাশিত হয়েছে। অভিভাবকগণ লগইন করে সন্তানের ফলাফল দেখতে পারবেন। (ডেমো নোটিশ)', true, current_date - 2),
-    (v_mid, 'অভিভাবক সভা', 'আগামী শুক্রবার বাদ জুমা অভিভাবক সভা অনুষ্ঠিত হবে। সবাইকে উপস্থিত থাকার অনুরোধ করা হলো। (ডেমো নোটিশ)', true, current_date - 4),
-    (v_mid, 'মাসিক বেতন পরিশোধের অনুরোধ', 'মাসের ১০ তারিখের মধ্যে বেতন পরিশোধ করার অনুরোধ করা হলো। বিকাশেও পরিশোধ করা যাবে। (ডেমো নোটিশ)', true, current_date - 6);
+    (v_mid, 'নতুন শিক্ষাবর্ষে ভর্তি চলছে', 'সব জামাতে ভর্তি চলছে। অনলাইনে আবেদন করুন অথবা অফিসে যোগাযোগ করুন।', true, current_date),
+    (v_mid, 'প্রথম সাময়িক পরীক্ষার ফলাফল', 'প্রথম সাময়িক পরীক্ষার ফলাফল প্রকাশিত হয়েছে। অভিভাবকগণ লগইন করে সন্তানের ফলাফল দেখতে পারবেন।', true, current_date - 2),
+    (v_mid, 'অভিভাবক সভা', 'আগামী শুক্রবার বাদ জুমা অভিভাবক সভা অনুষ্ঠিত হবে। সবাইকে উপস্থিত থাকার অনুরোধ করা হলো।', true, current_date - 4),
+    (v_mid, 'মাসিক বেতন পরিশোধের অনুরোধ', 'মাসের ১০ তারিখের মধ্যে বেতন পরিশোধ করার অনুরোধ করা হলো। বিকাশেও পরিশোধ করা যাবে।', true, current_date - 6);
 
-  -- গ্যালারি (ছোট placeholder ছবি)
-  insert into gallery_photos (madrasa_id, photo_data, caption, sort_order)
-  select v_mid,
-    'data:image/svg+xml;utf8,' || replace(replace(
-      '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400"><rect width="600" height="400" fill="' || c || '"/><text x="300" y="210" font-size="42" fill="#ffffff" text-anchor="middle">Demo</text></svg>',
-      '#', '%23'), ' ', '%20'),
-    cap, n
-  from (values (1,'#0b5d3b','মাদ্রাসা ভবন (ডেমো)'), (2,'#c9a227','ক্লাসরুম (ডেমো)'),
-               (3,'#274b73','লাইব্রেরি (ডেমো)'), (4,'#07402a','খেলার মাঠ (ডেমো)'))
-       as t(n, c, cap);
+  -- গ্যালারি (সাইটের নিজস্ব ছবি, img/ ফোল্ডার)
+  insert into gallery_photos (madrasa_id, photo_data, caption, sort_order) values
+    (v_mid, 'img/building.webp', 'মাদ্রাসা ভবন', 1),
+    (v_mid, 'img/classroom.webp', 'ক্লাসরুম', 2),
+    (v_mid, 'img/library.webp', 'লাইব্রেরি', 3),
+    (v_mid, 'img/courtyard.webp', 'মাদ্রাসা আঙিনা', 4);
 
   -- ফাইল (ডেমো)
   insert into files (madrasa_id, category_id, title, file_url, is_public, sort_order, file_name, size_bytes)
-  select v_mid, id, 'ভর্তি ফরম (ডেমো)',
-    'data:text/plain;charset=utf-8,' || replace('Demo admission form - Jamia Nurul Huda Madrasa', ' ', '%20'),
-    true, 1, 'admission-form-demo.txt', 48
+  select v_mid, id, 'ভর্তি ফরম',
+    'data:text/plain;charset=utf-8,' || replace('Admission form - Jamia Nurul Huda Madrasa', ' ', '%20'),
+    true, 1, 'admission-form.txt', 48
   from categories where madrasa_id = v_mid and name = 'ভর্তি ফরম';
 
   -- শিক্ষক ও বেতন
