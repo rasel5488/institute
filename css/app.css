@@ -1775,3 +1775,129 @@ body.theme-dark .ph-dates strong { color: #fff; }
 body.theme-dark .ph-times { color: #a9c4b2; }
 body.theme-dark .ph-times b { color: #ffd98a; }
 body.theme-dark .ph-waqt { background: var(--deep-dark); }
+
+/* ===== v11: ফোন হেডার গোছানো (শুধু ≤768px, ডেস্কটপ অপরিবর্তিত) =====
+   রাসেল ভাই: ফোনে হেডার অগোছালো ছিল। এখন উপরের সারিতে বামে
+   লোগো+নাম/স্লোগান, ডানে থ্রি-লাইন; নাম ও স্লোগান এক লাইনেই
+   (নাম বড় হলে JS ফন্ট ছোট করে, ভাঙে না); তার নিচে গোছানো
+   সারিতে থিম+ভর্তি+অ্যাকাউন্ট, তার নিচে সোশ্যাল আইকন, সবশেষে
+   নামাজের ছোট কার্ড। থ্রি-লাইন হেডারের নিচে আর নামে না। */
+@media (max-width: 768px) {
+  header.site-head { padding: 10px 0 12px; }
+  .head-in {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "brand burger"
+      "actions actions"
+      "prayer prayer";
+    align-items: center;
+    gap: 10px 12px;
+    text-align: left;
+  }
+  /* উপরের সারি: লোগো + নাম/স্লোগান বামে */
+  .brand-lockup {
+    grid-area: brand;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    justify-content: flex-start;
+    gap: 10px;
+  }
+  header.site-head .logo { width: 54px; height: 54px; }
+  .brand-lines { flex: 1; min-width: 0; line-height: 1.2; }
+  .brand-name {
+    font-size: clamp(1.15rem, 5.8vw, 1.5rem);
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .brand-slogan {
+    font-size: clamp(.72rem, 3.4vw, .88rem);
+    line-height: 1.25;
+    margin-top: 1px;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  /* থ্রি-লাইন: হেডারের একই সারিতে ডানে */
+  .head-in .nav-burger {
+    grid-area: burger;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    justify-self: end;
+    width: 46px;
+    height: 46px;
+    min-height: 46px;
+    padding: 0;
+    border: none;
+    border-radius: 12px;
+    background: linear-gradient(180deg, #05604a, var(--deep) 55%, var(--deep-dark));
+    color: #fff;
+    font-size: 1.4rem;
+    line-height: 1;
+    cursor: pointer;
+    box-shadow: 0 4px 12px rgba(3,57,43,.30), inset 0 1px 0 rgba(255,255,255,.35);
+  }
+  /* বাটন ও আইকন: গোছানো দুই সারি, এলোমেলো নামবে না */
+  .head-actions {
+    grid-area: actions;
+    order: initial;
+    width: 100%;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .head-btns {
+    display: grid;
+    grid-template-columns: 44px 1fr 1fr;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+  }
+  .head-btns .theme-btn { width: 44px; height: 44px; }
+  .head-btns .btn {
+    flex: none;
+    min-height: 46px;
+    padding: 10px 8px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+    font-size: .98rem;
+  }
+  .head-social { justify-content: center; gap: 10px; }
+  .head-social .lang-chip { display: none; } /* কাজহীন লেখা, ফোনে ভিড় কমাতে বাদ */
+  .head-social .social-dot { width: 40px; height: 40px; }
+  .head-social .social-dot svg { width: 21px; height: 21px; }
+  /* নামাজের ছোট কার্ড: সবশেষে, পুরো চওড়া */
+  .prayer-head {
+    grid-area: prayer;
+    order: initial;
+    width: 100%;
+    max-width: 100%;
+    margin: 0;
+    padding: 7px 10px 8px;
+  }
+  .ph-dates { font-size: .78rem; gap: 1px 7px; }
+  .ph-times { font-size: .76rem; gap: 2px 10px; }
+  /* মেনু প্যানেল: থ্রি-লাইনে চাপ দিলে হেডারের নিচে খুলবে;
+     বন্ধ থাকলে শুধু কমলা রেখাটা থাকে, sticky নয় */
+  nav.site-nav { position: static; }
+  .nav-bar { flex-direction: column; align-items: stretch; }
+  .nav-in { display: none; flex-direction: column; align-items: stretch; }
+  .nav-in.open { display: flex; padding: 8px 0 10px; }
+  nav.site-nav a {
+    min-height: 48px;
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    text-align: left;
+    margin: 2px 0;
+    padding: 12px 14px;
+    border-radius: 10px;
+  }
+}
+body.theme-dark .head-in .nav-burger {
+  background: linear-gradient(180deg, #04543f, #03392b);
+  box-shadow: 0 4px 12px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.25);
+}
