@@ -71,20 +71,32 @@
     }
     return { rise: fmt(rise), set: fmt(set), cur: cur[0] + " " + fmt(cur[1]), next: next[0] + " " + fmt(next[1]) };
   }
-  function prayerWidget() {
+  function prayerStrip() {
     const t = sunTimes();
     const en = new Date().toLocaleDateString("bn-BD", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
-    return `<div class="prayer-card" title="ঢাকার আনুমানিক সময়; স্থানীয় মসজিদের সময়ই চূড়ান্ত">
-      <div class="prayer-dates"><span>${esc(hijriText())}</span><span>${esc(banglaDateText())}</span><span>${esc(en)}</span></div>
-      <div class="prayer-times">
-        <span>সূর্যোদয় <b>${t.rise}</b></span><span>সূর্যাস্ত <b>${t.set}</b></span>
-        <span class="waqt-cur">বর্তমান ওয়াক্ত <b>${t.cur}</b></span><span>পরের ওয়াক্ত <b>${t.next}</b></span>
+    return `<div class="prayer-strip" title="ঢাকার আনুমানিক সময়; স্থানীয় মসজিদের সময়ই চূড়ান্ত">
+      <div class="wrap prayer-strip-in">
+        <span class="ps-date">${esc(hijriText())}</span>
+        <span class="ps-dot" aria-hidden="true">◆</span>
+        <span>${esc(banglaDateText())}</span>
+        <span class="ps-dot" aria-hidden="true">◆</span>
+        <span>${esc(en)}</span>
+        <span class="ps-spacer"></span>
+        <span>সূর্যোদয় <b>${t.rise}</b></span>
+        <span>সূর্যাস্ত <b>${t.set}</b></span>
+        <span class="ps-waqt">বর্তমান ওয়াক্ত <b>${t.cur}</b></span>
+        <span>পরের ওয়াক্ত <b>${t.next}</b></span>
       </div></div>`;
   }
   function logoHtml(cls) {
     const s = settings();
-    return s.logo_data ? `<img class="${cls}" src="${esc(s.logo_data)}" alt="">`
-      : `<div class="${cls} logo-emblem" aria-hidden="true"><span>ن</span></div>`;
+    if (s.logo_data) return `<img class="${cls}" src="${esc(s.logo_data)}" alt="">`;
+    return `<span class="${cls} logo-emblem" aria-hidden="true"><svg viewBox="0 0 64 64">
+      <path d="M32 3c9 7 20 10 20 24v34H12V27C12 13 23 10 32 3z" fill="none" stroke="currentColor" stroke-width="3.2"/>
+      <path d="M32 17.5a7.5 7.5 0 1 0 5.4 12.6A9 9 0 0 1 32 17.5z" fill="currentColor"/>
+      <path d="M14 47c6-2.6 12-2.6 18 .8 6-3.4 12-3.4 18-.8v9c-6-2.6-12-2.6-18 .8-6-3.4-12-3.4-18-.8z" fill="currentColor"/>
+      <path d="M32 47.8v9" stroke="#470d1c" stroke-width="2"/>
+    </svg></span>`;
   }
   const SOCIAL_SVG = {
     facebook: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M13.6 21.5v-7.2h2.42l.36-2.8H13.6V9.71c0-.81.23-1.36 1.39-1.36h1.48V5.85c-.26-.03-1.14-.11-2.16-.11-2.14 0-3.6 1.3-3.6 3.7v2.06H8.28v2.8h2.43v7.2h2.89z"/></svg>',
@@ -123,44 +135,51 @@
         .map((t) => `<span class="marquee-item">${esc(t)}</span>`).join("");
       return `<div class="marquee-half" ${hidden ? 'aria-hidden="true"' : ""}>${items}</div>`;
     };
-    const nameParts = String(s.name || "মাদ্রাসা").split(" ");
-    const nameTop = nameParts.slice(0, Math.ceil(nameParts.length / 2)).join(" ");
-    const nameBottom = nameParts.slice(Math.ceil(nameParts.length / 2)).join(" ");
+    const deps = (s.departments || "").split("\n").map((x) => x.trim()).filter(Boolean);
     app.innerHTML = `
-      <div class="head-block">
-        <div class="topbar"><div class="marquee"><div class="marquee-track">${marqueeHalf(false)}${marqueeHalf(true)}</div></div></div>
-        <header class="site-head"><div class="wrap head-in">
-          <a class="brand-lockup" href="#/">
-            ${logoHtml("logo")}
-            <span class="brand-lines">
-              <span class="brand-top">${esc(nameTop)}</span>
-              <span class="brand-bottom">${esc(nameBottom || s.slogan || "")}</span>
-            </span>
-          </a>
-          ${prayerWidget()}
-          <div class="head-actions">
-            <div class="head-btns">
-              <button class="theme-btn" id="theme-btn" type="button" aria-label="থিম বদলান" title="থিম বদলান">◐</button>
-              <a class="btn btn-orange" href="#/donate">দান করুন</a>
-              <a class="btn btn-deep" href="#/guardian-login">অ্যাকাউন্ট</a>
-            </div>
-            <div class="head-social"><span class="lang-chip">BD&nbsp;বাং</span>${socialIcons()}</div>
+      <div class="topbar"><div class="marquee"><div class="marquee-track">${marqueeHalf(false)}${marqueeHalf(true)}</div></div></div>
+      <header class="site-head"><div class="wrap head-in">
+        <a class="brand-lockup" href="#/">
+          ${logoHtml("logo")}
+          <span class="brand-lines">
+            <span class="brand-name">${esc(s.name || "মাদ্রাসা")}</span>
+            <span class="brand-slogan">${esc(s.slogan || "")}</span>
+          </span>
+        </a>
+        <div class="head-actions">
+          <div class="head-btns">
+            <button class="theme-btn" id="theme-btn" type="button" aria-label="থিম বদলান" title="থিম বদলান">◐</button>
+            <a class="btn btn-orange" href="#/admission">ভর্তি আবেদন</a>
+            <a class="btn btn-deep" href="#/guardian-login">অ্যাকাউন্ট</a>
           </div>
-        </div></header>
-        ${nav || publicNav("")}
-      </div>
+          <div class="head-social"><span class="lang-chip">BD&nbsp;বাং</span>${socialIcons()}</div>
+        </div>
+      </div></header>
+      ${nav || publicNav("")}
       <main class="${nav ? "public-main" : "inner-main"}">${mainHtml}</main>
       <footer class="site-foot">
-        <div class="wrap foot-center">
-          ${logoHtml("foot-logo")}
-          <div class="foot-name">${esc(s.name || "")}</div>
-          <nav class="foot-links">
-            <a href="#/">হোম</a><a href="#/about">আমাদের সম্পর্কে</a><a href="#/departments">বিভাগসমূহ</a>
-            <a href="#/admission">ভর্তি</a><a href="#/notices">নোটিশ বোর্ড</a><a href="#/gallery">গ্যালারি</a>
-            <a href="#/donate">দান</a><a href="#/contact">যোগাযোগ</a>
-          </nav>
-          <div class="foot-social">${socialIcons()}
-            ${s.phone ? `<a class="foot-phone" href="tel:${esc(String(s.phone).replace(/[^0-9+]/g, ""))}">${esc(s.phone)}</a>` : ""}
+        <div class="wrap foot-cols">
+          <div class="foot-col foot-brand">
+            <div class="foot-brand-row">${logoHtml("foot-logo")}
+              <div><div class="foot-name">${esc(s.name || "")}</div>
+              <div class="foot-slogan">${esc(s.slogan || "")}</div></div></div>
+            <p>${esc(cleanText(s.about) || "").slice(0, 180)}${(s.about || "").length > 180 ? "…" : ""}</p>
+            <div class="foot-social">${socialIcons()}</div>
+          </div>
+          <div class="foot-col"><h3>দ্রুত লিংক</h3>
+            <a href="#/">হোম</a><a href="#/about">আমাদের সম্পর্কে</a><a href="#/admission">ভর্তি আবেদন</a>
+            <a href="#/notices">নোটিশ বোর্ড</a><a href="#/academic">একাডেমিক</a><a href="#/gallery">ছবি গ্যালারি</a>
+          </div>
+          <div class="foot-col"><h3>বিভাগসমূহ</h3>
+            ${(deps.length ? deps : ["নূরানী বিভাগ", "নাজেরা বিভাগ", "হিফজ বিভাগ", "কিতাব বিভাগ"])
+              .map((d) => `<a href="#/departments">${esc(d)}</a>`).join("")}
+            <a href="#/files">প্রয়োজনীয় ফাইল</a><a href="#/donate">দান করুন</a>
+          </div>
+          <div class="foot-col"><h3>যোগাযোগ</h3>
+            ${s.address ? `<p>${esc(cleanText(s.address))}</p>` : ""}
+            ${s.phone ? `<a href="tel:${esc(String(s.phone).replace(/[^0-9+]/g, ""))}">${esc(s.phone)}</a>` : ""}
+            ${s.email ? `<a href="mailto:${esc(s.email)}">${esc(s.email)}</a>` : ""}
+            <a href="#/contact">যোগাযোগের পেজ →</a>
           </div>
         </div>
         <div class="foot-bottom">© ${bnDigits(new Date().getFullYear())} ${esc(s.name || "")} — সর্বস্বত্ব সংরক্ষিত</div>
@@ -325,7 +344,7 @@
     form.addEventListener("submit", (ev) => {
       ev.preventDefault();
       const s = settings();
-      const fund = form.fund.value, amount = form.amount.value, contact = form.contact.value.trim();
+      const fund = form.querySelector("[name=fund]").value, amount = form.querySelector("[name=amount]").value, contact = form.querySelector("[name=contact]").value.trim();
       const msg = document.getElementById("donate-msg");
       if (!amount || Number(amount) <= 0) {
         msg.innerHTML = alertBox("error", "অনুগ্রহ করে দানের পরিমাণ লিখুন।"); return;
@@ -339,7 +358,7 @@
       </div>`;
     });
     document.querySelectorAll("[data-fund]").forEach((b) => b.onclick = () => {
-      form.fund.value = b.dataset.fund;
+      form.querySelector("[name=fund]").value = b.dataset.fund;
       form.scrollIntoView({ behavior: "smooth", block: "center" });
     });
   }
@@ -410,23 +429,67 @@
   function pageHome() {
     const s = settings();
     const slides = sitePhotos().slice(0, 7);
+    const classes = (site && site.classes) || [];
+    const deps = (s.departments || "").split("\n").map((x) => x.trim()).filter(Boolean);
+    const depList = deps.length ? deps : ["নূরানী বিভাগ", "নাজেরা বিভাগ", "হিফজ বিভাগ", "কিতাব বিভাগ"];
+    const depDesc = {
+      "নূরানী": "কায়দা, আমপারা ও প্রাথমিক দ্বীনি শিক্ষার ভিত্তি।",
+      "নাজেরা": "শুদ্ধ উচ্চারণে দেখে দেখে কুরআন তিলাওয়াত।",
+      "হিফজ": "অভিজ্ঞ হাফেজ শিক্ষকের তত্ত্বাবধানে কুরআন মুখস্থ।",
+      "কিতাব": "আরবি, ফিকহ ও হাদিসসহ উচ্চতর কিতাবি শিক্ষা।",
+    };
     shell(`
       ${!API.configured() ? `<div class="wrap">${alertBox("info", "ব্যাকএন্ড এখনো সংযোগ করা হয়নি। README দেখে Supabase সেটআপ করে config.js-এ তথ্য বসান।")}</div>` : ""}
       ${site && site.active === false ? `<div class="wrap">${alertBox("error", "এই মাদ্রাসার সাইট এখন বন্ধ আছে।")}</div>` : ""}
-      <section class="hero2">
-        ${slides.map((p, i) => `<div class="hero-slide ${i === 0 ? "on" : ""}">
-          <img src="${esc(p.src)}" alt="${esc(p.caption || "")}" ${i ? 'loading="lazy"' : ""}>
-        </div>`).join("")}
-        <div class="hero-shade"></div>
-        <div class="wrap hero-content">
-          <p class="hero-kicker2">আসসালামু আলাইকুম ওয়া রাহমাতুল্লাহ</p>
-          <h1 id="hero-title">${esc(slides[0].title || s.name || "মাদ্রাসা")}</h1>
-          <p id="hero-sub">${esc(slides[0].sub || s.slogan || "ইলম ও আমলের সমন্বয়ে আলোকিত প্রজন্ম গড়ি")}</p>
+      <section class="hero3">
+        <div class="wrap hero3-in">
+          <div class="hero3-text">
+            <p class="hero-kicker3">আসসালামু আলাইকুম ওয়া রাহমাতুল্লাহ</p>
+            <h1>${esc(s.name || "মাদ্রাসা")}</h1>
+            <p class="hero3-slogan">${esc(s.slogan || "ইলম ও আমলের সমন্বয়ে আলোকিত প্রজন্ম গড়ি")}</p>
+            <p class="hero3-sub">${esc(cleanText(s.about) || "কুরআন-সুন্নাহর আলোকে দ্বীনি শিক্ষার পাশাপাশি সুন্দর চরিত্র গঠনই আমাদের অঙ্গীকার।").slice(0, 220)}</p>
+            <div class="hero3-btns">
+              <a class="btn btn-orange hero3-cta" href="#/admission">ভর্তি আবেদন করুন</a>
+              <a class="btn btn-outline" href="#/about">আমাদের সম্পর্কে</a>
+            </div>
+            <ul class="hero3-points">
+              <li>${ICON.check}<span>নূরানী থেকে কিতাব বিভাগ</span></li>
+              <li>${ICON.check}<span>অনলাইনে ভর্তি আবেদন</span></li>
+              <li>${ICON.check}<span>অভিভাবকের জন্য অ্যাকাউন্ট</span></li>
+            </ul>
+          </div>
+          <div class="hero3-photo">
+            <div class="hero-arch">
+              ${slides.map((p, i) => `<div class="hero-arch-slide ${i === 0 ? "on" : ""}">
+                <img src="${esc(p.src)}" alt="${esc(p.caption || "")}" ${i ? 'loading="lazy"' : ""}>
+              </div>`).join("")}
+              <span class="hero-arch-caption" id="hero-caption">${esc(slides[0].caption || "")}</span>
+            </div>
+            ${slides.length > 1 ? `<div class="hero-dots3">${slides.map((_, i) =>
+              `<button type="button" data-slide="${i}" class="${i === 0 ? "on" : ""}" aria-label="ছবি ${bnDigits(i + 1)}"></button>`).join("")}</div>` : ""}
+          </div>
         </div>
-        ${slides.length > 1 ? `<div class="hero-dots">${slides.map((_, i) =>
-          `<button type="button" data-slide="${i}" class="${i === 0 ? "on" : ""}" aria-label="ছবি ${bnDigits(i + 1)}"></button>`).join("")}</div>` : ""}
+        ${prayerStrip()}
       </section>
-      ${donateFormHtml()}
+      ${moduleOn("notices") ? `<section class="home-sec notice-sec"><div class="wrap">
+        ${secHead("ঘোষণা", "সর্বশেষ নোটিশ")}
+        ${noticeBoard((site && site.notices) || [], 6)}
+        <div class="btn-row" style="justify-content:center"><a class="btn btn-deep" href="#/notices">সব নোটিশ দেখুন</a></div>
+      </div></section>` : ""}
+      <section class="home-sec band"><div class="wrap">
+        ${secHead("বিভাগসমূহ", "যেখানে পড়াশোনা চলে", "প্রতিটি বিভাগে অভিজ্ঞ শিক্ষকের তত্ত্বাবধানে পাঠদান করা হয়।")}
+        <div class="dept-grid home-depts">${depList.map((d) => {
+          const key = Object.keys(depDesc).find((k) => d.includes(k));
+          const own = classes.filter((c) => d.includes(c.name.replace(/ বিভাগ$/, "")));
+          return `<div class="dept-card home-dept">
+            <span class="acad-icon">${ICON.book}</span>
+            <h3>${esc(d)}</h3>
+            <p>${esc(key ? depDesc[key] : "অভিজ্ঞ শিক্ষকের তত্ত্বাবধানে পাঠদান করা হয়।")}</p>
+            ${own.length ? `<div class="class-chips">${own.map((c) =>
+              `<span class="class-chip">${esc(c.name)}${c.section ? " (" + esc(c.section) + ")" : ""}</span>`).join("")}</div>` : ""}
+            <a href="#/admission">ভর্তি আবেদন →</a></div>`; }).join("")}
+        </div>
+      </div></section>
       <section class="home-sec"><div class="wrap">
         ${secHead("আমাদের অঙ্গীকার", "যে তিনটি ভিত্তির ওপর আমাদের পথচলা")}
         <div class="goal-grid">
@@ -437,11 +500,6 @@
               <h3>${t}</h3><p>${d}</p></div>`).join("")}
         </div>
       </div></section>
-      ${moduleOn("notices") ? `<section class="home-sec notice-sec"><div class="wrap">
-        ${secHead("ঘোষণা", "সর্বশেষ নোটিশ")}
-        ${noticeBoard((site && site.notices) || [], 6)}
-        <div class="btn-row" style="justify-content:center"><a class="btn btn-deep" href="#/notices">সব নোটিশ দেখুন</a></div>
-      </div></section>` : ""}
       <section class="home-sec band"><div class="wrap">
         ${secHead("সহযোগিতার হাত", "যে খাতে ইচ্ছা, সেখানেই আপনার দান", "প্রতিটি খাতের হিসাব আলাদাভাবে সংরক্ষণ করা হয়, যাতে আপনার আমানত সঠিক জায়গায় পৌঁছায়।")}
         <div class="carousel" id="fund-carousel">
@@ -453,6 +511,7 @@
             <button class="btn btn-deep fund-btn" type="button" data-fund="${esc(f)}">এখনই দান করুন</button></div>
           </article>`).join("")}
         </div>
+        ${donateFormHtml()}
       </div></section>
       <section class="home-sec"><div class="wrap">
         ${secHead("প্রতিদিনের আমল", "ছোট লেখা, বড় উপকার", "দৈনন্দিন জীবনে কাজে লাগার মতো ছোট ছোট উপকারী লেখা।")}
@@ -477,19 +536,25 @@
           <a class="btn btn-deep" href="#/about">আরও পড়ুন →</a>
         </div>
       </div></section>
+      ${moduleOn("gallery") ? `<section class="home-sec"><div class="wrap">
+        ${secHead("ছবি গ্যালারি", "আমাদের আঙিনার ঝলক")}
+        <div class="home-gallery">${slides.slice(0, 4).map((p) => `
+          <figure><img src="${esc(p.src)}" alt="${esc(p.caption || "")}" loading="lazy">
+          <figcaption>${esc(p.caption || "")}</figcaption></figure>`).join("")}
+        </div>
+        <div class="btn-row" style="justify-content:center"><a class="btn btn-outline" href="#/gallery">সব ছবি দেখুন</a></div>
+      </div></section>` : ""}
       <div id="article-modal"></div>`, publicNav("#/"));
-    // হিরো slider
+    // হিরো খিলান-ছবি বদল
     let cur = 0;
-    const slideEls = document.querySelectorAll(".hero-slide");
-    const dotEls = document.querySelectorAll(".hero-dots button");
-    const heroTitle = document.getElementById("hero-title");
-    const heroSub = document.getElementById("hero-sub");
+    const slideEls = document.querySelectorAll(".hero-arch-slide");
+    const dotEls = document.querySelectorAll(".hero-dots3 button");
+    const heroCaption = document.getElementById("hero-caption");
     const show = (i) => {
       cur = i;
       slideEls.forEach((el, j) => el.classList.toggle("on", j === i));
       dotEls.forEach((el, j) => el.classList.toggle("on", j === i));
-      if (heroTitle && slides[i].title) heroTitle.textContent = slides[i].title;
-      if (heroSub && slides[i].sub) heroSub.textContent = slides[i].sub;
+      if (heroCaption) heroCaption.textContent = slides[i].caption || "";
     };
     dotEls.forEach((b) => b.onclick = () => show(Number(b.dataset.slide)));
     if (slideEls.length > 1) pubTimers.push(setInterval(() => show((cur + 1) % slideEls.length), 4500));
