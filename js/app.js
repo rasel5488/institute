@@ -349,6 +349,48 @@
       else el.scrollBy({ left: step, behavior: "smooth" });
     }, 3500));
   }
+
+  const ICON = {
+    pin: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>',
+    phone: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z"/></svg>',
+    mail: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 4-8 5-8-5V6l8 5 8-5v2z"/></svg>',
+    clock: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm4.2 14.2L11 13V7h1.5v5.2l4.5 2.7-.8 1.3z"/></svg>',
+    book: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M18 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zM6 4h5v8l-2.5-1.5L6 12V4z"/></svg>',
+    exam: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M19 3h-4.2C14.4 1.8 13.3 1 12 1S9.6 1.8 9.2 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm-7 0a1 1 0 1 1 0 2 1 1 0 0 1 0-2zm-1 14-4-4 1.4-1.4L11 14.2l5.6-5.6L18 10l-7 7z"/></svg>',
+    cal: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 16H5V10h14v10zM5 8V6h14v2H5z"/></svg>',
+    file: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg>',
+    dl: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 3v10.6l3.6-3.6L17 11.4l-5 5-5-5L8.4 10 12 13.6V3h0zM5 19h14v2H5v-2z" transform="translate(0,-1)"/></svg>',
+    check: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg>',
+  };
+  const ADMISSION_NEEDS = [
+    "ছাত্রের জন্ম নিবন্ধন সনদের ফটোকপি",
+    "পাসপোর্ট সাইজের রঙিন ছবি ২ কপি",
+    "পিতা-মাতার জাতীয় পরিচয়পত্রের ফটোকপি",
+    "পূর্বের মাদ্রাসা/স্কুলের ছাড়পত্র (প্রযোজ্য ক্ষেত্রে)",
+    "অভিভাবকের সচল মোবাইল নম্বর",
+  ];
+  function noticeCard(n, i) {
+    const d = new Date(n.notice_date || n.created_at || Date.now());
+    const isNew = (Date.now() - d.getTime()) < 14 * 86400000;
+    const day = isNaN(d) ? "" : d.toLocaleDateString("bn-BD", { day: "numeric" });
+    const mon = isNaN(d) ? "" : d.toLocaleDateString("bn-BD", { month: "short" });
+    return `<article class="notice-card tilt-${i % 3}">
+      <span class="notice-pin" aria-hidden="true"></span>
+      ${isNew ? `<span class="notice-new">নতুন</span>` : ""}
+      <div class="notice-date"><b>${esc(day)}</b><span>${esc(mon)}</span></div>
+      <h3>${esc(n.title)}</h3>
+      <p>${esc(cleanText(n.body))}</p>
+      <div class="notice-foot">${bnDate(n.notice_date || n.created_at)}</div>
+    </article>`;
+  }
+  function noticeBoard(notices, limit) {
+    const list = limit ? notices.slice(0, limit) : notices;
+    return `<div class="notice-board"><div class="notice-board-head">
+        <span class="nb-title">নোটিশ বোর্ড</span><span class="nb-sub">সর্বশেষ ঘোষণা ও তথ্য</span></div>
+      ${list.length ? `<div class="notice-grid">${list.map(noticeCard).join("")}</div>`
+        : `<p class="notice-empty">এখন কোনো নোটিশ নেই। নতুন নোটিশ এলে এখানেই দেখা যাবে।</p>`}
+    </div>`;
+  }
   function pageHome() {
     const s = settings();
     const slides = sitePhotos().slice(0, 7);
@@ -370,7 +412,7 @@
       </section>
       ${donateFormHtml()}
       <section class="home-sec"><div class="wrap">
-        ${secHead("আমাদের লক্ষ্য", "মূল লক্ষ্য ও উদ্দেশ্য")}
+        ${secHead("আমাদের অঙ্গীকার", "যে তিনটি ভিত্তির ওপর আমাদের পথচলা")}
         <div class="goal-grid">
           ${[["শিক্ষা", "কুরআন-সুন্নাহর আলোকে মানসম্মত দ্বীনি শিক্ষা পৌঁছে দেওয়া।", '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M12 5.2C10.6 3.9 8.6 3.2 5.8 3.2c-.7 0-1.4.1-2 .2v15.4c.6-.1 1.3-.2 2-.2 2.8 0 4.8.7 6.2 2 1.4-1.3 3.4-2 6.2-2 .7 0 1.4.1 2 .2V3.4c-.6-.1-1.3-.2-2-.2-2.8 0-4.8.7-6.2 2zm0 13.1c-1.2-1-3-1.6-5.2-1.6-.3 0-.6 0-.9.1V5.4c.3 0 .6-.1.9-.1 2.2 0 4 .6 5.2 1.6v11.4zm6.1-1.6c-2.2 0-4 .6-5.2 1.6V6.9c1.2-1 3-1.6 5.2-1.6.3 0 .6 0 .9.1v11.4c-.3-.1-.6-.1-.9-.1z"/></svg>'],
              ["সেবা", "ছাত্র ও সমাজের সেবায় নিজেকে নিয়োজিত রাখা।", '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M12 21s-7.5-4.7-10-9.3C.4 8.6 2.2 5 5.7 5c2 0 3.4 1.1 4.3 2.4h4C15 6.1 16.4 5 18.3 5c3.5 0 5.3 3.6 3.7 6.7C19.5 16.3 12 21 12 21z" transform="scale(.92) translate(1,0)"/></svg>'],
@@ -379,8 +421,13 @@
               <h3>${t}</h3><p>${d}</p></div>`).join("")}
         </div>
       </div></section>
+      ${moduleOn("notices") ? `<section class="home-sec notice-sec"><div class="wrap">
+        ${secHead("ঘোষণা", "সর্বশেষ নোটিশ")}
+        ${noticeBoard((site && site.notices) || [], 6)}
+        <div class="btn-row" style="justify-content:center"><a class="btn btn-deep" href="#/notices">সব নোটিশ দেখুন</a></div>
+      </div></section>` : ""}
       <section class="home-sec band"><div class="wrap">
-        ${secHead("দান-সদকা", "দানের ধরনসমূহ", "আপনার পছন্দের খাতে দান করুন; প্রতিটি খাতের হিসাব আলাদাভাবে সংরক্ষণ করা হয়।")}
+        ${secHead("সহযোগিতার হাত", "যে খাতে ইচ্ছা, সেখানেই আপনার দান", "প্রতিটি খাতের হিসাব আলাদাভাবে সংরক্ষণ করা হয়, যাতে আপনার আমানত সঠিক জায়গায় পৌঁছায়।")}
         <div class="carousel" id="fund-carousel">
           ${FUNDS.map(([f, d], i) => `<article class="fund-card">
             <div class="fund-img">
@@ -392,7 +439,7 @@
         </div>
       </div></section>
       <section class="home-sec"><div class="wrap">
-        ${secHead("ইসলামী জীবন", "ইসলামী জীবন", "দৈনন্দিন জীবনের জন্য ছোট ছোট উপকারী লেখা।")}
+        ${secHead("প্রতিদিনের আমল", "ছোট লেখা, বড় উপকার", "দৈনন্দিন জীবনে কাজে লাগার মতো ছোট ছোট উপকারী লেখা।")}
         <div class="carousel" id="article-carousel">
           ${ARTICLES.map(([cat, title, body], i) => `<article class="article-card">
             <div class="article-img"><img src="${SITE_PHOTOS[i % SITE_PHOTOS.length].src}" alt="${esc(title)}" loading="lazy">
@@ -482,18 +529,64 @@
       "#/departments", "প্রতিটি বিভাগে অভিজ্ঞ শিক্ষকের তত্ত্বাবধানে পাঠদান করা হয়।");
   }
   function pageAcademic() {
+    const s = settings();
     const classes = (site && site.classes) || [];
-    pageWrap("একাডেমিক", "একাডেমিক তথ্য", `
-      <div class="card page-card"><h2>ক্লাস রুটিন</h2>
-        <p>প্রতিটি জামাতের সাপ্তাহিক রুটিন অভিভাবক অ্যাকাউন্টে লগইন করে দেখা যায়।
-        ${classes.length ? "জামাতসমূহ: " + classes.map((c) => esc(c.name)).join(", ") + "।" : ""}</p>
-        <div class="btn-row"><a class="btn btn-deep" href="#/guardian-login">অ্যাকাউন্টে লগইন করুন</a></div></div>
-      <div class="card page-card"><h2>পরীক্ষা ও ফলাফল</h2>
-        <p>সাময়িক পরীক্ষার ফলাফল ও মার্কশিট অভিভাবক অ্যাকাউন্টে পাওয়া যায়। ${esc(GRADE_RULE)}</p></div>
-      <div class="card page-card"><h2>ভর্তি তথ্য</h2>
-        <p>${esc(cleanText(settings().admission_info) || "ভর্তির তথ্য জানতে অফিসে যোগাযোগ করুন।")}</p>
-        <div class="btn-row"><a class="btn btn-orange" href="#/admission">অনলাইনে আবেদন করুন</a></div></div>`,
-      "#/academic");
+    const deps = (s.departments || "").split("\n").map((x) => x.trim()).filter(Boolean);
+    const depList = deps.length ? deps : ["নূরানী বিভাগ", "নাজেরা বিভাগ", "হিফজ বিভাগ", "কিতাব বিভাগ"];
+    const depDesc = {
+      "নূরানী": "কায়দা, আমপারা ও প্রাথমিক দ্বীনি শিক্ষার ভিত্তি গড়ে ওঠে এখানে।",
+      "নাজেরা": "শুদ্ধ উচ্চারণে দেখে দেখে কুরআন তিলাওয়াত শেখানো হয়।",
+      "হিফজ": "অভিজ্ঞ হাফেজ শিক্ষকের তত্ত্বাবধানে পুরো কুরআন মুখস্থ করানো হয়।",
+      "কিতাব": "আরবি ভাষা, ফিকহ, হাদিসসহ উচ্চতর কিতাবি শিক্ষা।",
+    };
+    const routine = [
+      ["ফজরের পর", "সবক ও তিলাওয়াত"], ["সকাল ৮টা", "প্রথম ঘণ্টা — মূল কিতাব"],
+      ["সকাল ৯টা", "দ্বিতীয় ঘণ্টা — আরবি/বাংলা"], ["সকাল ১০টা", "তৃতীয় ঘণ্টা — গণিত/ইংরেজি"],
+      ["বেলা ১১টা", "চতুর্থ ঘণ্টা — ফিকহ/আকাইদ"], ["যোহরের পর", "বিশ্রাম ও খাবার"],
+      ["বিকাল", "মুতালাআ, খেলাধুলা ও আমলি মশক"], ["মাগরিবের পর", "সবক শোনানো ও দোয়া"],
+    ];
+    pageWrap("একাডেমিক", "পড়াশোনা যেভাবে চলে", `
+      <div class="dept-grid acad-depts">${depList.map((d, i) => {
+        const key = Object.keys(depDesc).find((k) => d.includes(k));
+        const own = classes.filter((c) => d.includes(c.name.replace(/ বিভাগ$/, "")));
+        return `<div class="dept-card acad-card">
+          <span class="acad-icon">${ICON.book}</span>
+          <h3>${esc(d)}</h3><p>${esc(key ? depDesc[key] : "অভিজ্ঞ শিক্ষকের তত্ত্বাবধানে পাঠদান করা হয়।")}</p>
+          ${own.length ? `<div class="class-chips">${own.map((c) =>
+            `<span class="class-chip">${esc(c.name)}${c.section ? " (" + esc(c.section) + ")" : ""}</span>`).join("")}</div>` : ""}
+        </div>`; }).join("")}</div>
+      ${classes.length ? `<div class="card page-card"><h2>আমাদের জামাতসমূহ</h2>
+        <div class="class-chips">${classes.map((c) =>
+          `<span class="class-chip">${esc(c.name)}${c.section ? " (" + esc(c.section) + ")" : ""}</span>`).join("")}</div></div>` : ""}
+      <div class="acad-cols">
+        <div class="card page-card acad-panel">
+          <span class="acad-icon">${ICON.cal}</span><h2>দৈনিক রুটিন (নমুনা)</h2>
+          <div class="table-scroll"><table class="list routine-sample"><tbody>
+            ${routine.map(([t, w]) => `<tr><td class="name-font">${t}</td><td>${w}</td></tr>`).join("")}
+          </tbody></table></div>
+          <p class="muted">প্রতিটি জামাতের নিজস্ব সাপ্তাহিক রুটিন অভিভাবক অ্যাকাউন্টে লগইন করে দেখা যায়।</p>
+          <div class="btn-row"><a class="btn btn-deep" href="#/guardian-login">অ্যাকাউন্টে লগইন করুন</a></div>
+        </div>
+        <div class="card page-card acad-panel">
+          <span class="acad-icon">${ICON.exam}</span><h2>পরীক্ষা পদ্ধতি</h2>
+          <div class="exam-steps">
+            ${[["প্রথম সাময়িক", "শিক্ষাবর্ষের প্রথম ভাগের পড়া যাচাই।"],
+               ["দ্বিতীয় সাময়িক", "মাঝামাঝি সময়ে অগ্রগতি মূল্যায়ন।"],
+               ["বার্ষিক পরীক্ষা", "পুরো বছরের পড়ার ওপর চূড়ান্ত মূল্যায়ন ও মেধাক্রম।"]]
+              .map(([t, d]) => `<div class="exam-step"><strong>${t}</strong><span>${d}</span></div>`).join("")}
+          </div>
+          <p>${esc(GRADE_RULE)}</p>
+          <p class="muted">ফলাফল ও মার্কশিট অভিভাবক অ্যাকাউন্টেই পাওয়া যায়।</p>
+        </div>
+      </div>
+      <div class="card page-card acad-admission">
+        <h2>ভর্তি হতে চান?</h2>
+        <p>${esc(cleanText(s.admission_info) || "ভর্তির তথ্য জানতে অফিসে যোগাযোগ করুন।")}</p>
+        <ul class="needs-mini">${ADMISSION_NEEDS.map((x) => `<li>${ICON.check}<span>${x}</span></li>`).join("")}</ul>
+        <div class="btn-row"><a class="btn btn-orange" href="#/admission">অনলাইনে আবেদন করুন</a>
+        <a class="btn btn-deep" href="#/files">প্রয়োজনীয় কাগজপত্র ডাউনলোড</a></div>
+      </div>`,
+      "#/academic", "বিভাগ, রুটিন ও পরীক্ষা — পড়াশোনার পুরো চিত্র এক জায়গায়।");
   }
   function pageDonate() {
     const s = settings();
@@ -511,18 +604,81 @@
   }
   function pageNotices() {
     const notices = (site && site.notices) || [];
-    pageWrap("নোটিশ বোর্ড", "নোটিশ বোর্ড",
-      `<div class="card page-card">${notices.length ? notices.map(noticeHtml).join("") : `<p class="muted">এখন কোনো নোটিশ নেই।</p>`}</div>`,
-      "#/notices");
+    pageWrap("ঘোষণা", "নোটিশ বোর্ড",
+      noticeBoard(notices),
+      "#/notices", "মাদ্রাসার সব গুরুত্বপূর্ণ ঘোষণা এখানে পিন করা থাকে।");
+  }
+  async function downloadNeedsCard() {
+    const s = settings();
+    try { await document.fonts.load('700 64px Kalpurush'); await document.fonts.load('40px "Hind Siliguri"'); } catch (_) {}
+    const cv = document.createElement("canvas"); cv.width = 1240; cv.height = 1600;
+    const x = cv.getContext("2d");
+    x.fillStyle = "#fdfaf1"; x.fillRect(0, 0, 1240, 1600);
+    x.fillStyle = "#04543f"; x.fillRect(0, 0, 1240, 300);
+    x.fillStyle = "#c98a12"; x.fillRect(0, 300, 1240, 14);
+    x.textAlign = "center";
+    x.fillStyle = "#ffd98a"; x.font = "700 44px Kalpurush, sans-serif";
+    x.fillText("بسم الله الرحمن الرحيم", 620, 92);
+    x.fillStyle = "#ffffff"; x.font = "700 66px Kalpurush, sans-serif";
+    x.fillText(s.name || "মাদ্রাসা", 620, 190);
+    x.fillStyle = "#cfe6da"; x.font = "38px 'Hind Siliguri', sans-serif";
+    x.fillText(cleanText(s.address || ""), 620, 252);
+    x.fillStyle = "#12314e"; x.font = "700 58px Kalpurush, sans-serif";
+    x.fillText("ভর্তির জন্য প্রয়োজনীয় কাগজপত্র", 620, 440);
+    x.fillStyle = "#c98a12"; x.fillRect(470, 478, 300, 8);
+    x.textAlign = "left";
+    let y = 610;
+    ADMISSION_NEEDS.forEach((item, i) => {
+      x.beginPath(); x.arc(150, y - 16, 34, 0, Math.PI * 2);
+      x.fillStyle = "#04543f"; x.fill();
+      x.fillStyle = "#fff"; x.font = "700 40px Kalpurush, sans-serif"; x.textAlign = "center";
+      x.fillText(bnDigits(i + 1), 150, y - 2);
+      x.textAlign = "left"; x.fillStyle = "#1c2420";
+      x.font = "44px 'Hind Siliguri', sans-serif";
+      x.fillText(item, 220, y);
+      y += 128;
+    });
+    y += 30;
+    x.fillStyle = "#e7f4ec"; x.beginPath();
+    if (x.roundRect) x.roundRect(90, y, 1060, 210, 24); else x.rect(90, y, 1060, 210);
+    x.fill();
+    x.fillStyle = "#04543f"; x.font = "700 42px Kalpurush, sans-serif"; x.textAlign = "center";
+    x.fillText("যোগাযোগ: " + (s.phone || "অফিসে যোগাযোগ করুন"), 620, y + 88);
+    x.fillStyle = "#5c6a62"; x.font = "36px 'Hind Siliguri', sans-serif";
+    x.fillText("অনলাইনে আবেদন করলেও মূল কাগজপত্র অফিসে জমা দিতে হবে।", 620, y + 152);
+    cv.toBlob((blob) => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "bhortir-proyojoniyo-kagojpotro.png";
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    }, "image/png");
   }
   function pageFiles() {
     const files = (site && site.files) || [];
-    pageWrap("ফাইল", "ফাইল ও পিডিএফ",
-      `<div class="card page-card">${files.length ? files.map((f) => `<div class="notice-item file-row">
-          <span><span class="name-font">${esc(cleanText(f.title))}</span>
-          ${f.category_name ? `<br><span class="muted">${esc(f.category_name)}</span>` : ""}</span>
-          <a class="btn plain small" href="${esc(f.file_url)}" download="${esc(f.file_name || f.title)}">ডাউনলোড</a></div>`).join("")
-        : `<p class="muted">এখন কোনো ফাইল নেই।</p>`}</div>`, "#/files");
+    pageWrap("ডাউনলোড", "ফাইল ও ডাউনলোড", `
+      <div class="card page-card needs-card">
+        <div class="needs-head"><span class="acad-icon">${ICON.file}</span>
+          <div><h2>ভর্তির জন্য যা যা লাগবে</h2>
+          <p class="muted">ভর্তির সময় নিচের কাগজপত্রগুলো সঙ্গে আনুন। তালিকাটি ছবি আকারে ডাউনলোড করে রাখতে পারেন।</p></div></div>
+        <ul class="needs-list">${ADMISSION_NEEDS.map((x, i) =>
+          `<li><span class="needs-no">${bnDigits(i + 1)}</span><span>${x}</span></li>`).join("")}</ul>
+        <div class="btn-row">
+          <button class="btn btn-orange" id="needs-dl" type="button">${ICON.dl} তালিকা ডাউনলোড করুন (ছবি)</button>
+          <a class="btn btn-deep" href="#/admission">অনলাইনে ভর্তি আবেদন</a>
+        </div>
+      </div>
+      <div class="card page-card">
+        <h2>মাদ্রাসার ফাইলসমূহ</h2>
+        ${files.length ? `<div class="file-grid">${files.map((f) => `<div class="file-card">
+            <span class="file-ic">${ICON.file}</span>
+            <div class="file-meta"><strong>${esc(cleanText(f.title))}</strong>
+            ${f.category_name ? `<span class="muted">${esc(f.category_name)}</span>` : ""}</div>
+            <a class="btn plain small" href="${esc(f.file_url)}" download="${esc(f.file_name || f.title)}">${ICON.dl} ডাউনলোড</a>
+          </div>`).join("")}</div>`
+        : `<p class="muted">এখন আর কোনো ফাইল দেওয়া নেই। নতুন ফাইল এলে এখান থেকে ডাউনলোড করা যাবে।</p>`}
+      </div>`, "#/files", "প্রয়োজনীয় তালিকা ও ফাইল এক ক্লিকেই ডাউনলোড করুন।");
+    document.getElementById("needs-dl").onclick = downloadNeedsCard;
   }
   function pageGallery() {
     const g = sitePhotos();
@@ -533,13 +689,81 @@
   }
   function pageContact() {
     const s = settings();
-    pageWrap("যোগাযোগ", "যোগাযোগ করুন", `
-      <div class="card page-card">
-      <p><strong>ঠিকানা:</strong> ${esc(cleanText(s.address) || "—")}</p>
-      <p><strong>মোবাইল:</strong> ${s.phone ? `<a href="tel:${esc(String(s.phone).replace(/[^0-9+]/g, ""))}">${esc(s.phone)}</a>` : "—"}</p>
-      ${s.email && !/^demo@/i.test(s.email) ? `<p><strong>ইমেইল:</strong> <a href="mailto:${esc(s.email)}">${esc(s.email)}</a></p>` : ""}
-      <div class="head-social contact-social">${socialIcons()}</div>
-      </div>`, "#/contact");
+    const phone = s.phone ? String(s.phone).replace(/[^0-9+]/g, "") : "";
+    const email = s.email && !/^demo@/i.test(s.email) ? s.email : "";
+    const address = cleanText(s.address || "");
+    const waNumber = phone ? (phone.startsWith("+") ? phone.slice(1)
+      : phone.startsWith("0") ? "880" + phone.slice(1) : phone) : "";
+    pageWrap("যোগাযোগ", "আমাদের সঙ্গে যোগাযোগ করুন", `
+      <div class="contact-grid">
+        <div class="contact-card"><span class="acad-icon">${ICON.pin}</span>
+          <h3>ঠিকানা</h3><p>${esc(address || "—")}</p></div>
+        <div class="contact-card"><span class="acad-icon">${ICON.phone}</span>
+          <h3>মোবাইল</h3><p>${phone ? `<a href="tel:${esc(phone)}">${esc(s.phone)}</a>` : "—"}</p>
+          ${waNumber ? `<a class="contact-wa" target="_blank" rel="noopener"
+            href="https://wa.me/${esc(waNumber)}">WhatsApp-এ বার্তা পাঠান</a>` : ""}</div>
+        <div class="contact-card"><span class="acad-icon">${ICON.mail}</span>
+          <h3>ইমেইল</h3><p>${email ? `<a href="mailto:${esc(email)}">${esc(email)}</a>` : "—"}</p></div>
+        <div class="contact-card"><span class="acad-icon">${ICON.clock}</span>
+          <h3>অফিস সময়</h3><p>${esc(s.office_hours || "শনি–বৃহস্পতি, সকাল ৯টা – বিকাল ৫টা")}</p></div>
+      </div>
+      <div class="contact-cols">
+        <div class="card page-card contact-form-card">
+          <h2>বার্তা পাঠান</h2>
+          <p class="muted">নিচের ঘরগুলো পূরণ করে পাঠান চাপলে WhatsApp-এ আমাদের নম্বরে বার্তাটি পাঠানোর জন্য খুলবে।</p>
+          <form id="contact-form">
+            <label>আপনার নাম *</label><input name="name" required autocomplete="name">
+            <label>মোবাইল নম্বর *</label><input name="phone" required inputmode="tel" autocomplete="tel">
+            <label>বার্তা *</label><textarea name="message" rows="4" required
+              placeholder="ভর্তি, ফি বা অন্য যেকোনো বিষয়ে লিখুন"></textarea>
+            <div id="contact-msg"></div>
+            <div class="btn-row"><button class="btn btn-deep" type="submit">WhatsApp-এ পাঠান</button>
+            ${email ? `<button class="btn plain" type="button" id="contact-mail">ইমেইলে পাঠান</button>` : ""}</div>
+          </form>
+          <div class="head-social contact-social">${socialIcons()}</div>
+        </div>
+        <div class="contact-map">
+          ${s.map_url ? `<iframe title="মানচিত্র" src="${esc(s.map_url)}" loading="lazy"
+              referrerpolicy="no-referrer-when-downgrade"></iframe>`
+          : `<img src="img/building.webp" alt="মাদ্রাসা ভবন">
+             <div class="contact-map-info"><h3>${esc(s.name || "")}</h3>
+               <p>${esc(address)}</p>
+               ${address ? `<a class="btn btn-deep" target="_blank" rel="noopener"
+                 href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}">মানচিত্রে দেখুন</a>` : ""}
+             </div>`}
+        </div>
+      </div>`, "#/contact", "ভর্তি বা যেকোনো তথ্যের জন্য অফিসে যোগাযোগ করুন।");
+    const form = document.getElementById("contact-form");
+    const buildText = () => {
+      const name = form.name.value.trim(), ph = form.phone.value.trim(), msg = form.message.value.trim();
+      if (!name || !ph || !msg) return null;
+      return `আসসালামু আলাইকুম। আমি ${name} (মোবাইল: ${ph})।\n${msg}`;
+    };
+    form.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const text = buildText();
+      const box = document.getElementById("contact-msg");
+      if (!text) { box.innerHTML = alertBox("error", "নাম, মোবাইল নম্বর ও বার্তা — সবগুলো লিখুন।"); return; }
+      if (waNumber) {
+        box.innerHTML = alertBox("info", "WhatsApp খুলছে — সেখানে পাঠান বাটন চাপলেই বার্তা পৌঁছে যাবে।");
+        window.open("https://wa.me/" + waNumber + "?text=" + encodeURIComponent(text), "_blank", "noopener");
+      } else if (email) {
+        location.href = "mailto:" + email + "?subject=" + encodeURIComponent("ওয়েবসাইট থেকে বার্তা") +
+          "&body=" + encodeURIComponent(text);
+      } else {
+        box.innerHTML = alertBox("error", "বার্তা পাঠানোর নম্বর এখনো দেওয়া নেই। সরাসরি অফিসে যোগাযোগ করুন।");
+      }
+    });
+    const mailBtn = document.getElementById("contact-mail");
+    if (mailBtn) mailBtn.onclick = () => {
+      const text = buildText();
+      if (!text) {
+        document.getElementById("contact-msg").innerHTML =
+          alertBox("error", "নাম, মোবাইল নম্বর ও বার্তা — সবগুলো লিখুন।"); return;
+      }
+      location.href = "mailto:" + email + "?subject=" + encodeURIComponent("ওয়েবসাইট থেকে বার্তা") +
+        "&body=" + encodeURIComponent(text);
+    };
   }
 
   function pageAdmission() {
