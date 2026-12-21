@@ -122,6 +122,30 @@
     document.body.classList.toggle("theme-dark", localStorage.getItem("mm_theme") === "dark");
   }
 
+  // ফোনে মাদ্রাসার নাম ও স্লোগান এক লাইনেই থাকবে: নাম বড় হলে ফন্ট ছোট হবে, ভাঙবে না
+  function fitBrandLines() {
+    const phone = window.matchMedia("(max-width: 768px)").matches;
+    document.querySelectorAll(".brand-name, .brand-slogan").forEach((el) => {
+      el.style.fontSize = "";
+      if (!phone || !el.textContent.trim()) return;
+      const isName = el.classList.contains("brand-name");
+      const min = isName ? 13 : 10;
+      let size = isName ? 24 : 14;
+      el.style.fontSize = size + "px";
+      while (size > min && el.scrollWidth > el.clientWidth) {
+        size -= 0.5;
+        el.style.fontSize = size + "px";
+      }
+    });
+  }
+  let brandFitBound = false;
+  function bindBrandFit() {
+    if (brandFitBound) return;
+    brandFitBound = true;
+    window.addEventListener("resize", fitBrandLines);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitBrandLines);
+  }
+
   function shell(mainHtml, nav) {
     const s = settings();
     document.title = s.name || "মাদ্রাসা";
@@ -149,6 +173,7 @@
             <span class="brand-slogan">${esc(s.slogan || "")}</span>
           </span>
         </a>
+        <button class="nav-burger" id="nav-burger" type="button" aria-label="মেনু" aria-expanded="false" aria-controls="nav-links">☰</button>
         ${prayerHead()}
         <div class="head-actions">
           <div class="head-btns">
@@ -196,7 +221,12 @@
     };
     document.getElementById("to-top").onclick = () => window.scrollTo({ top: 0, behavior: "smooth" });
     const burger = document.getElementById("nav-burger");
-    if (burger) burger.onclick = () => document.getElementById("nav-links").classList.toggle("open");
+    if (burger) burger.onclick = () => {
+      const open = document.getElementById("nav-links").classList.toggle("open");
+      burger.setAttribute("aria-expanded", open ? "true" : "false");
+    };
+    bindBrandFit();
+    fitBrandLines();
   }
 
   function publicNav(active) {
@@ -208,7 +238,6 @@
       (h !== "#/files" || moduleOn("files")) && (h !== "#/gallery" || moduleOn("gallery")) &&
       (h !== "#/notices" || moduleOn("notices")));
     return `<nav class="site-nav"><div class="wrap nav-bar">
-      <button class="nav-burger" id="nav-burger" type="button" aria-label="মেনু">☰</button>
       <div class="nav-in" id="nav-links">${shown
         .map(([h, t]) => `<a href="${h}" class="${h === active ? "active" : ""}">${t}</a>`).join("")}</div>
     </div></nav>`;
