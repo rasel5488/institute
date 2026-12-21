@@ -1989,3 +1989,75 @@ body.theme-dark nav.site-nav a.active::before {
 @media (max-width: 768px) {
   .foot-col a { padding: 9px 10px; }
 }
+
+/* ===== v13: মেনু আলো শুধু hover/active-এ (রাসেল ভাইয়ের সংশোধন) =====
+   এমনিতে বাটন একদম নরমাল/খালি — কোনো আলো নেই, শুধু লেখা ও
+   হালকা কিনারা। বাটনে কেউ থাকলে (hover) আর সক্রিয় পেজের বাটনে
+   উপর থেকে উজ্জ্বল আলো পুরো শেপ জুড়ে আসে, নিচে feather মিশে যায়;
+   active সবচেয়ে স্পষ্ট। ডেস্কটপ, ফোন প্যানেল ও dark theme — সবখানে। */
+nav.site-nav a {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.10);
+  transition: background .25s ease, box-shadow .25s ease, color .25s ease;
+}
+nav.site-nav a::before,
+nav.site-nav a::after {
+  opacity: 0;
+  transition: opacity .25s ease;
+}
+/* hover / কীবোর্ড focus: উপর থেকে আলো আসে */
+nav.site-nav a:hover,
+nav.site-nav a:focus-visible {
+  color: #fff;
+  background: linear-gradient(180deg, rgba(255,255,255,.26), rgba(255,255,255,.08) 55%, rgba(255,255,255,0));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.8), inset 0 0 0 1px rgba(255,217,138,.45), 0 4px 14px rgba(0,0,0,.22);
+}
+nav.site-nav a:hover::before,
+nav.site-nav a:focus-visible::before {
+  opacity: 1;
+  background:
+    linear-gradient(180deg, rgba(255,255,255,.95) 0%, rgba(255,243,214,.75) 20%, rgba(255,214,150,.42) 46%, rgba(255,214,150,0) 82%),
+    radial-gradient(140% 130% at 50% -45%, rgba(255,186,92,1), rgba(255,186,92,.45) 48%, rgba(255,186,92,0) 75%);
+}
+nav.site-nav a:hover::after,
+nav.site-nav a:focus-visible::after { opacity: 1; }
+/* active: আলো সবচেয়ে স্পষ্ট, অন্যগুলোর চেয়ে আলাদা */
+nav.site-nav a.active {
+  color: #ffe2a8;
+  background: linear-gradient(180deg, rgba(255,178,94,.38), rgba(255,138,0,.14) 58%, rgba(255,138,0,0));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.9), inset 0 0 0 1.5px rgba(255,190,100,.75), 0 6px 18px rgba(0,0,0,.28);
+}
+nav.site-nav a.active::before {
+  opacity: 1;
+  background:
+    linear-gradient(180deg, rgba(255,255,255,1) 0%, rgba(255,246,222,.9) 22%, rgba(255,205,130,.55) 50%, rgba(255,205,130,0) 86%),
+    radial-gradient(150% 140% at 50% -40%, rgba(255,178,80,1), rgba(255,178,80,.55) 50%, rgba(255,178,80,0) 78%);
+}
+nav.site-nav a.active::after { opacity: 1; }
+/* Dark theme: এমনিতে আলো বন্ধ, hover/active-এই জ্বলে */
+body.theme-dark nav.site-nav a {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.10);
+}
+body.theme-dark nav.site-nav a::before,
+body.theme-dark nav.site-nav a::after { opacity: 0; }
+body.theme-dark nav.site-nav a:hover,
+body.theme-dark nav.site-nav a:focus-visible {
+  background: linear-gradient(180deg, rgba(255,255,255,.26), rgba(255,255,255,.08) 55%, rgba(255,255,255,0));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.8), inset 0 0 0 1px rgba(255,217,138,.45), 0 4px 14px rgba(0,0,0,.35);
+}
+body.theme-dark nav.site-nav a:hover::before,
+body.theme-dark nav.site-nav a:focus-visible::before {
+  opacity: 1;
+  background:
+    linear-gradient(180deg, rgba(255,255,255,.95) 0%, rgba(255,243,214,.75) 20%, rgba(255,214,150,.42) 46%, rgba(255,214,150,0) 82%),
+    radial-gradient(140% 130% at 50% -45%, rgba(255,186,92,1), rgba(255,186,92,.45) 48%, rgba(255,186,92,0) 75%);
+}
+body.theme-dark nav.site-nav a:hover::after,
+body.theme-dark nav.site-nav a:focus-visible::after { opacity: 1; }
+body.theme-dark nav.site-nav a.active {
+  background: linear-gradient(180deg, rgba(255,178,94,.38), rgba(255,138,0,.14) 58%, rgba(255,138,0,0));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.9), inset 0 0 0 1.5px rgba(255,190,100,.75), 0 6px 18px rgba(0,0,0,.4);
+}
+body.theme-dark nav.site-nav a.active::before { opacity: 1; }
+body.theme-dark nav.site-nav a.active::after { opacity: 1; }
