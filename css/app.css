@@ -2518,3 +2518,471 @@ body.tpl-madrasa-3.theme-dark .tpl3-about h3 { color: #fff; }
   .tpl3-two { grid-template-columns: 1fr; gap: 34px; }
   .tpl3-sec { padding: 40px 0; }
 }
+
+/* ===== v18: ওয়েবসাইট টেমপ্লেট ৪ — ফালাহ ধাঁচ (সুপার অ্যাডমিন বেছে দেন) =====
+   শুধু body.tpl-madrasa-4 থাকলেই প্রযোজ্য (পাবলিক পেজ)। গভীর নেভি
+   সাইডবার, সাদা মূল অংশ, সোনালি শুধু ভর্তি বোতামে। শিরোনাম
+   Kalpurush, লেখা Hind Siliguri (আগের নিয়মেই), আইকন SVG।
+   টেমপ্লেট ১–৩-এর সাজে এখান থেকে কিছুই বদলায় না। */
+body.tpl-madrasa-4 {
+  --t4-navy: #12294d; --t4-navy-d: #0b1d38; --t4-navy-dd: #07152a;
+  --t4-gold: #c79a3b; --t4-ink: #1d2733; --t4-muted: #5d6a78;
+  --t4-line: #e1e7ee; --t4-bg: #ffffff; --t4-band: #f3f6fa;
+  background: var(--t4-bg); color: var(--t4-ink);
+}
+body.tpl-madrasa-4.theme-dark {
+  --t4-ink: #e5ecf5; --t4-muted: #a9b8ca; --t4-line: #263d5c;
+  --t4-bg: #0b1728; --t4-band: #101f36;
+}
+body.tpl-madrasa-4 .wrap { width: min(94vw, 1060px); max-width: 1060px; }
+body.tpl-madrasa-4 a { color: var(--t4-navy); }
+body.tpl-madrasa-4.theme-dark a { color: #9dbede; }
+body.tpl-madrasa-4 .topbar { background: var(--t4-navy-dd); color: #c9d6e8; }
+body.tpl-madrasa-4 .marquee-item::after { color: var(--t4-gold); }
+body.tpl-madrasa-4 header.site-head {
+  background: var(--t4-navy); border-bottom: none; color: #fff;
+}
+body.tpl-madrasa-4 .brand-name { color: #fff; }
+body.tpl-madrasa-4 .brand-slogan { color: #c9d6e8; }
+body.tpl-madrasa-4 .logo-emblem { color: #fff; }
+body.tpl-madrasa-4 .nav-burger { color: #fff; }
+body.tpl-madrasa-4 .lang-chip { color: #c9d6e8; }
+body.tpl-madrasa-4 .theme-btn {
+  background: transparent; border-color: rgba(255,255,255,.45); color: #fff;
+}
+body.tpl-madrasa-4 .prayer-head {
+  background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.16);
+  color: #d5e1ef; box-shadow: none;
+}
+body.tpl-madrasa-4 .ph-dates strong, body.tpl-madrasa-4 .ph-times b { color: #fff; }
+body.tpl-madrasa-4 .ph-dates i { color: var(--t4-gold); }
+body.tpl-madrasa-4 .head-btns .btn-orange { background: var(--t4-gold); color: #fff; }
+body.tpl-madrasa-4 .head-btns .btn-orange:hover { background: #b3892f; }
+body.tpl-madrasa-4 .head-btns .btn-deep {
+  background: transparent; color: #fff;
+  box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.65);
+}
+body.tpl-madrasa-4 .head-btns .btn-deep:hover { background: rgba(255,255,255,.12); }
+body.tpl-madrasa-4 nav.site-nav {
+  background: var(--t4-navy-d); border-bottom: none; box-shadow: none;
+}
+body.tpl-madrasa-4 nav.site-nav a {
+  background: transparent; box-shadow: none; text-shadow: none;
+  color: #dbe5f2; font-weight: 600; border-radius: 6px;
+}
+body.tpl-madrasa-4 nav.site-nav a::before,
+body.tpl-madrasa-4 nav.site-nav a::after { content: none; display: none; }
+body.tpl-madrasa-4 nav.site-nav a:hover { background: rgba(255,255,255,.12); color: #fff; }
+body.tpl-madrasa-4 nav.site-nav a.active {
+  background: transparent; color: #fff; font-weight: 800;
+  box-shadow: inset 0 -3px 0 var(--t4-gold);
+}
+body.tpl-madrasa-4 nav.site-nav a.active:hover { background: transparent; }
+body.tpl-madrasa-4 .sec-head h2 { color: var(--t4-navy-d); }
+body.tpl-madrasa-4.theme-dark .sec-head h2 { color: #fff; }
+body.tpl-madrasa-4 .eyebrow { color: var(--t4-muted); }
+body.tpl-madrasa-4 .home-sec.band, body.tpl-madrasa-4 .home-sec.band-soft { background: var(--t4-band); }
+body.tpl-madrasa-4 .btn { border-radius: 8px; }
+body.tpl-madrasa-4 .btn-orange { background: var(--t4-navy); color: #fff; }
+body.tpl-madrasa-4 .btn-orange:hover { background: var(--t4-navy-d); }
+body.tpl-madrasa-4 .to-top { background: var(--t4-navy); }
+body.tpl-madrasa-4 footer.site-foot { background: var(--t4-navy-d); color: #c9d6e8; }
+
+/* ডেস্কটপে বাঁ দিকে নেভি সাইডবার: হেডার উপরে, মেনু তার নিচে, মূল অংশ ডানে */
+@media (min-width: 1024px) {
+  body.tpl-madrasa-4 .topbar,
+  body.tpl-madrasa-4 main,
+  body.tpl-madrasa-4 footer.site-foot { margin-left: 272px; }
+  body.tpl-madrasa-4 header.site-head {
+    position: fixed; left: 0; top: 0; bottom: 0; width: 272px;
+    overflow-y: auto; z-index: 65;
+  }
+  body.tpl-madrasa-4 .head-in {
+    flex-direction: column; align-items: stretch; gap: 18px;
+    width: auto; padding: 30px 24px calc(46vh + 24px);
+  }
+  body.tpl-madrasa-4 .brand-lockup {
+    flex-direction: column; align-items: flex-start; gap: 10px; max-width: 100%;
+  }
+  body.tpl-madrasa-4 .brand-name { font-size: 1.55rem; line-height: 1.35; }
+  body.tpl-madrasa-4 .nav-burger { display: none; }
+  body.tpl-madrasa-4 .prayer-head { margin: 0; }
+  body.tpl-madrasa-4 .head-actions { align-items: stretch; }
+  body.tpl-madrasa-4 .head-btns { flex-direction: column; align-items: stretch; }
+  body.tpl-madrasa-4 .head-btns .btn { text-align: center; }
+  body.tpl-madrasa-4 nav.site-nav {
+    position: fixed; left: 0; bottom: 0; width: 272px; z-index: 66;
+    max-height: 46vh; overflow-y: auto;
+    border-top: 1px solid rgba(255,255,255,.16);
+  }
+  body.tpl-madrasa-4 nav.site-nav .wrap { width: auto; padding: 14px 18px 20px; }
+  body.tpl-madrasa-4 .nav-in {
+    flex-direction: column; align-items: stretch; gap: 2px;
+  }
+  body.tpl-madrasa-4 nav.site-nav a { padding: 9px 12px; }
+  body.tpl-madrasa-4 nav.site-nav a.active {
+    background: rgba(255,255,255,.1);
+    box-shadow: inset 3px 0 0 var(--t4-gold);
+  }
+}
+
+/* হোমপেজ (ফালাহ ধাঁচ) */
+.tpl4-hero { padding: 30px 0 8px; }
+.tpl4-hero-photo { margin: 0 0 34px; position: relative; }
+.tpl4-hero-photo img {
+  width: 100%; height: 420px; object-fit: cover;
+  border-radius: 12px; display: block;
+}
+.tpl4-hero-photo figcaption {
+  position: absolute; right: 14px; bottom: 14px;
+  background: rgba(255,255,255,.92); color: var(--t4-navy-d);
+  font-size: .85rem; font-weight: 600; padding: 6px 14px; border-radius: 8px;
+}
+.tpl4-hero-grid {
+  display: grid; grid-template-columns: 1.15fr 1fr; gap: 40px; align-items: start;
+}
+.tpl4-bismillah { color: var(--t4-gold); font-size: 1.25rem; margin: 0 0 12px; }
+.tpl4-hero-text h1 {
+  font-size: 2.45rem; line-height: 1.32; margin: 0; color: var(--t4-navy-d);
+}
+body.tpl-madrasa-4.theme-dark .tpl4-hero-text h1 { color: #fff; }
+.tpl4-hero-text > p { color: var(--t4-muted); margin: 16px 0 24px; font-size: 1.05rem; }
+.tpl4-btns { display: flex; gap: 12px; flex-wrap: wrap; }
+.tpl4-btn-gold { background: var(--t4-gold); color: #fff; border-radius: 8px; }
+.tpl4-btn-gold:hover { background: #b3892f; color: #fff; }
+.tpl4-btn-navy { background: var(--t4-navy); color: #fff; border-radius: 8px; }
+.tpl4-btn-navy:hover { background: var(--t4-navy-d); color: #fff; }
+.tpl4-btn-ghost {
+  background: transparent; color: var(--t4-navy); border-radius: 8px;
+  box-shadow: inset 0 0 0 1.5px var(--t4-navy);
+}
+body.tpl-madrasa-4.theme-dark .tpl4-btn-ghost { color: #9dbede; box-shadow: inset 0 0 0 1.5px #9dbede; }
+.tpl4-btn-ghost:hover { background: var(--t4-band); }
+.tpl4-stats {
+  display: flex; gap: 34px; flex-wrap: wrap;
+  margin-top: 30px; padding-top: 22px; border-top: 1px solid var(--t4-line);
+}
+.tpl4-stats strong {
+  display: block; font-family: "KalpurushDigits", "Kalpurush", sans-serif;
+  font-size: 1.9rem; color: var(--t4-navy); line-height: 1.15;
+}
+body.tpl-madrasa-4.theme-dark .tpl4-stats strong { color: #9dbede; }
+.tpl4-stats span { color: var(--t4-muted); font-weight: 600; }
+.tpl4-notice-box {
+  border: 1px solid var(--t4-line); border-radius: 12px;
+  padding: 24px; background: var(--t4-bg);
+}
+.tpl4-notice-box > p { color: var(--t4-muted); margin: 0; }
+.tpl4-sec { padding: 52px 0; }
+.tpl4-band { background: var(--t4-band); }
+.tpl4-sec-head {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 14px; flex-wrap: wrap; margin-bottom: 24px;
+}
+.tpl4-notice-box .tpl4-sec-head { margin-bottom: 8px; }
+.tpl4-sec-head h2 { margin: 0; font-size: 1.85rem; color: var(--t4-navy-d); }
+body.tpl-madrasa-4.theme-dark .tpl4-sec-head h2 { color: #fff; }
+.tpl4-sec-head a { font-weight: 700; text-decoration: none; }
+.tpl4-notice {
+  display: flex; gap: 16px; align-items: flex-start;
+  padding: 16px 0; border-bottom: 1px solid var(--t4-line);
+}
+.tpl4-notice:last-child { border-bottom: none; padding-bottom: 2px; }
+.tpl4-date {
+  flex: none; width: 58px; text-align: center;
+  background: var(--t4-band); border: 1px solid var(--t4-line);
+  border-radius: 8px; padding: 7px 4px;
+}
+.tpl4-date strong {
+  display: block; font-family: "KalpurushDigits", "Kalpurush", sans-serif;
+  font-size: 1.45rem; color: var(--t4-navy); line-height: 1.1;
+}
+body.tpl-madrasa-4.theme-dark .tpl4-date strong { color: #9dbede; }
+.tpl4-date span { font-size: .82rem; color: var(--t4-muted); font-weight: 600; }
+.tpl4-notice h3 { margin: 0 0 5px; font-size: 1.1rem; }
+.tpl4-notice p { margin: 0 0 6px; color: var(--t4-muted); }
+.tpl4-cat { font-size: .85rem; font-weight: 700; color: var(--t4-navy); }
+body.tpl-madrasa-4.theme-dark .tpl4-cat { color: #9dbede; }
+.tpl4-depts, .tpl4-funds {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px;
+}
+.tpl4-dept, .tpl4-funds > div {
+  background: var(--t4-bg); border: 1px solid var(--t4-line);
+  border-radius: 10px; padding: 22px;
+}
+.tpl4-dept-ic { display: inline-flex; color: var(--t4-navy); margin-bottom: 10px; }
+body.tpl-madrasa-4.theme-dark .tpl4-dept-ic { color: #9dbede; }
+.tpl4-dept-ic svg { width: 30px; height: 30px; }
+.tpl4-dept h3, .tpl4-funds h3 { margin: 0 0 8px; font-size: 1.2rem; }
+.tpl4-dept p, .tpl4-funds p { margin: 0; color: var(--t4-muted); }
+.tpl4-bkash { background: var(--t4-band); }
+.tpl4-about {
+  display: grid; grid-template-columns: 1fr 1.2fr; gap: 36px; align-items: center;
+}
+.tpl4-about img { width: 100%; border-radius: 12px; display: block; }
+.tpl4-about .tpl4-sec-head { margin-bottom: 14px; }
+.tpl4-about p { color: var(--t4-muted); margin: 0 0 20px; }
+.tpl4-teachers {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px;
+}
+.tpl4-teacher {
+  background: var(--t4-bg); border: 1px solid var(--t4-line);
+  border-radius: 10px; padding: 24px 18px; text-align: center;
+}
+.tpl4-ava {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 68px; height: 68px; border-radius: 50%; margin-bottom: 12px;
+  background: var(--t4-band); border: 1px solid var(--t4-line);
+  color: var(--t4-navy); font-family: "Kalpurush", sans-serif; font-size: 1.7rem;
+}
+.tpl4-teacher h3 { margin: 0 0 6px; font-size: 1.15rem; }
+.tpl4-teacher p { margin: 0; color: var(--t4-muted); }
+.tpl4-gallery {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px;
+}
+.tpl4-gallery figure { margin: 0; }
+.tpl4-gallery img {
+  width: 100%; height: 200px; object-fit: cover; border-radius: 10px; display: block;
+}
+.tpl4-gallery figcaption { padding: 8px 2px 0; color: var(--t4-muted); font-weight: 600; }
+.tpl4-cta { background: var(--t4-navy); color: #fff; padding: 44px 0; }
+.tpl4-cta-in {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 22px; flex-wrap: wrap;
+}
+.tpl4-cta h2 { margin: 0 0 8px; color: #fff; font-size: 1.9rem; }
+.tpl4-cta p { margin: 0; color: #d5e1ef; max-width: 640px; }
+.tpl4-contact p {
+  display: flex; align-items: center; gap: 10px; margin: 0 0 12px; font-size: 1.05rem;
+}
+.tpl4-c-ic { display: inline-flex; color: var(--t4-navy); }
+body.tpl-madrasa-4.theme-dark .tpl4-c-ic { color: #9dbede; }
+.tpl4-c-ic svg { width: 20px; height: 20px; }
+
+@media (max-width: 860px) {
+  .tpl4-hero-photo img { height: 260px; }
+  .tpl4-hero-grid { grid-template-columns: 1fr; gap: 30px; }
+  .tpl4-hero-text h1 { font-size: 1.95rem; }
+  .tpl4-about { grid-template-columns: 1fr; gap: 22px; }
+  .tpl4-sec { padding: 40px 0; }
+}
+
+/* ===== v19: ওয়েবসাইট টেমপ্লেট ৫ — রহমানিয়া ধাঁচ (সুপার অ্যাডমিন বেছে দেন) =====
+   শুধু body.tpl-madrasa-5 থাকলেই প্রযোজ্য (পাবলিক পেজ)। উষ্ণ ক্রিম
+   পটভূমি, গভীর জলপাই সবুজ, মাটির লাল-বাদামি শুধু ভর্তি বোতামে,
+   মাঝখানে সরু কলাম। শিরোনাম Kalpurush, লেখা Hind Siliguri, আইকন SVG।
+   টেমপ্লেট ১–৪-এর সাজে এখান থেকে কিছুই বদলায় না। */
+body.tpl-madrasa-5 {
+  --t5-olive: #3f4a1e; --t5-olive-d: #2f3816; --t5-olive-dd: #222a0f;
+  --t5-clay: #a8552f; --t5-ink: #2c2c20; --t5-muted: #6b6a58;
+  --t5-line: #e4ddc9; --t5-bg: #faf6ea; --t5-card: #fffdf6; --t5-band: #f2ecd9;
+  background: var(--t5-bg); color: var(--t5-ink);
+}
+body.tpl-madrasa-5.theme-dark {
+  --t5-ink: #ece8d8; --t5-muted: #b8b49c; --t5-line: #45452c;
+  --t5-bg: #1c1e12; --t5-card: #24261a; --t5-band: #262818;
+}
+body.tpl-madrasa-5 .wrap { width: min(94vw, 960px); max-width: 960px; }
+body.tpl-madrasa-5 a { color: var(--t5-olive); }
+body.tpl-madrasa-5.theme-dark a { color: #c3cf92; }
+body.tpl-madrasa-5 .topbar { background: var(--t5-olive-dd); color: #dde0c4; }
+body.tpl-madrasa-5 .marquee-item::after { color: var(--t5-clay); }
+body.tpl-madrasa-5 header.site-head {
+  background: var(--t5-olive); border-bottom: none; color: #fff;
+}
+body.tpl-madrasa-5 .brand-name { color: #fff; }
+body.tpl-madrasa-5 .brand-slogan { color: #dde0c4; }
+body.tpl-madrasa-5 .logo-emblem { color: #fff; }
+body.tpl-madrasa-5 .nav-burger { color: #fff; }
+body.tpl-madrasa-5 .lang-chip { color: #dde0c4; }
+body.tpl-madrasa-5 .theme-btn {
+  background: transparent; border-color: rgba(255,255,255,.45); color: #fff;
+}
+body.tpl-madrasa-5 .prayer-head {
+  background: rgba(255,255,255,.09); border: 1px solid rgba(255,255,255,.18);
+  color: #e6e8d2; box-shadow: none;
+}
+body.tpl-madrasa-5 .ph-dates strong, body.tpl-madrasa-5 .ph-times b { color: #fff; }
+body.tpl-madrasa-5 .ph-dates i { color: var(--t5-clay); }
+body.tpl-madrasa-5 .head-btns .btn-orange { background: var(--t5-clay); color: #fff; }
+body.tpl-madrasa-5 .head-btns .btn-orange:hover { background: #92481f; }
+body.tpl-madrasa-5 .head-btns .btn-deep {
+  background: transparent; color: #fff;
+  box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.65);
+}
+body.tpl-madrasa-5 .head-btns .btn-deep:hover { background: rgba(255,255,255,.12); }
+body.tpl-madrasa-5 nav.site-nav {
+  background: var(--t5-card); border-bottom: 1px solid var(--t5-line); box-shadow: none;
+}
+body.tpl-madrasa-5 nav.site-nav a {
+  background: transparent; box-shadow: none; text-shadow: none;
+  color: var(--t5-ink); font-weight: 600; border-radius: 6px;
+}
+body.tpl-madrasa-5 nav.site-nav a::before,
+body.tpl-madrasa-5 nav.site-nav a::after { content: none; display: none; }
+body.tpl-madrasa-5 nav.site-nav a:hover { background: var(--t5-band); color: var(--t5-olive); }
+body.tpl-madrasa-5.theme-dark nav.site-nav a:hover { color: #c3cf92; }
+body.tpl-madrasa-5 nav.site-nav a.active {
+  background: transparent; color: var(--t5-olive); font-weight: 800;
+  box-shadow: inset 0 -3px 0 var(--t5-clay);
+}
+body.tpl-madrasa-5.theme-dark nav.site-nav a.active { color: #c3cf92; }
+body.tpl-madrasa-5 nav.site-nav a.active:hover { background: transparent; }
+body.tpl-madrasa-5 .sec-head h2 { color: var(--t5-olive-d); }
+body.tpl-madrasa-5.theme-dark .sec-head h2 { color: #fff; }
+body.tpl-madrasa-5 .eyebrow { color: var(--t5-muted); }
+body.tpl-madrasa-5 .home-sec.band, body.tpl-madrasa-5 .home-sec.band-soft { background: var(--t5-band); }
+body.tpl-madrasa-5 .btn { border-radius: 8px; }
+body.tpl-madrasa-5 .btn-orange { background: var(--t5-olive); color: #fff; }
+body.tpl-madrasa-5 .btn-orange:hover { background: var(--t5-olive-d); }
+body.tpl-madrasa-5 .to-top { background: var(--t5-olive); }
+body.tpl-madrasa-5 footer.site-foot { background: var(--t5-olive-d); color: #dde0c4; }
+
+/* হোমপেজ (রহমানিয়া ধাঁচ): সরু কলাম, শিরোনামের নিচে ছোট দাগ */
+.tpl5-hero { padding: 54px 0 44px; }
+.tpl5-hero-in {
+  display: grid; grid-template-columns: 1.05fr 1fr; gap: 44px; align-items: center;
+}
+.tpl5-bismillah { color: var(--t5-clay); font-size: 1.25rem; margin: 0 0 12px; }
+.tpl5-hero-text h1 {
+  font-size: 2.45rem; line-height: 1.32; margin: 0; color: var(--t5-olive-d);
+}
+body.tpl-madrasa-5.theme-dark .tpl5-hero-text h1 { color: #fff; }
+.tpl5-hero-text > p { color: var(--t5-muted); margin: 16px 0 24px; font-size: 1.05rem; }
+.tpl5-btns { display: flex; gap: 12px; flex-wrap: wrap; }
+.tpl5-btn-clay { background: var(--t5-clay); color: #fff; border-radius: 8px; }
+.tpl5-btn-clay:hover { background: #92481f; color: #fff; }
+.tpl5-btn-olive { background: var(--t5-olive); color: #fff; border-radius: 8px; }
+.tpl5-btn-olive:hover { background: var(--t5-olive-d); color: #fff; }
+.tpl5-btn-ghost {
+  background: transparent; color: var(--t5-olive); border-radius: 8px;
+  box-shadow: inset 0 0 0 1.5px var(--t5-olive);
+}
+body.tpl-madrasa-5.theme-dark .tpl5-btn-ghost { color: #c3cf92; box-shadow: inset 0 0 0 1.5px #c3cf92; }
+.tpl5-btn-ghost:hover { background: var(--t5-band); }
+.tpl5-hero-photo { position: relative; margin: 0 14px 14px 0; }
+.tpl5-hero-photo::before {
+  content: ""; position: absolute; inset: 0;
+  transform: translate(14px, 14px);
+  background: var(--t5-band); border: 1px solid var(--t5-line); border-radius: 10px;
+}
+.tpl5-hero-photo img {
+  position: relative; width: 100%; height: 380px; object-fit: cover;
+  border-radius: 10px; display: block;
+}
+.tpl5-hero-photo span {
+  position: absolute; right: 14px; bottom: 14px;
+  background: rgba(255,253,246,.94); color: var(--t5-olive-d);
+  font-size: .85rem; font-weight: 600; padding: 6px 14px; border-radius: 8px;
+}
+.tpl5-statsbar { border-top: 1px solid var(--t5-line); border-bottom: 1px solid var(--t5-line); }
+.tpl5-stats {
+  display: flex; justify-content: center; gap: 0; flex-wrap: wrap; padding: 20px 0;
+}
+.tpl5-stats > div { text-align: center; padding: 0 34px; }
+.tpl5-stats > div + div { border-left: 1px solid var(--t5-line); }
+.tpl5-stats strong {
+  display: block; font-family: "KalpurushDigits", "Kalpurush", sans-serif;
+  font-size: 1.9rem; color: var(--t5-olive); line-height: 1.15;
+}
+body.tpl-madrasa-5.theme-dark .tpl5-stats strong { color: #c3cf92; }
+.tpl5-stats span { color: var(--t5-muted); font-weight: 600; }
+.tpl5-sec { padding: 52px 0; }
+.tpl5-band { background: var(--t5-band); }
+.tpl5-sec-head {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 14px; flex-wrap: wrap; margin-bottom: 24px;
+}
+.tpl5-sec-head h2 {
+  margin: 0; font-size: 1.85rem; color: var(--t5-olive-d);
+  padding-bottom: 10px; border-bottom: 3px solid var(--t5-clay);
+}
+body.tpl-madrasa-5.theme-dark .tpl5-sec-head h2 { color: #fff; }
+.tpl5-sec-head a { font-weight: 700; text-decoration: none; }
+.tpl5-notices { border-top: 1px solid var(--t5-line); }
+.tpl5-notice {
+  display: flex; gap: 22px; align-items: flex-start;
+  padding: 20px 4px; border-bottom: 1px solid var(--t5-line);
+}
+.tpl5-date { flex: none; width: 64px; text-align: center; color: var(--t5-muted); }
+.tpl5-date strong {
+  display: block; font-family: "KalpurushDigits", "Kalpurush", sans-serif;
+  font-size: 2.1rem; color: var(--t5-olive); line-height: 1.05;
+}
+body.tpl-madrasa-5.theme-dark .tpl5-date strong { color: #c3cf92; }
+.tpl5-date span { font-size: .88rem; font-weight: 600; }
+.tpl5-notice h3 { margin: 0 0 6px; font-size: 1.18rem; }
+.tpl5-notice p { margin: 0 0 6px; color: var(--t5-muted); }
+.tpl5-cat { font-size: .85rem; font-weight: 700; color: var(--t5-clay); }
+.tpl5-about {
+  display: grid; grid-template-columns: 1fr 1.15fr; gap: 36px; align-items: center;
+}
+.tpl5-about img { width: 100%; border-radius: 10px; display: block; }
+.tpl5-about .tpl5-sec-head { margin-bottom: 14px; }
+.tpl5-about p { color: var(--t5-muted); margin: 0 0 20px; }
+.tpl5-list { border-top: 1px solid var(--t5-line); }
+.tpl5-row {
+  display: flex; gap: 16px; align-items: flex-start;
+  padding: 18px 4px; border-bottom: 1px solid var(--t5-line);
+}
+.tpl5-row-ic { display: inline-flex; color: var(--t5-olive); flex: none; margin-top: 2px; }
+body.tpl-madrasa-5.theme-dark .tpl5-row-ic { color: #c3cf92; }
+.tpl5-row-ic svg { width: 26px; height: 26px; }
+.tpl5-row h3 { margin: 0 0 6px; font-size: 1.18rem; }
+.tpl5-row p { margin: 0; color: var(--t5-muted); }
+.tpl5-teachers { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 36px; }
+.tpl5-teacher {
+  display: flex; gap: 16px; align-items: center;
+  padding: 16px 4px; border-bottom: 1px solid var(--t5-line);
+}
+.tpl5-ava {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 56px; height: 56px; border-radius: 50%;
+  background: var(--t5-card); border: 1px solid var(--t5-line);
+  color: var(--t5-olive); font-family: "Kalpurush", sans-serif; font-size: 1.5rem;
+}
+.tpl5-teacher h3 { margin: 0 0 4px; font-size: 1.15rem; }
+.tpl5-teacher p { margin: 0; color: var(--t5-muted); }
+.tpl5-gallery {
+  display: flex; gap: 16px; overflow-x: auto; padding-bottom: 10px;
+  scroll-snap-type: x mandatory;
+}
+.tpl5-gallery figure { margin: 0; flex: 0 0 min(320px, 82vw); scroll-snap-align: start; }
+.tpl5-gallery img {
+  width: 100%; height: 210px; object-fit: cover; border-radius: 10px; display: block;
+}
+.tpl5-gallery figcaption { padding: 8px 2px 0; color: var(--t5-muted); font-weight: 600; }
+.tpl5-funds {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px;
+}
+.tpl5-funds > div {
+  background: var(--t5-card); border: 1px solid var(--t5-line);
+  border-radius: 10px; padding: 22px;
+}
+.tpl5-funds h3 { margin: 0 0 8px; font-size: 1.2rem; }
+.tpl5-funds p { margin: 0; color: var(--t5-muted); }
+.tpl5-bkash { background: var(--t5-bg); }
+.tpl5-cta { background: var(--t5-olive); color: #fff; padding: 44px 0; }
+.tpl5-cta-in {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 22px; flex-wrap: wrap;
+}
+.tpl5-cta h2 { margin: 0 0 8px; color: #fff; font-size: 1.9rem; }
+.tpl5-cta p { margin: 0; color: #e6e8d2; max-width: 600px; }
+.tpl5-contact p {
+  display: flex; align-items: center; gap: 10px; margin: 0 0 12px; font-size: 1.05rem;
+}
+.tpl5-c-ic { display: inline-flex; color: var(--t5-olive); }
+body.tpl-madrasa-5.theme-dark .tpl5-c-ic { color: #c3cf92; }
+.tpl5-c-ic svg { width: 20px; height: 20px; }
+
+@media (max-width: 860px) {
+  .tpl5-hero { padding: 40px 0 34px; }
+  .tpl5-hero-in { grid-template-columns: 1fr; gap: 32px; }
+  .tpl5-hero-text h1 { font-size: 1.95rem; }
+  .tpl5-hero-photo img { height: 270px; }
+  .tpl5-stats > div { padding: 0 20px; }
+  .tpl5-about { grid-template-columns: 1fr; gap: 22px; }
+  .tpl5-teachers { grid-template-columns: 1fr; }
+  .tpl5-sec { padding: 40px 0; }
+}
