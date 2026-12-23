@@ -146,11 +146,19 @@
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitBrandLines);
   }
 
-  function shell(mainHtml, nav) {
+  function shell(mainHtml, nav, bare) {
     const s = settings();
     document.title = s.name || "মাদ্রাসা";
     clearPubTimers();
     applyTheme();
+    // আগের পেজের খোলা মোডাল নতুন পেজে থেকে যাবে না
+    document.querySelectorAll(".modal-back").forEach((m) => m.remove());
+    if (bare) {
+      // অ্যাডমিন/অভিভাবক/সুপার প্যানেল: পাবলিক হেডার, টিকার, মেনু, ফুটার নেই
+      app.innerHTML = `<main class="inner-main panel-main">${mainHtml}</main>`;
+      window.scrollTo(0, 0);
+      return;
+    }
     const notices = (site && site.notices) || [];
     const marqueeItems = notices.length
       ? notices.map((n) => n.title)
@@ -1084,7 +1092,7 @@
   // ---------- অভিভাবক পোর্টাল (সন্তান + হাজিরা + ফি) ----------
   async function pageGuardian() {
     if (!store.guardian) { location.hash = "#/guardian-login"; return; }
-    shell(`<div class="spinner">লোড হচ্ছে…</div>`);
+    shell(`<div class="spinner">লোড হচ্ছে…</div>`, null, true);
     try {
       const children = await API.rpc("guardian_children", { p_token: store.guardian.token });
       shell(`
@@ -1099,14 +1107,14 @@
           : `<p class="muted">কোনো ছাত্র পাওয়া যায়নি। মাদ্রাসায় যোগাযোগ করুন।</p>`}
         <div class="btn-row"><button class="btn plain" id="g-logout">লগআউট</button></div>
         </section>
-        <div id="g-extra"></div>`);
+        <div id="g-extra"></div>`, null, true);
       document.getElementById("g-logout").onclick = () => logout("guardian");
       for (const c of children) guardianChildSections(c);
       guardianExtraSections();
     } catch (e) {
       store.guardian = null;
       shell(`<section class="card">${alertBox("error", e.message)}
-        <div class="btn-row"><a class="btn" href="#/guardian-login">আবার লগইন করুন</a></div></section>`);
+        <div class="btn-row"><a class="btn" href="#/guardian-login">আবার লগইন করুন</a></div></section>`, null, true);
     }
   }
 
@@ -1403,7 +1411,7 @@
           : `<span class="soon">${t}<span class="soon-tag">পরের ধাপে</span></span>`).join("")}
         <a href="#" id="a-logout">লগআউট</a>
       </aside>
-      <div>${body}</div></div>`);
+      <div>${body}</div></div>`, null, true);
     document.getElementById("a-logout").onclick = (e) => { e.preventDefault(); logout("admin"); };
   }
   function adminGuard() {
@@ -4158,7 +4166,7 @@
     ["teachers", "শিক্ষক ও বেতন"]];
   async function pageSuper() {
     if (!store.admin || store.admin.role !== "super_admin") { location.hash = "#/super-login"; return; }
-    shell(`<div class="spinner">লোড হচ্ছে…</div>`);
+    shell(`<div class="spinner">লোড হচ্ছে…</div>`, null, true);
     try {
       const list = await API.rpc("super_list_madrasas", { p_token: store.admin.token });
       shell(`<section class="card"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px">
@@ -4179,7 +4187,7 @@
           <div style="margin-top:8px"><strong>মডিউল চালু/বন্ধ:</strong>
           ${MODULES.map(([k, t]) => `<div class="switch-row"><span>${t}</span>
             <input type="checkbox" data-module="${k}" data-madrasa="${m.id}" ${m.modules[k] !== false ? "checked" : ""}></div>`).join("")}
-          </div></section>`).join("")}`);
+          </div></section>`).join("")}`, null, true);
       const msg = document.getElementById("super-msg");
       document.getElementById("super-logout").onclick = () => logout("admin");
       document.getElementById("add-madrasa").onclick = async () => {
@@ -4217,7 +4225,7 @@
       });
     } catch (e) {
       if (/লগইন মেয়াদ/.test(e.message)) { store.admin = null; location.hash = "#/super-login"; return; }
-      shell(`<section class="card">${alertBox("error", e.message)}</section>`);
+      shell(`<section class="card">${alertBox("error", e.message)}</section>`, null, true);
     }
   }
 
