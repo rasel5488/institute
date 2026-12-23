@@ -2116,3 +2116,10 @@ body.theme-dark nav.site-nav a.active {
   box-shadow: inset 0 -3px 0 rgba(255,255,255,.85);
 }
 body.theme-dark nav.site-nav a.active:hover { background: var(--orange); color: #fff; }
+
+/* ===== v15: প্যানেলে পাবলিক হেডার নয়, মোডাল সবার উপরে =====
+   অ্যাডমিন/অভিভাবক/সুপার প্যানেল bare shell-এ আসে (js-এ), তাই
+   টিকার/হেডার/সবুজ মেনু/ফুটার সেখানে থাকে না। মোডাল sticky
+   মেনু (z 60) ও to-top বাটনের (z 70) উপরেও থাকবে। */
+.modal-back { z-index: 1000; }
+main.panel-main { padding-top: 18px; }
