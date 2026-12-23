@@ -2123,3 +2123,207 @@ body.theme-dark nav.site-nav a.active:hover { background: var(--orange); color: 
    মেনু (z 60) ও to-top বাটনের (z 70) উপরেও থাকবে। */
 .modal-back { z-index: 1000; }
 main.panel-main { padding-top: 18px; }
+
+/* ===== v16: ওয়েবসাইট টেমপ্লেট ২ — আল-নূর ধাঁচ (সুপার অ্যাডমিন বেছে দেন) =====
+   শুধু body.tpl-madrasa-2 থাকলেই প্রযোজ্য (পাবলিক পেজ, টেমপ্লেট ২ বাছাই হলে)।
+   মিনিমাল সবুজ-সাদা, সোনালি শুধু ভর্তি বোতামে, শিরোনাম Kalpurush,
+   লেখা Hind Siliguri (ফন্ট আগের নিয়মেই আছে), আইকন SVG।
+   টেমপ্লেট ১-এর সাজে এখান থেকে কিছুই বদলায় না। */
+body.tpl-madrasa-2 {
+  --t2-green: #04543f; --t2-green-d: #03392b; --t2-green-dd: #022a1f;
+  --t2-gold: #c79a3b; --t2-ink: #1c2b26; --t2-muted: #5b6b64;
+  --t2-line: #e3e9e5; --t2-bg: #ffffff; --t2-band: #f4f8f5;
+  background: var(--t2-bg); color: var(--t2-ink);
+}
+body.tpl-madrasa-2.theme-dark {
+  --t2-ink: #e6efe9; --t2-muted: #a9bcb1; --t2-line: #24473a;
+  --t2-bg: #0d1d16; --t2-band: #12261d;
+}
+body.tpl-madrasa-2 .wrap { width: min(96vw, 1180px); max-width: 1180px; }
+body.tpl-madrasa-2 a { color: var(--t2-green); }
+body.tpl-madrasa-2.theme-dark a { color: #7fd6b2; }
+
+/* টিকার ও হেডার: উপরে নম্বর-মেইলের সারি নেই, গভীর সবুজ হেডার */
+body.tpl-madrasa-2 .topbar { background: var(--t2-green-dd); color: #cfe3d8; }
+body.tpl-madrasa-2 .marquee-item::after { color: var(--t2-gold); }
+body.tpl-madrasa-2 header.site-head {
+  background: var(--t2-green-d); border-bottom: none; color: #fff;
+}
+body.tpl-madrasa-2 .brand-name { color: #fff; }
+body.tpl-madrasa-2 .brand-slogan { color: #cfe3d8; }
+body.tpl-madrasa-2 .logo-emblem { color: #fff; }
+body.tpl-madrasa-2 .nav-burger { color: #fff; }
+body.tpl-madrasa-2 .lang-chip { color: #cfe3d8; }
+body.tpl-madrasa-2 .theme-btn {
+  background: transparent; border-color: rgba(255,255,255,.45); color: #fff;
+}
+body.tpl-madrasa-2 .prayer-head {
+  background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.16);
+  color: #d7e8de; box-shadow: none;
+}
+body.tpl-madrasa-2 .ph-dates strong { color: #fff; }
+body.tpl-madrasa-2 .ph-dates i { color: var(--t2-gold); }
+body.tpl-madrasa-2 .ph-times b { color: #fff; }
+/* হেডারের বোতাম: ভর্তি সোনালি, অ্যাকাউন্ট সাদা ধার-দেওয়া */
+body.tpl-madrasa-2 .head-btns .btn-orange { background: var(--t2-gold); color: #fff; }
+body.tpl-madrasa-2 .head-btns .btn-orange:hover { background: #b3892f; }
+body.tpl-madrasa-2 .head-btns .btn-deep {
+  background: transparent; color: #fff; box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.65);
+}
+body.tpl-madrasa-2 .head-btns .btn-deep:hover { background: rgba(255,255,255,.12); }
+
+/* মেনু: সাদা বার, সবুজ লেখা, বর্তমান পেজে সবুজ দাগ (কমলা pill নয়) */
+body.tpl-madrasa-2 nav.site-nav {
+  background: var(--t2-bg); border-bottom: 1px solid var(--t2-line); box-shadow: none;
+}
+body.tpl-madrasa-2 nav.site-nav a {
+  background: transparent; box-shadow: none; text-shadow: none;
+  color: var(--t2-ink); font-weight: 600; border-radius: 6px;
+}
+body.tpl-madrasa-2 nav.site-nav a::before,
+body.tpl-madrasa-2 nav.site-nav a::after { content: none; display: none; }
+body.tpl-madrasa-2 nav.site-nav a:hover { background: var(--t2-band); color: var(--t2-green); }
+body.tpl-madrasa-2.theme-dark nav.site-nav a:hover { color: #7fd6b2; }
+body.tpl-madrasa-2 nav.site-nav a.active {
+  background: transparent; color: var(--t2-green); font-weight: 800;
+  box-shadow: inset 0 -3px 0 var(--t2-green);
+}
+body.tpl-madrasa-2.theme-dark nav.site-nav a.active { color: #7fd6b2; box-shadow: inset 0 -3px 0 #7fd6b2; }
+body.tpl-madrasa-2 nav.site-nav a.active:hover { background: transparent; }
+
+/* ভেতরের পেজেও একই শান্ত ধাঁচ */
+body.tpl-madrasa-2 .sec-head h2 { color: var(--t2-green-d); }
+body.tpl-madrasa-2.theme-dark .sec-head h2 { color: #fff; }
+body.tpl-madrasa-2 .eyebrow { color: var(--t2-muted); }
+body.tpl-madrasa-2 .home-sec.band, body.tpl-madrasa-2 .home-sec.band-soft { background: var(--t2-band); }
+body.tpl-madrasa-2 .btn { border-radius: 8px; }
+body.tpl-madrasa-2 .btn-orange { background: var(--t2-green); color: #fff; }
+body.tpl-madrasa-2 .btn-orange:hover { background: var(--t2-green-d); }
+body.tpl-madrasa-2 .to-top { background: var(--t2-green); }
+body.tpl-madrasa-2 footer.site-foot { background: var(--t2-green-d); color: #cfe3d8; }
+
+/* হোমপেজ (আল-নূর ধাঁচ) */
+.tpl2-hero { padding: 26px 0 8px; }
+.tpl2-hero-in {
+  display: grid; grid-template-columns: 1fr 1.15fr; border-radius: 14px;
+  overflow: hidden; border: 1px solid var(--t2-line);
+}
+.tpl2-hero-text {
+  background: var(--t2-green); color: #fff; padding: 48px 42px;
+  display: flex; flex-direction: column; justify-content: center;
+}
+.tpl2-bismillah { color: #e6cf9a; font-size: 1.25rem; margin: 0 0 14px; }
+.tpl2-hero-text h1 { font-size: 2.5rem; line-height: 1.3; margin: 0; color: #fff; }
+.tpl2-hero-sub { color: #d7e8de; margin: 18px 0 28px; font-size: 1.05rem; }
+.tpl2-hero-btns { display: flex; gap: 12px; flex-wrap: wrap; }
+.tpl2-btn-gold { background: var(--t2-gold); color: #fff; border-radius: 8px; }
+.tpl2-btn-gold:hover { background: #b3892f; color: #fff; }
+.tpl2-btn-ghost {
+  background: transparent; color: #fff; border-radius: 8px;
+  box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.65);
+}
+.tpl2-btn-ghost:hover { background: rgba(255,255,255,.12); color: #fff; }
+.tpl2-hero-photo { position: relative; min-height: 400px; }
+.tpl2-hero-photo img {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+}
+.tpl2-hero-cap {
+  position: absolute; right: 14px; bottom: 14px; background: rgba(255,255,255,.92);
+  color: var(--t2-green-d); font-size: .85rem; font-weight: 600;
+  padding: 6px 14px; border-radius: 8px;
+}
+.tpl2-sec { padding: 52px 0; }
+.tpl2-band { background: var(--t2-band); }
+.tpl2-sec-head {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 14px; flex-wrap: wrap; margin-bottom: 26px;
+}
+.tpl2-sec-head h2 { margin: 0; font-size: 1.9rem; color: var(--t2-green-d); }
+body.tpl-madrasa-2.theme-dark .tpl2-sec-head h2 { color: #fff; }
+.tpl2-sec-head a { font-weight: 700; text-decoration: none; }
+.tpl2-stats {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 16px;
+}
+.tpl2-stat {
+  border: 1px solid var(--t2-line); border-radius: 10px; padding: 22px;
+  text-align: center; background: var(--t2-bg);
+}
+.tpl2-stat strong {
+  display: block; font-family: "KalpurushDigits", "Kalpurush", sans-serif;
+  font-size: 2rem; color: var(--t2-green);
+}
+body.tpl-madrasa-2.theme-dark .tpl2-stat strong { color: #7fd6b2; }
+.tpl2-stat span { color: var(--t2-muted); font-weight: 600; }
+.tpl2-notices { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.tpl2-notice {
+  display: flex; gap: 16px; background: var(--t2-bg);
+  border: 1px solid var(--t2-line); border-radius: 10px; padding: 18px;
+}
+.tpl2-date {
+  flex: none; width: 64px; height: fit-content; text-align: center;
+  background: var(--t2-band); border: 1px solid var(--t2-line);
+  border-radius: 8px; padding: 8px 4px;
+}
+.tpl2-date strong {
+  display: block; font-family: "KalpurushDigits", "Kalpurush", sans-serif;
+  font-size: 1.5rem; color: var(--t2-green); line-height: 1.1;
+}
+body.tpl-madrasa-2.theme-dark .tpl2-date strong { color: #7fd6b2; }
+.tpl2-date span { font-size: .82rem; color: var(--t2-muted); font-weight: 600; }
+.tpl2-notice-body h3 { margin: 0 0 6px; font-size: 1.12rem; }
+.tpl2-notice-body p { margin: 0 0 8px; color: var(--t2-muted); }
+.tpl2-notice-cat { font-size: .85rem; font-weight: 700; color: var(--t2-green); }
+body.tpl-madrasa-2.theme-dark .tpl2-notice-cat { color: #7fd6b2; }
+.tpl2-about { display: grid; grid-template-columns: 1fr 1.2fr; gap: 36px; align-items: center; }
+.tpl2-about-photo img { width: 100%; border-radius: 12px; display: block; }
+.tpl2-about-text h2 { margin: 0 0 14px; font-size: 1.9rem; color: var(--t2-green-d); }
+body.tpl-madrasa-2.theme-dark .tpl2-about-text h2 { color: #fff; }
+.tpl2-about-text p { color: var(--t2-muted); margin: 0 0 20px; }
+.tpl2-depts, .tpl2-teachers, .tpl2-funds {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px;
+}
+.tpl2-dept, .tpl2-teacher, .tpl2-fund {
+  background: var(--t2-bg); border: 1px solid var(--t2-line);
+  border-radius: 10px; padding: 22px;
+}
+.tpl2-dept-ic { display: inline-flex; color: var(--t2-green); margin-bottom: 10px; }
+.tpl2-dept-ic svg { width: 30px; height: 30px; }
+.tpl2-dept h3, .tpl2-teacher h3, .tpl2-fund h3 { margin: 0 0 8px; font-size: 1.2rem; }
+.tpl2-dept p, .tpl2-teacher p, .tpl2-fund p { margin: 0; color: var(--t2-muted); }
+.tpl2-teacher { text-align: center; }
+.tpl2-teacher-ava {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 62px; height: 62px; border-radius: 50%; margin-bottom: 12px;
+  background: var(--t2-band); border: 1px solid var(--t2-line);
+  color: var(--t2-green); font-family: "Kalpurush", sans-serif; font-size: 1.6rem;
+}
+.tpl2-gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; }
+.tpl2-gallery figure { margin: 0; }
+.tpl2-gallery img {
+  width: 100%; height: 190px; object-fit: cover; border-radius: 10px; display: block;
+}
+.tpl2-gallery figcaption { padding: 8px 2px 0; color: var(--t2-muted); font-weight: 600; }
+.tpl2-fund-bkash { background: var(--t2-band); }
+.tpl2-cta { background: var(--t2-green); color: #fff; padding: 44px 0; }
+.tpl2-cta-in {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 22px; flex-wrap: wrap;
+}
+.tpl2-cta h2 { margin: 0 0 8px; color: #fff; font-size: 1.9rem; }
+.tpl2-cta p { margin: 0; color: #d7e8de; max-width: 640px; }
+.tpl2-contact p {
+  display: flex; align-items: center; gap: 10px; margin: 0 0 12px; font-size: 1.05rem;
+}
+.tpl2-c-ic { display: inline-flex; color: var(--t2-green); }
+.tpl2-c-ic svg { width: 20px; height: 20px; }
+
+@media (max-width: 860px) {
+  .tpl2-hero-in { grid-template-columns: 1fr; }
+  .tpl2-hero-photo { min-height: 260px; order: -1; }
+  .tpl2-hero-text { padding: 34px 24px; }
+  .tpl2-hero-text h1 { font-size: 1.9rem; }
+  .tpl2-notices { grid-template-columns: 1fr; }
+  .tpl2-about { grid-template-columns: 1fr; gap: 22px; }
+  .tpl2-sec { padding: 40px 0; }
+}
