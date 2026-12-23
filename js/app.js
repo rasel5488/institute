@@ -19,11 +19,12 @@
   function moduleOn(key) { return !site || !site.modules || site.modules[key] !== false; }
 
   // ওয়েবসাইটের টেমপ্লেট (হোমপেজের সাজ) — সুপার অ্যাডমিন প্রতিটি মাদ্রাসার জন্য
-  // বেছে দেন, বাছাই থাকে institution_settings.site_template-এ (step6.sql)।
+  // বেছে দেন, বাছাই থাকে institution_settings.site_template-এ (step6/7.sql)।
   // ডিফল্ট টেমপ্লেট ১ (আগের সাজ); অজানা/খালি মান এলেও টেমপ্লেট ১-ই দেখাবে।
   const SITE_TEMPLATES = [
     { id: "madrasa-1", name: "মাদ্রাসা টেমপ্লেট ১ — জামিয়া ধাঁচ" },
     { id: "madrasa-2", name: "মাদ্রাসা টেমপ্লেট ২ — আল-নূর ধাঁচ" },
+    { id: "madrasa-3", name: "মাদ্রাসা টেমপ্লেট ৩ — দারুল হিকমা ধাঁচ" },
   ];
   function siteTemplate() {
     const t = settings().site_template;
@@ -165,8 +166,9 @@
     applyTheme();
     // আগের পেজের খোলা মোডাল নতুন পেজে থেকে যাবে না
     document.querySelectorAll(".modal-back").forEach((m) => m.remove());
-    // টেমপ্লেট ২ (আল-নূর ধাঁচ) শুধু পাবলিক পেজে; প্যানেলে কখনো নয়
+    // টেমপ্লেট ২/৩ শুধু পাবলিক পেজে; প্যানেলে কখনো নয়
     document.body.classList.toggle("tpl-madrasa-2", !bare && siteTemplate() === "madrasa-2");
+    document.body.classList.toggle("tpl-madrasa-3", !bare && siteTemplate() === "madrasa-3");
     if (bare) {
       // অ্যাডমিন/অভিভাবক/সুপার প্যানেল: পাবলিক হেডার, টিকার, মেনু, ফুটার নেই
       app.innerHTML = `<main class="inner-main panel-main">${mainHtml}</main>`;
@@ -612,8 +614,143 @@
         </div>
       </div></section>` : ""}`, publicNav("#/"));
   }
+  // ---------- টেমপ্লেট ৩: দারুল হিকমা ধাঁচের হোমপেজ ----------
+  // সাজ দারুল হিকমা প্রিভিউয়ের মতো (মাঝখানে হেডার, পুরো ছবির হিরো,
+  // সারি-তালিকা, টিল-নীল), কিন্তু সব তথ্য আসল ডেটা থেকে। নমুনা
+  // নাম/সংখ্যা নেই; যে অংশের ডেটা নেই সেটা দেখানোই হয় না।
+  function pageHomeTpl3() {
+    const s = settings();
+    const photos = sitePhotos();
+    const classes = (site && site.classes) || [];
+    const teachers = ((site && site.teachers) || []).filter((t) => t && t.name);
+    const notices = (site && site.notices) || [];
+    const deps = (s.departments || "").split("\n").map((x) => x.trim()).filter(Boolean);
+    const depList = deps.length ? deps : ["নূরানী বিভাগ", "নাজেরা বিভাগ", "হিফজ বিভাগ", "কিতাব বিভাগ"];
+    const depDesc = {
+      "নূরানী": "কায়দা, আমপারা ও প্রাথমিক দ্বীনি শিক্ষার ভিত্তি।",
+      "নাজেরা": "শুদ্ধ উচ্চারণে দেখে দেখে কুরআন তিলাওয়াত।",
+      "হিফজ": "অভিজ্ঞ হাফেজ শিক্ষকের তত্ত্বাবধানে কুরআন মুখস্থ।",
+      "কিতাব": "আরবি, ফিকহ ও হাদিসসহ উচ্চতর কিতাবি শিক্ষা।",
+    };
+    const stats = [
+      [depList.length, "বিভাগ"],
+      [classes.length, "জামাত / শ্রেণি"],
+      [teachers.length, "শিক্ষক"],
+    ].filter(([n]) => n > 0);
+    const noticeRow = (n) => {
+      const d = new Date(n.notice_date || n.created_at || Date.now());
+      return `<article class="tpl3-row">
+        <div class="tpl3-row-date"><strong>${bnDigits(d.getDate())}</strong>
+          <span>${esc(MONTH_BN[d.getMonth()] || "")}</span></div>
+        <div class="tpl3-row-body">
+          <h3>${esc(n.title)}</h3>
+          ${n.body ? `<p>${esc(cleanText(n.body)).slice(0, 140)}</p>` : ""}
+          <span class="tpl3-row-cat">${esc(noticeCategory(n))}</span>
+        </div></article>`;
+    };
+    shell(`
+      ${!API.configured() ? `<div class="wrap">${alertBox("info", "ব্যাকএন্ড এখনো সংযোগ করা হয়নি। README দেখে Supabase সেটআপ করে config.js-এ তথ্য বসান।")}</div>` : ""}
+      ${site && site.active === false ? `<div class="wrap">${alertBox("error", "এই মাদ্রাসার সাইট এখন বন্ধ আছে।")}</div>` : ""}
+      <section class="tpl3-hero">
+        <img src="${esc(photos[0].src)}" alt="${esc(photos[0].caption || s.name || "")}">
+        <div class="tpl3-hero-shade"></div>
+        <div class="wrap tpl3-hero-in">
+          <p class="tpl3-bismillah">بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ</p>
+          <h1>${esc(s.slogan || "কিতাবের আলোয় গড়ে উঠুক আগামী প্রজন্ম")}</h1>
+          <p class="tpl3-hero-sub">${esc(cleanText(s.about) || "কুরআন-সুন্নাহর আলোকে দ্বীনি শিক্ষার পাশাপাশি সুন্দর চরিত্র গঠনই আমাদের অঙ্গীকার।").slice(0, 220)}</p>
+          <div class="tpl3-hero-btns">
+            <a class="btn tpl3-btn-sand" href="#/admission">ভর্তি আবেদন করুন</a>
+            <a class="btn tpl3-btn-ghost" href="#/about">আমাদের সম্পর্কে</a>
+          </div>
+        </div>
+      </section>
+      ${stats.length ? `<section class="tpl3-statsbar"><div class="wrap tpl3-stats">
+        ${stats.map(([n, label]) => `<span><strong>${bnDigits(n)}</strong> ${label}</span>`).join('<i aria-hidden="true">·</i>')}
+      </div></section>` : ""}
+      <section class="tpl3-sec"><div class="wrap">
+        <div class="tpl3-sec-head"><h2>বিভাগ ও জামাত</h2><a href="#/departments">বিস্তারিত →</a></div>
+        <div class="tpl3-list">${depList.map((d) => {
+          const key = Object.keys(depDesc).find((k) => d.includes(k));
+          const own = classes.filter((c) => d.includes(c.name.replace(/ বিভাগ$/, "")));
+          return `<div class="tpl3-row">
+            <span class="tpl3-row-ic">${ICON.book}</span>
+            <div class="tpl3-row-body">
+              <h3>${esc(d)}</h3>
+              <p>${esc(key ? depDesc[key] : "অভিজ্ঞ শিক্ষকের তত্ত্বাবধানে পাঠদান করা হয়।")}</p>
+              ${own.length ? `<div class="class-chips">${own.map((c) =>
+                `<span class="class-chip">${esc(c.name)}${c.section ? " (" + esc(c.section) + ")" : ""}</span>`).join("")}</div>` : ""}
+            </div></div>`; }).join("")}
+        </div>
+      </div></section>
+      <section class="tpl3-sec tpl3-band"><div class="wrap tpl3-two">
+        ${moduleOn("notices") && notices.length ? `<div>
+          <div class="tpl3-sec-head"><h2>নোটিশ বোর্ড</h2><a href="#/notices">সব নোটিশ →</a></div>
+          <div class="tpl3-list">${notices.slice(0, 4).map(noticeRow).join("")}</div>
+        </div>` : ""}
+        <div>
+          <div class="tpl3-sec-head"><h2>আমাদের সম্পর্কে</h2><a href="#/about">আরও পড়ুন →</a></div>
+          <div class="tpl3-about">
+            <img src="img/building.webp" alt="মাদ্রাসা ভবন" loading="lazy">
+            <h3>${esc(s.name || "")}</h3>
+            <p>${esc(cleanText(s.about) || "আমাদের মাদ্রাসায় আপনাকে স্বাগতম।")}</p>
+          </div>
+        </div>
+      </div></section>
+      ${teachers.length ? `<section class="tpl3-sec"><div class="wrap">
+        <div class="tpl3-sec-head"><h2>শিক্ষকবৃন্দ</h2></div>
+        <div class="tpl3-list">${teachers.slice(0, 8).map((t) => `
+          <div class="tpl3-row">
+            <span class="tpl3-teacher-ava" aria-hidden="true">${esc(String(t.name).trim().charAt(0))}</span>
+            <div class="tpl3-row-body">
+              <h3>${esc(t.name)}</h3>
+              ${t.designation ? `<p>${esc(t.designation)}</p>` : ""}
+            </div>
+          </div>`).join("")}
+        </div>
+      </div></section>` : ""}
+      ${moduleOn("gallery") && photos.length > 1 ? `<section class="tpl3-sec tpl3-band"><div class="wrap">
+        <div class="tpl3-sec-head"><h2>ছবির গ্যালারি</h2><a href="#/gallery">সব ছবি →</a></div>
+        <div class="tpl3-gallery">${photos.slice(0, 4).map((p) => `
+          <figure><img src="${esc(p.src)}" alt="${esc(p.caption || "")}" loading="lazy">
+          ${p.caption ? `<figcaption>${esc(p.caption)}</figcaption>` : ""}</figure>`).join("")}
+        </div>
+      </div></section>` : ""}
+      <section class="tpl3-sec"><div class="wrap">
+        <div class="tpl3-sec-head"><h2>দান করুন</h2><a href="#/donate">দানের পেজ →</a></div>
+        <div class="tpl3-list">
+          <div class="tpl3-row"><div class="tpl3-row-body"><h3>যাকাত</h3>
+            <p>যাকাতের অর্থ শরিয়তসম্মত খাতে আলাদা হিসাব রেখে ব্যয় করা হয়।</p></div></div>
+          <div class="tpl3-row"><div class="tpl3-row-body"><h3>সদকা / লিল্লাহ</h3>
+            <p>সদকা ও লিল্লাহর অর্থ অসহায় ছাত্র ও দ্বীনি কাজে ব্যয় হয়।</p></div></div>
+          <div class="tpl3-row tpl3-bkash"><div class="tpl3-row-body"><h3>বিকাশে পাঠান</h3>
+            ${s.bkash_number
+              ? `<p>বিকাশ নম্বর <strong class="name-font">${esc(s.bkash_number)}</strong>-এ টাকা পাঠিয়ে
+                 ${s.phone ? `<a href="tel:${esc(String(s.phone).replace(/[^0-9+]/g, ""))}">${esc(s.phone)}</a> নম্বরে` : "অফিসে"}
+                 জানালে রসিদ দেওয়া হবে।</p>`
+              : `<p>দান পাঠানোর নম্বর জানতে <a href="#/contact">যোগাযোগ করুন</a>।</p>`}
+          </div></div>
+        </div>
+      </div></section>
+      <section class="tpl3-cta"><div class="wrap tpl3-cta-in">
+        <div><h2>ভর্তি চলছে</h2>
+        <p>${esc(cleanText(s.admission_info) || "অনলাইনে ভর্তি আবেদন করুন, অফিস থেকে যোগাযোগ করা হবে।").slice(0, 160)}</p></div>
+        <a class="btn tpl3-btn-sand" href="#/admission">ভর্তি আবেদন করুন</a>
+      </div></section>
+      ${(s.address || s.phone || s.email) ? `<section class="tpl3-sec"><div class="wrap">
+        <div class="tpl3-sec-head"><h2>যোগাযোগ</h2><a href="#/contact">যোগাযোগের পেজ →</a></div>
+        <div class="tpl3-list">
+          ${s.address ? `<div class="tpl3-row"><span class="tpl3-row-ic">${ICON.pin}</span>
+            <div class="tpl3-row-body"><p>${esc(cleanText(s.address))}</p></div></div>` : ""}
+          ${s.phone ? `<div class="tpl3-row"><span class="tpl3-row-ic">${ICON.phone}</span>
+            <div class="tpl3-row-body"><p><a href="tel:${esc(String(s.phone).replace(/[^0-9+]/g, ""))}">${esc(s.phone)}</a></p></div></div>` : ""}
+          ${s.email ? `<div class="tpl3-row"><span class="tpl3-row-ic">${ICON.mail}</span>
+            <div class="tpl3-row-body"><p><a href="mailto:${esc(s.email)}">${esc(s.email)}</a></p></div></div>` : ""}
+        </div>
+      </div></section>` : ""}`, publicNav("#/"));
+  }
   function pageHome() {
     if (siteTemplate() === "madrasa-2") { pageHomeTpl2(); return; }
+    if (siteTemplate() === "madrasa-3") { pageHomeTpl3(); return; }
     const s = settings();
     const slides = sitePhotos().slice(0, 7);
     const classes = (site && site.classes) || [];
@@ -4346,10 +4483,11 @@
       document.getElementById("add-madrasa").onclick = async () => {
         const name = prompt("মাদ্রাসার নাম:"); if (!name) return;
         const slug = prompt("slug (ইংরেজি ছোট হাতের, যেমন: darul-ulum):"); if (!slug) return;
-        const tplChoice = prompt("ওয়েবসাইট টেমপ্লেট বেছে নিন:\n১ = " + SITE_TEMPLATES[0].name +
-          "\n২ = " + SITE_TEMPLATES[1].name + "\n(শুধু ১ বা ২ লিখুন, খালি রাখলে ১)", "১");
-        const site_template = String(tplChoice || "").trim() === "২" ||
-          String(tplChoice || "").trim() === "2" ? "madrasa-2" : "madrasa-1";
+        const tplChoice = prompt("ওয়েবসাইট টেমপ্লেট বেছে নিন:\n" +
+          SITE_TEMPLATES.map((t, i) => bnDigits(i + 1) + " = " + t.name).join("\n") +
+          "\n(শুধু ১, ২ বা ৩ লিখুন, খালি রাখলে ১)", "১");
+        const tplIdx = { "১": 0, "1": 0, "২": 1, "2": 1, "৩": 2, "3": 2 }[String(tplChoice || "").trim()];
+        const site_template = (SITE_TEMPLATES[tplIdx] || SITE_TEMPLATES[0]).id;
         try {
           await API.rpc("super_save_madrasa", { p_token: store.admin.token, p: { name, slug, site_template } });
           pageSuper();
