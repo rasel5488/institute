@@ -39,9 +39,14 @@
   function templatesFor(type) {
     return type === "school" ? SCHOOL_TEMPLATES : MADRASA_TEMPLATES;
   }
+  function isSchool() {
+    return (site && site.institution_type === "school") ||
+      String(settings().site_template || "").startsWith("school-");
+  }
   function siteTemplate() {
     const t = settings().site_template;
-    return SITE_TEMPLATES.some((x) => x.id === t) ? t : "madrasa-1";
+    const list = templatesFor(isSchool() ? "school" : "madrasa");
+    return list.some((x) => x.id === t) ? t : list[0].id;
   }
 
   // ---------- পাবলিক চেহারা: হেডার/নামাজ widget/থিম ----------
@@ -120,6 +125,11 @@
   function logoHtml(cls) {
     const s = settings();
     if (s.logo_data) return `<img class="${cls}" src="${esc(s.logo_data)}" alt="">`;
+    if (isSchool()) return `<span class="${cls} logo-emblem" aria-hidden="true"><svg viewBox="0 0 64 64">
+      <path d="M32 6 4 20l28 14 28-14z" fill="currentColor"/>
+      <path d="M14 27v15c0 6 8 11 18 11s18-5 18-11V27L32 36z" fill="none" stroke="currentColor" stroke-width="3.2"/>
+      <path d="M56 22v18" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/>
+    </svg></span>`;
     return `<span class="${cls} logo-emblem" aria-hidden="true"><svg viewBox="0 0 64 64">
       <path d="M32 3c9 7 20 10 20 24v34H12V27C12 13 23 10 32 3z" fill="none" stroke="currentColor" stroke-width="3.2"/>
       <path d="M32 17.5a7.5 7.5 0 1 0 5.4 12.6A9 9 0 0 1 32 17.5z" fill="currentColor"/>
@@ -184,6 +194,11 @@
     document.body.classList.toggle("tpl-madrasa-3", !bare && siteTemplate() === "madrasa-3");
     document.body.classList.toggle("tpl-madrasa-4", !bare && siteTemplate() === "madrasa-4");
     document.body.classList.toggle("tpl-madrasa-5", !bare && siteTemplate() === "madrasa-5");
+    document.body.classList.toggle("inst-school", !bare && isSchool());
+    document.body.classList.toggle("tpl-school-2", !bare && siteTemplate() === "school-2");
+    document.body.classList.toggle("tpl-school-3", !bare && siteTemplate() === "school-3");
+    document.body.classList.toggle("tpl-school-4", !bare && siteTemplate() === "school-4");
+    document.body.classList.toggle("tpl-school-5", !bare && siteTemplate() === "school-5");
     if (bare) {
       // অ্যাডমিন/অভিভাবক/সুপার প্যানেল: পাবলিক হেডার, টিকার, মেনু, ফুটার নেই
       app.innerHTML = `<main class="inner-main panel-main">${mainHtml}</main>`;
@@ -193,7 +208,7 @@
     const notices = (site && site.notices) || [];
     const marqueeItems = notices.length
       ? notices.map((n) => n.title)
-      : [s.slogan || "আসসালামু আলাইকুম ওয়া রাহমাতুল্লাহ"];
+      : [s.slogan || (isSchool() ? "আমাদের বিদ্যালয়ে স্বাগতম" : "আসসালামু আলাইকুম ওয়া রাহমাতুল্লাহ")];
     // seamless loop: একই অর্ধেক দুইবার, প্রতিটা অর্ধেক পর্দার চেয়ে চওড়া হতে যথেষ্টবার পুনরাবৃত্তি
     const marqueeHalf = (hidden) => {
       const reps = Math.max(2, Math.ceil(6 / marqueeItems.length));
@@ -213,7 +228,7 @@
           </span>
         </a>
         <button class="nav-burger" id="nav-burger" type="button" aria-label="মেনু" aria-expanded="false" aria-controls="nav-links">☰</button>
-        ${prayerHead()}
+        ${isSchool() ? "" : prayerHead()}
         <div class="head-actions">
           <div class="head-btns">
             <button class="theme-btn" id="theme-btn" type="button" aria-label="থিম বদলান" title="থিম বদলান">◐</button>
@@ -238,10 +253,14 @@
             <a href="#/">হোম</a><a href="#/about">আমাদের সম্পর্কে</a><a href="#/admission">ভর্তি আবেদন</a>
             <a href="#/notices">নোটিশ বোর্ড</a><a href="#/academic">একাডেমিক</a><a href="#/gallery">ছবি গ্যালারি</a>
           </div>
-          <div class="foot-col"><h3>বিভাগসমূহ</h3>
-            ${(deps.length ? deps : ["নূরানী বিভাগ", "নাজেরা বিভাগ", "হিফজ বিভাগ", "কিতাব বিভাগ"])
-              .map((d) => `<a href="#/departments">${esc(d)}</a>`).join("")}
-            <a href="#/files">প্রয়োজনীয় ফাইল</a><a href="#/donate">দান করুন</a>
+          <div class="foot-col"><h3>${isSchool() ? "শ্রেণিসমূহ" : "বিভাগসমূহ"}</h3>
+            ${isSchool()
+              ? (((site && site.classes) || []).length
+                ? (site.classes).map((c) => `<a href="#/departments">${esc(c.name)}${c.section ? " (" + esc(c.section) + ")" : ""}</a>`).join("")
+                : `<a href="#/departments">শ্রেণিসমূহ</a>`)
+              : (deps.length ? deps : ["নূরানী বিভাগ", "নাজেরা বিভাগ", "হিফজ বিভাগ", "কিতাব বিভাগ"])
+                .map((d) => `<a href="#/departments">${esc(d)}</a>`).join("")}
+            <a href="#/files">প্রয়োজনীয় ফাইল</a>${isSchool() ? "" : `<a href="#/donate">দান করুন</a>`}
           </div>
           <div class="foot-col"><h3>যোগাযোগ</h3>
             ${s.address ? `<p>${esc(cleanText(s.address))}</p>` : ""}
@@ -269,13 +288,14 @@
   }
 
   function publicNav(active) {
-    const links = [["#/", "হোম"], ["#/about", "আমাদের সম্পর্কে"], ["#/departments", "বিভাগসমূহ"],
+    const links = [["#/", "হোম"], ["#/about", "আমাদের সম্পর্কে"],
+      ["#/departments", isSchool() ? "শ্রেণিসমূহ" : "বিভাগসমূহ"],
       ["#/admission", "ভর্তি"], ["#/notices", "নোটিশ বোর্ড"], ["#/academic", "একাডেমিক"],
       ["#/files", "ফাইল"], ["#/gallery", "গ্যালারি"], ["#/donate", "দান"],
       ["#/contact", "যোগাযোগ"]];
     const shown = links.filter(([h]) =>
       (h !== "#/files" || moduleOn("files")) && (h !== "#/gallery" || moduleOn("gallery")) &&
-      (h !== "#/notices" || moduleOn("notices")));
+      (h !== "#/notices" || moduleOn("notices")) && (h !== "#/donate" || !isSchool()));
     return `<nav class="site-nav"><div class="wrap nav-bar">
       <div class="nav-in" id="nav-links">${shown
         .map(([h, t]) => `<a href="${h}" class="${h === active ? "active" : ""}">${t}</a>`).join("")}</div>
@@ -961,16 +981,244 @@
       </div></section>
       ${tplContactRows(s, "tpl5")}`, publicNav("#/"));
   }
+  // ---------- স্কুল টেমপ্লেট ২–৫: হোমপেজ ----------
+  // সাজ স্কুল প্রিভিউগুলোর মতো, তথ্য আসল ডেটা থেকে। ছবি শুধু আসল
+  // গ্যালারি থেকে (মাদ্রাসার নমুনা ছবি নয়); ছবি না থাকলে ছবি ছাড়া সাজ।
+  // নমুনা নাম/সংখ্যা নেই; যে অংশের ডেটা নেই সেটা দেখানো হয় না।
+  function schoolHomeData() {
+    const s = settings();
+    const photos = ((site && site.gallery) || [])
+      .filter((g) => g.photo_data && !String(g.photo_data).startsWith("data:image/svg"))
+      .map((g) => ({ src: g.photo_data, caption: cleanText(g.caption) }));
+    const classes = (site && site.classes) || [];
+    const teachers = ((site && site.teachers) || []).filter((t) => t && t.name);
+    const deps = (s.departments || "").split("\n").map((x) => x.trim()).filter(Boolean);
+    const principal = teachers.find((t) =>
+      /প্রধান শিক্ষক|অধ্যক্ষ|head/i.test(String(t.designation || ""))) || null;
+    return {
+      s, photos, classes, teachers, deps, principal,
+      notices: (site && site.notices) || [],
+      stats: [[classes.length, "শ্রেণি"], [teachers.length, "শিক্ষক"],
+        [deps.length, "বিভাগ"]].filter(([n]) => n > 0),
+      principalName: cleanText(s.principal_name || (principal && principal.name) || ""),
+      principalText: cleanText(s.principal_message || ""),
+    };
+  }
+  function schAlerts() {
+    return `${!API.configured() ? `<div class="wrap">${alertBox("info", "ব্যাকএন্ড এখনো সংযোগ করা হয়নি। README দেখে Supabase সেটআপ করে config.js-এ তথ্য বসান।")}</div>` : ""}
+      ${site && site.active === false ? `<div class="wrap">${alertBox("error", "এই প্রতিষ্ঠানের সাইট এখন বন্ধ আছে।")}</div>` : ""}`;
+  }
+  function schNoticeRow(n, p) {
+    const dt = new Date(n.notice_date || n.created_at || Date.now());
+    return `<article class="${p}-notice">
+      <div class="${p}-date"><strong>${bnDigits(dt.getDate())}</strong><span>${esc(MONTH_BN[dt.getMonth()] || "")}</span></div>
+      <div><h3>${esc(n.title)}</h3>
+      ${n.body ? `<p>${esc(cleanText(n.body)).slice(0, 140)}</p>` : ""}
+      <span class="${p}-cat">${esc(noticeCategory(n))}</span></div></article>`;
+  }
+  function schClasses(d, p, mode) {
+    if (!d.classes.length && !d.deps.length) return "";
+    const items = d.classes.length
+      ? d.classes.map((c) => [c.name + (c.section ? " (" + c.section + ")" : ""),
+          "অভিজ্ঞ শিক্ষকের তত্ত্বাবধানে পাঠদান করা হয়।"])
+      : d.deps.map((x) => [x, "অভিজ্ঞ শিক্ষকের তত্ত্বাবধানে পাঠদান করা হয়।"]);
+    const head = `<div class="${p}-sec-head"><h2>${d.classes.length ? "শ্রেণিসমূহ" : "বিভাগসমূহ"}</h2><a href="#/departments">বিস্তারিত →</a></div>`;
+    if (mode === "cards") return `<section class="${p}-sec ${p}-band"><div class="wrap">${head}
+      <div class="${p}-cards">${items.map(([t, x]) => `<div class="${p}-card">
+        <span class="${p}-card-ic">${ICON.book}</span><h3>${esc(t)}</h3><p>${esc(x)}</p>
+        <a href="#/admission">ভর্তি আবেদন →</a></div>`).join("")}</div></div></section>`;
+    return `<section class="${p}-sec"><div class="wrap">${head}
+      <div class="${p}-list">${items.map(([t, x]) => `<div class="${p}-row">
+        <span class="${p}-row-ic">${ICON.book}</span>
+        <div><h3>${esc(t)}</h3><p>${esc(x)}</p></div></div>`).join("")}</div></div></section>`;
+  }
+  function schTeachers(d, p, mode) {
+    if (!d.teachers.length) return "";
+    const head = `<div class="${p}-sec-head"><h2>শিক্ষকবৃন্দ</h2></div>`;
+    if (mode === "grid") return `<section class="${p}-sec"><div class="wrap">${head}
+      <div class="${p}-teachers">${d.teachers.slice(0, 8).map((t) => `
+        <div class="${p}-teacher"><span class="${p}-ava" aria-hidden="true">${esc(String(t.name).trim().charAt(0))}</span>
+        <h3>${esc(t.name)}</h3>${t.designation ? `<p>${esc(t.designation)}</p>` : ""}</div>`).join("")}</div></div></section>`;
+    return `<section class="${p}-sec ${p}-band"><div class="wrap">${head}
+      <div class="${p}-teachers">${d.teachers.slice(0, 8).map((t) => `
+        <div class="${p}-teacher"><span class="${p}-ava" aria-hidden="true">${esc(String(t.name).trim().charAt(0))}</span>
+        <div><h3>${esc(t.name)}</h3>${t.designation ? `<p>${esc(t.designation)}</p>` : ""}</div></div>`).join("")}</div></div></section>`;
+  }
+  function schGallery(d, p, mode) {
+    if (!moduleOn("gallery") || d.photos.length < 2) return "";
+    return `<section class="${p}-sec ${mode === "scroll" ? "" : p + "-band"}"><div class="wrap">
+      <div class="${p}-sec-head"><h2>ছবির গ্যালারি</h2><a href="#/gallery">সব ছবি →</a></div>
+      <div class="${p}-gallery">${d.photos.slice(0, mode === "scroll" ? 8 : 4).map((ph) => `
+        <figure><img src="${esc(ph.src)}" alt="${esc(ph.caption || "")}" loading="lazy">
+        ${ph.caption ? `<figcaption>${esc(ph.caption)}</figcaption>` : ""}</figure>`).join("")}</div>
+    </div></section>`;
+  }
+  function schPrincipal(d, p) {
+    if (!d.principalName && !d.principalText) return "";
+    return `<section class="${p}-sec"><div class="wrap ${p}-principal">
+      <span class="${p}-ava ${p}-ava-lg" aria-hidden="true">${esc((d.principalName || "প").charAt(0))}</span>
+      <div><div class="${p}-sec-head"><h2>প্রধান শিক্ষকের বাণী</h2></div>
+      ${d.principalText ? `<p>${esc(d.principalText)}</p>` : ""}
+      ${d.principalName ? `<h3>${esc(d.principalName)}</h3><p class="${p}-muted">প্রধান শিক্ষক</p>` : ""}
+      </div></div></section>`;
+  }
+  function schCta(d, p) {
+    return `<section class="${p}-cta"><div class="wrap ${p}-cta-in">
+      <div><h2>ভর্তি চলছে</h2>
+      <p>${esc(cleanText(d.s.admission_info) || "অনলাইনে ভর্তি আবেদন করুন, অফিস থেকে যোগাযোগ করা হবে।").slice(0, 160)}</p></div>
+      <span class="${p}-btns"><a class="btn ${p}-btn-accent" href="#/admission">ভর্তি আবেদন করুন</a>
+      <a class="btn ${p}-btn-ghost" href="#/guardian-login">অভিভাবক অ্যাকাউন্ট</a></span>
+    </div></section>${tplContactRows(d.s, p)}`;
+  }
+  function schHeroBtns(p) {
+    return `<div class="${p}-btns">
+      <a class="btn ${p}-btn-accent" href="#/admission">ভর্তি আবেদন করুন</a>
+      <a class="btn ${p}-btn-ghost" href="#/guardian-login">অভিভাবক অ্যাকাউন্ট</a></div>`;
+  }
+  // টেমপ্লেট ২: নবজীবন ধাঁচ (ক্লাসিক নীল, বড় হিরো, কার্ড)
+  function pageHomeSchool2() {
+    const d = schoolHomeData(), s = d.s, p = "sch2";
+    shell(`${schAlerts()}
+      <section class="sch2-hero ${d.photos.length ? "" : "sch2-hero-plain"}">
+        ${d.photos.length ? `<img src="${esc(d.photos[0].src)}" alt="${esc(d.photos[0].caption || s.name || "")}">
+        <div class="sch2-hero-shade"></div>` : ""}
+        <div class="wrap sch2-hero-in">
+          <h1>${esc(s.slogan || s.name || "শিক্ষায় গড়ি আগামীর প্রজন্ম")}</h1>
+          <p>${esc(cleanText(s.about) || "মানসম্মত শিক্ষা ও সুন্দর চরিত্র গঠনই আমাদের অঙ্গীকার।").slice(0, 220)}</p>
+          ${schHeroBtns(p)}
+        </div></section>
+      ${d.stats.length ? `<section class="sch2-sec"><div class="wrap">
+        <div class="sch2-stats">${d.stats.map(([n, l]) =>
+          `<div><strong>${bnDigits(n)}</strong><span>${l}</span></div>`).join("")}</div></div></section>` : ""}
+      ${moduleOn("notices") && d.notices.length ? `<section class="sch2-sec sch2-band"><div class="wrap">
+        <div class="sch2-sec-head"><h2>নোটিশ বোর্ড</h2><a href="#/notices">সব নোটিশ →</a></div>
+        <div class="sch2-notices">${d.notices.slice(0, 4).map((n) => schNoticeRow(n, p)).join("")}</div>
+      </div></section>` : ""}
+      ${schClasses(d, p, "cards")}
+      ${schPrincipal(d, p)}
+      <section class="sch2-sec"><div class="wrap sch2-about">
+        ${d.photos.length > 1 ? `<img src="${esc(d.photos[1].src)}" alt="${esc(d.photos[1].caption || s.name || "")}" loading="lazy">` : ""}
+        <div><div class="sch2-sec-head"><h2>${esc(s.name || "আমাদের সম্পর্কে")}</h2></div>
+        <p>${esc(cleanText(s.about) || "আমাদের বিদ্যালয়ে আপনাকে স্বাগতম।")}</p>
+        <a class="btn sch2-btn-main" href="#/about">আরও পড়ুন</a></div>
+      </div></section>
+      ${schTeachers(d, p, "grid")}
+      ${schGallery(d, p, "grid")}
+      ${schCta(d, p)}`, publicNav("#/"));
+  }
+  // টেমপ্লেট ৩: সবুজ ছায়া ধাঁচ (মাঝখানে নাম, সবুজ-ক্রিম, সারি-তালিকা)
+  function pageHomeSchool3() {
+    const d = schoolHomeData(), s = d.s, p = "sch3";
+    shell(`${schAlerts()}
+      <section class="sch3-hero"><div class="wrap sch3-hero-in">
+        <div class="sch3-hero-text">
+          <h1>${esc(s.slogan || s.name || "সবুজ ছায়ায় শিক্ষার আলো")}</h1>
+          <p>${esc(cleanText(s.about) || "মানসম্মত শিক্ষা ও সুন্দর চরিত্র গঠনই আমাদের অঙ্গীকার।").slice(0, 220)}</p>
+          ${schHeroBtns(p)}
+          ${d.stats.length ? `<div class="sch3-stats">${d.stats.map(([n, l]) =>
+            `<div><strong>${bnDigits(n)}</strong><span>${l}</span></div>`).join("")}</div>` : ""}
+        </div>
+        ${d.photos.length ? `<figure class="sch3-hero-photo">
+          <img src="${esc(d.photos[0].src)}" alt="${esc(d.photos[0].caption || s.name || "")}">
+          ${d.photos[0].caption ? `<figcaption>${esc(d.photos[0].caption)}</figcaption>` : ""}</figure>` : ""}
+      </div></section>
+      ${schPrincipal(d, p)}
+      <section class="sch3-sec sch3-band"><div class="wrap sch3-two">
+        ${moduleOn("notices") && d.notices.length ? `<div>
+          <div class="sch3-sec-head"><h2>নোটিশ বোর্ড</h2><a href="#/notices">সব নোটিশ →</a></div>
+          <div class="sch3-notices">${d.notices.slice(0, 4).map((n) => schNoticeRow(n, p)).join("")}</div></div>` : ""}
+        <div><div class="sch3-sec-head"><h2>আমাদের সম্পর্কে</h2><a href="#/about">আরও পড়ুন →</a></div>
+          <p class="sch3-muted">${esc(cleanText(s.about) || "আমাদের বিদ্যালয়ে আপনাকে স্বাগতম।")}</p></div>
+      </div></section>
+      ${schClasses(d, p, "list")}
+      ${schTeachers(d, p, "list")}
+      ${schGallery(d, p, "grid")}
+      ${schCta(d, p)}`, publicNav("#/"));
+  }
+  // টেমপ্লেট ৪: বিদ্যানিকেতন ধাঁচ (টিল, ডান সাইডবারে নোটিশ)
+  function pageHomeSchool4() {
+    const d = schoolHomeData(), s = d.s, p = "sch4";
+    shell(`${schAlerts()}
+      <section class="sch4-sec"><div class="wrap sch4-layout">
+        <div class="sch4-main">
+          ${d.photos.length ? `<figure class="sch4-hero-photo">
+            <img src="${esc(d.photos[0].src)}" alt="${esc(d.photos[0].caption || s.name || "")}">
+            ${d.photos[0].caption ? `<figcaption>${esc(d.photos[0].caption)}</figcaption>` : ""}</figure>` : ""}
+          <h1 class="sch4-title">${esc(s.slogan || s.name || "জ্ঞানই শক্তি, শিক্ষাই মুক্তি")}</h1>
+          <p class="sch4-muted">${esc(cleanText(s.about) || "মানসম্মত শিক্ষা ও সুন্দর চরিত্র গঠনই আমাদের অঙ্গীকার।").slice(0, 260)}</p>
+          ${schHeroBtns(p)}
+          ${d.stats.length ? `<div class="sch4-stats">${d.stats.map(([n, l]) =>
+            `<div><strong>${bnDigits(n)}</strong><span>${l}</span></div>`).join("")}</div>` : ""}
+          ${schClasses(d, p, "cards")}
+          ${schTeachers(d, p, "grid")}
+          ${schGallery(d, p, "grid")}
+        </div>
+        <aside class="sch4-side">
+          ${moduleOn("notices") && d.notices.length ? `<div class="sch4-box">
+            <div class="sch4-sec-head"><h2>নোটিশ বোর্ড</h2><a href="#/notices">সব →</a></div>
+            ${d.notices.slice(0, 4).map((n) => schNoticeRow(n, p)).join("")}</div>` : ""}
+          ${(d.principalName || d.principalText) ? `<div class="sch4-box">
+            <div class="sch4-sec-head"><h2>প্রধান শিক্ষকের বাণী</h2></div>
+            ${d.principalText ? `<p>${esc(d.principalText)}</p>` : ""}
+            ${d.principalName ? `<h3>${esc(d.principalName)}</h3><p class="sch4-muted">প্রধান শিক্ষক</p>` : ""}</div>` : ""}
+          <div class="sch4-box"><div class="sch4-sec-head"><h2>গুরুত্বপূর্ণ লিংক</h2></div>
+            <a class="sch4-link" href="#/admission">অনলাইন ভর্তি আবেদন</a>
+            <a class="sch4-link" href="#/guardian-login">অভিভাবক অ্যাকাউন্ট</a>
+            <a class="sch4-link" href="#/academic">একাডেমিক তথ্য</a>
+            <a class="sch4-link" href="#/files">প্রয়োজনীয় ফাইল</a>
+            <a class="sch4-link" href="#/contact">যোগাযোগ</a></div>
+          ${(s.address || s.phone || s.email) ? `<div class="sch4-box">
+            <div class="sch4-sec-head"><h2>যোগাযোগ</h2></div>
+            ${s.address ? `<p><span class="sch4-c-ic">${ICON.pin}</span>${esc(cleanText(s.address))}</p>` : ""}
+            ${s.phone ? `<p><span class="sch4-c-ic">${ICON.phone}</span><a href="tel:${esc(String(s.phone).replace(/[^0-9+]/g, ""))}">${esc(s.phone)}</a></p>` : ""}
+            ${s.email ? `<p><span class="sch4-c-ic">${ICON.mail}</span><a href="mailto:${esc(s.email)}">${esc(s.email)}</a></p>` : ""}
+          </div>` : ""}
+        </aside>
+      </div></section>
+      ${schCta(d, p)}`, publicNav("#/"));
+  }
+  // টেমপ্লেট ৫: আলোকবর্তিকা ধাঁচ (ইন্ডিগো মিনিমাল, সরু কলাম)
+  function pageHomeSchool5() {
+    const d = schoolHomeData(), s = d.s, p = "sch5";
+    shell(`${schAlerts()}
+      <section class="sch5-hero"><div class="wrap">
+        <h1>${esc(s.slogan || s.name || "আলোর পথে এগিয়ে চলা")}</h1>
+        <p>${esc(cleanText(s.about) || "মানসম্মত শিক্ষা ও সুন্দর চরিত্র গঠনই আমাদের অঙ্গীকার।").slice(0, 220)}</p>
+        ${schHeroBtns(p)}
+        ${d.photos.length ? `<figure class="sch5-hero-photo">
+          <img src="${esc(d.photos[0].src)}" alt="${esc(d.photos[0].caption || s.name || "")}">
+          ${d.photos[0].caption ? `<figcaption>${esc(d.photos[0].caption)}</figcaption>` : ""}</figure>` : ""}
+      </div></section>
+      ${d.stats.length ? `<section class="sch5-statsbar"><div class="wrap sch5-stats">
+        ${d.stats.map(([n, l]) => `<div><strong>${bnDigits(n)}</strong><span>${l}</span></div>`).join("")}
+      </div></section>` : ""}
+      ${moduleOn("notices") && d.notices.length ? `<section class="sch5-sec"><div class="wrap">
+        <div class="sch5-sec-head"><h2>নোটিশ বোর্ড</h2><a href="#/notices">সব নোটিশ →</a></div>
+        <div class="sch5-notices">${d.notices.slice(0, 4).map((n) => schNoticeRow(n, p)).join("")}</div>
+      </div></section>` : ""}
+      ${schClasses(d, p, "list")}
+      ${schPrincipal(d, p)}
+      ${schTeachers(d, p, "list")}
+      ${schGallery(d, p, "scroll")}
+      ${schCta(d, p)}`, publicNav("#/"));
+  }
   function pageHome() {
+    if (siteTemplate() === "school-2") { pageHomeSchool2(); return; }
+    if (siteTemplate() === "school-3") { pageHomeSchool3(); return; }
+    if (siteTemplate() === "school-4") { pageHomeSchool4(); return; }
+    if (siteTemplate() === "school-5") { pageHomeSchool5(); return; }
     if (siteTemplate() === "madrasa-2") { pageHomeTpl2(); return; }
     if (siteTemplate() === "madrasa-3") { pageHomeTpl3(); return; }
     if (siteTemplate() === "madrasa-4") { pageHomeTpl4(); return; }
     if (siteTemplate() === "madrasa-5") { pageHomeTpl5(); return; }
     const s = settings();
-    const slides = sitePhotos().slice(0, 7);
+    const slides = (isSchool() ? schoolHomeData().photos : sitePhotos()).slice(0, 7);
     const classes = (site && site.classes) || [];
     const deps = (s.departments || "").split("\n").map((x) => x.trim()).filter(Boolean);
-    const depList = deps.length ? deps : ["নূরানী বিভাগ", "নাজেরা বিভাগ", "হিফজ বিভাগ", "কিতাব বিভাগ"];
+    const school = isSchool();
+    const depList = school
+      ? (deps.length ? deps : classes.map((c) => c.name + (c.section ? " (" + c.section + ")" : "")))
+      : (deps.length ? deps : ["নূরানী বিভাগ", "নাজেরা বিভাগ", "হিফজ বিভাগ", "কিতাব বিভাগ"]);
     const depDesc = {
       "নূরানী": "কায়দা, আমপারা ও প্রাথমিক দ্বীনি শিক্ষার ভিত্তি।",
       "নাজেরা": "শুদ্ধ উচ্চারণে দেখে দেখে কুরআন তিলাওয়াত।",
@@ -979,25 +1227,25 @@
     };
     shell(`
       ${!API.configured() ? `<div class="wrap">${alertBox("info", "ব্যাকএন্ড এখনো সংযোগ করা হয়নি। README দেখে Supabase সেটআপ করে config.js-এ তথ্য বসান।")}</div>` : ""}
-      ${site && site.active === false ? `<div class="wrap">${alertBox("error", "এই মাদ্রাসার সাইট এখন বন্ধ আছে।")}</div>` : ""}
+      ${site && site.active === false ? `<div class="wrap">${alertBox("error", school ? "এই প্রতিষ্ঠানের সাইট এখন বন্ধ আছে।" : "এই মাদ্রাসার সাইট এখন বন্ধ আছে।")}</div>` : ""}
       <section class="hero3">
         <div class="wrap hero3-in">
           <div class="hero3-text">
-            <p class="hero-kicker3">আসসালামু আলাইকুম ওয়া রাহমাতুল্লাহ</p>
-            <h1>${esc(s.name || "মাদ্রাসা")}</h1>
-            <p class="hero3-slogan">${esc(s.slogan || "ইলম ও আমলের সমন্বয়ে আলোকিত প্রজন্ম গড়ি")}</p>
-            <p class="hero3-sub">${esc(cleanText(s.about) || "কুরআন-সুন্নাহর আলোকে দ্বীনি শিক্ষার পাশাপাশি সুন্দর চরিত্র গঠনই আমাদের অঙ্গীকার।").slice(0, 220)}</p>
+            <p class="hero-kicker3">${school ? "আমাদের বিদ্যালয়ে স্বাগতম" : "আসসালামু আলাইকুম ওয়া রাহমাতুল্লাহ"}</p>
+            <h1>${esc(s.name || (school ? "বিদ্যালয়" : "মাদ্রাসা"))}</h1>
+            <p class="hero3-slogan">${esc(s.slogan || (school ? "শিক্ষায় গড়ি আগামীর প্রজন্ম" : "ইলম ও আমলের সমন্বয়ে আলোকিত প্রজন্ম গড়ি"))}</p>
+            <p class="hero3-sub">${esc(cleanText(s.about) || (school ? "মানসম্মত শিক্ষা ও সুন্দর চরিত্র গঠনই আমাদের অঙ্গীকার।" : "কুরআন-সুন্নাহর আলোকে দ্বীনি শিক্ষার পাশাপাশি সুন্দর চরিত্র গঠনই আমাদের অঙ্গীকার।")).slice(0, 220)}</p>
             <div class="hero3-btns">
               <a class="btn btn-orange hero3-cta" href="#/admission">ভর্তি আবেদন করুন</a>
               <a class="btn btn-outline" href="#/about">আমাদের সম্পর্কে</a>
             </div>
             <ul class="hero3-points">
-              <li>${ICON.check}<span>নূরানী থেকে কিতাব বিভাগ</span></li>
+              <li>${ICON.check}<span>${school ? "শ্রেণিভিত্তিক পাঠদান" : "নূরানী থেকে কিতাব বিভাগ"}</span></li>
               <li>${ICON.check}<span>অনলাইনে ভর্তি আবেদন</span></li>
               <li>${ICON.check}<span>অভিভাবকের জন্য অ্যাকাউন্ট</span></li>
             </ul>
           </div>
-          <div class="hero3-photo">
+          ${slides.length ? `<div class="hero3-photo">
             <div class="hero-arch">
               ${slides.map((p, i) => `<div class="hero-arch-slide ${i === 0 ? "on" : ""}">
                 <img src="${esc(p.src)}" alt="${esc(p.caption || "")}" ${i ? 'loading="lazy"' : ""}>
@@ -1006,7 +1254,7 @@
             </div>
             ${slides.length > 1 ? `<div class="hero-dots3">${slides.map((_, i) =>
               `<button type="button" data-slide="${i}" class="${i === 0 ? "on" : ""}" aria-label="ছবি ${bnDigits(i + 1)}"></button>`).join("")}</div>` : ""}
-          </div>
+          </div>` : ""}
         </div>
       </section>
       ${moduleOn("notices") ? `<section class="home-sec notice-sec"><div class="wrap">
@@ -1014,8 +1262,8 @@
         ${noticeBoard((site && site.notices) || [], 6)}
         <div class="btn-row" style="justify-content:center"><a class="btn btn-deep" href="#/notices">সব নোটিশ দেখুন</a></div>
       </div></section>` : ""}
-      <section class="home-sec band"><div class="wrap">
-        ${secHead("বিভাগসমূহ", "যেখানে পড়াশোনা চলে", "প্রতিটি বিভাগে অভিজ্ঞ শিক্ষকের তত্ত্বাবধানে পাঠদান করা হয়।")}
+      ${depList.length ? `<section class="home-sec band"><div class="wrap">
+        ${secHead(school ? "শ্রেণিসমূহ" : "বিভাগসমূহ", "যেখানে পড়াশোনা চলে", school ? "প্রতিটি শ্রেণিতে অভিজ্ঞ শিক্ষকের তত্ত্বাবধানে পাঠদান করা হয়।" : "প্রতিটি বিভাগে অভিজ্ঞ শিক্ষকের তত্ত্বাবধানে পাঠদান করা হয়।")}
         <div class="dept-grid home-depts">${depList.map((d) => {
           const key = Object.keys(depDesc).find((k) => d.includes(k));
           const own = classes.filter((c) => d.includes(c.name.replace(/ বিভাগ$/, "")));
@@ -1027,8 +1275,8 @@
               `<span class="class-chip">${esc(c.name)}${c.section ? " (" + esc(c.section) + ")" : ""}</span>`).join("")}</div>` : ""}
             <a href="#/admission">ভর্তি আবেদন →</a></div>`; }).join("")}
         </div>
-      </div></section>
-      <section class="home-sec"><div class="wrap">
+      </div></section>` : ""}
+      ${school ? "" : `<section class="home-sec"><div class="wrap">
         ${secHead("আমাদের অঙ্গীকার", "যে তিনটি ভিত্তির ওপর আমাদের পথচলা")}
         <div class="goal-grid">
           ${[["শিক্ষা", "কুরআন-সুন্নাহর আলোকে মানসম্মত দ্বীনি শিক্ষা পৌঁছে দেওয়া।", '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M12 5.2C10.6 3.9 8.6 3.2 5.8 3.2c-.7 0-1.4.1-2 .2v15.4c.6-.1 1.3-.2 2-.2 2.8 0 4.8.7 6.2 2 1.4-1.3 3.4-2 6.2-2 .7 0 1.4.1 2 .2V3.4c-.6-.1-1.3-.2-2-.2-2.8 0-4.8.7-6.2 2zm0 13.1c-1.2-1-3-1.6-5.2-1.6-.3 0-.6 0-.9.1V5.4c.3 0 .6-.1.9-.1 2.2 0 4 .6 5.2 1.6v11.4zm6.1-1.6c-2.2 0-4 .6-5.2 1.6V6.9c1.2-1 3-1.6 5.2-1.6.3 0 .6 0 .9.1v11.4c-.3-.1-.6-.1-.9-.1z"/></svg>'],
@@ -1062,19 +1310,19 @@
               <button class="article-link" type="button" data-article="${i}">দেখুন →</button></div>
           </article>`).join("")}
         </div>
-      </div></section>
+      </div></section>`}
       <section class="home-sec band-soft"><div class="wrap about-cols">
-        <div class="about-photo-wrap">
-          <img class="about-photo" src="img/building.webp" alt="মাদ্রাসা ভবন">
+        ${slides.length ? `<div class="about-photo-wrap">
+          <img class="about-photo" src="${esc(school ? slides[0].src : "img/building.webp")}" alt="${esc(school ? (slides[0].caption || s.name || "") : "মাদ্রাসা ভবন")}">
           <div class="about-badge">${esc(s.name || "")}</div>
-        </div>
+        </div>` : ""}
         <div class="about-text">
           ${secHead("আমাদের সম্পর্কে", s.name || "আমাদের সম্পর্কে")}
-          <p>${esc(cleanText(s.about) || "আমাদের মাদ্রাসায় আপনাকে স্বাগতম।")}</p>
+          <p>${esc(cleanText(s.about) || (school ? "আমাদের বিদ্যালয়ে আপনাকে স্বাগতম।" : "আমাদের মাদ্রাসায় আপনাকে স্বাগতম।"))}</p>
           <a class="btn btn-deep" href="#/about">আরও পড়ুন →</a>
         </div>
       </div></section>
-      ${moduleOn("gallery") ? `<section class="home-sec"><div class="wrap">
+      ${moduleOn("gallery") && slides.length ? `<section class="home-sec"><div class="wrap">
         ${secHead("ছবি গ্যালারি", "আমাদের আঙিনার ঝলক")}
         <div class="home-gallery">${slides.slice(0, 4).map((p) => `
           <figure><img src="${esc(p.src)}" alt="${esc(p.caption || "")}" loading="lazy">
@@ -1121,37 +1369,48 @@
   function pageAbout() {
     const s = settings();
     const deps = (s.departments || "").split("\n").map((x) => x.trim()).filter(Boolean);
+    const school = isSchool();
+    const classNames = school && !deps.length
+      ? ((site && site.classes) || []).map((c) => c.name + (c.section ? " (" + c.section + ")" : "")) : deps;
     pageWrap("আমাদের সম্পর্কে", s.name || "আমাদের সম্পর্কে", `
       <div class="card page-card"><p>${esc(cleanText(s.about))}</p>
       ${s.slogan ? `<p><strong>${esc(s.slogan)}</strong></p>` : ""}
       <p><strong>ঠিকানা:</strong> ${esc(cleanText(s.address) || "—")}</p></div>
-      <div class="card page-card"><h2>বিভাগসমূহ</h2>
-      ${deps.length ? `<ul>${deps.map((d) => `<li>${esc(d)}</li>`).join("")}</ul>` : `<p class="muted">তথ্য শীঘ্রই দেওয়া হবে।</p>`}
-      <div class="btn-row"><a class="btn btn-deep" href="#/departments">বিভাগসমূহ দেখুন</a>
+      <div class="card page-card"><h2>${school ? "শ্রেণিসমূহ" : "বিভাগসমূহ"}</h2>
+      ${classNames.length ? `<ul>${classNames.map((d) => `<li>${esc(d)}</li>`).join("")}</ul>` : `<p class="muted">তথ্য শীঘ্রই দেওয়া হবে।</p>`}
+      <div class="btn-row"><a class="btn btn-deep" href="#/departments">${school ? "শ্রেণিসমূহ" : "বিভাগসমূহ"} দেখুন</a>
       <a class="btn btn-orange" href="#/admission">ভর্তি আবেদন</a></div></div>`, "#/about");
   }
   function pageDepartments() {
     const s = settings();
     const classes = (site && site.classes) || [];
     const deps = (s.departments || "").split("\n").map((x) => x.trim()).filter(Boolean);
-    pageWrap("বিভাগসমূহ", "আমাদের বিভাগসমূহ", `
-      <div class="dept-grid">${(deps.length ? deps : ["নূরানী বিভাগ", "নাজেরা বিভাগ", "হিফজ বিভাগ", "কিতাব বিভাগ"])
+    const school = isSchool();
+    const list = school
+      ? (deps.length ? deps : classes.map((c) => c.name + (c.section ? " (" + c.section + ")" : "")))
+      : (deps.length ? deps : ["নূরানী বিভাগ", "নাজেরা বিভাগ", "হিফজ বিভাগ", "কিতাব বিভাগ"]);
+    pageWrap(school ? "শ্রেণিসমূহ" : "বিভাগসমূহ", school ? "আমাদের শ্রেণিসমূহ" : "আমাদের বিভাগসমূহ", `
+      ${list.length ? `<div class="dept-grid">${list
         .map((d) => `<div class="dept-card"><h3>${esc(d)}</h3>
           <p class="muted">${classes.filter((c) => d.includes(c.name.replace(/ বিভাগ$/, ""))).length
             ? classes.filter((c) => d.includes(c.name.replace(/ বিভাগ$/, "")))
                 .map((c) => esc(c.name) + (c.section ? " (" + esc(c.section) + ")" : "")).join(", ")
             : "ভর্তি চলছে"}</p>
-          <a href="#/admission">ভর্তি আবেদন →</a></div>`).join("")}</div>
-      ${classes.length ? `<div class="card page-card"><h2>জামাতসমূহ</h2>
+          <a href="#/admission">ভর্তি আবেদন →</a></div>`).join("")}</div>`
+      : `<div class="card page-card"><p class="muted">তথ্য শীঘ্রই দেওয়া হবে।</p></div>`}
+      ${classes.length ? `<div class="card page-card"><h2>${school ? "শ্রেণিসমূহ" : "জামাতসমূহ"}</h2>
         <div class="class-chips">${classes.map((c) =>
           `<span class="class-chip">${esc(c.name)}${c.section ? " (" + esc(c.section) + ")" : ""}</span>`).join("")}</div></div>` : ""}`,
-      "#/departments", "প্রতিটি বিভাগে অভিজ্ঞ শিক্ষকের তত্ত্বাবধানে পাঠদান করা হয়।");
+      "#/departments", school ? "প্রতিটি শ্রেণিতে অভিজ্ঞ শিক্ষকের তত্ত্বাবধানে পাঠদান করা হয়।" : "প্রতিটি বিভাগে অভিজ্ঞ শিক্ষকের তত্ত্বাবধানে পাঠদান করা হয়।");
   }
   function pageAcademic() {
     const s = settings();
     const classes = (site && site.classes) || [];
     const deps = (s.departments || "").split("\n").map((x) => x.trim()).filter(Boolean);
-    const depList = deps.length ? deps : ["নূরানী বিভাগ", "নাজেরা বিভাগ", "হিফজ বিভাগ", "কিতাব বিভাগ"];
+    const school = isSchool();
+    const depList = school
+      ? (deps.length ? deps : classes.map((c) => c.name + (c.section ? " (" + c.section + ")" : "")))
+      : (deps.length ? deps : ["নূরানী বিভাগ", "নাজেরা বিভাগ", "হিফজ বিভাগ", "কিতাব বিভাগ"]);
     const depDesc = {
       "নূরানী": "কায়দা, আমপারা ও প্রাথমিক দ্বীনি শিক্ষার ভিত্তি গড়ে ওঠে এখানে।",
       "নাজেরা": "শুদ্ধ উচ্চারণে দেখে দেখে কুরআন তিলাওয়াত শেখানো হয়।",
@@ -1174,16 +1433,17 @@
           ${own.length ? `<div class="class-chips">${own.map((c) =>
             `<span class="class-chip">${esc(c.name)}${c.section ? " (" + esc(c.section) + ")" : ""}</span>`).join("")}</div>` : ""}
         </div>`; }).join("")}</div>
-      ${classes.length ? `<div class="card page-card"><h2>আমাদের জামাতসমূহ</h2>
+      ${classes.length ? `<div class="card page-card"><h2>${school ? "আমাদের শ্রেণিসমূহ" : "আমাদের জামাতসমূহ"}</h2>
         <div class="class-chips">${classes.map((c) =>
           `<span class="class-chip">${esc(c.name)}${c.section ? " (" + esc(c.section) + ")" : ""}</span>`).join("")}</div></div>` : ""}
       <div class="acad-cols">
         <div class="card page-card acad-panel">
-          <span class="acad-icon">${ICON.cal}</span><h2>দৈনিক রুটিন (নমুনা)</h2>
+          <span class="acad-icon">${ICON.cal}</span><h2>${school ? "সাপ্তাহিক রুটিন" : "দৈনিক রুটিন (নমুনা)"}</h2>
+          ${school ? `<p class="muted">প্রতিটি শ্রেণির নিজস্ব সাপ্তাহিক রুটিন অভিভাবক অ্যাকাউন্টে লগইন করে দেখা যায়।</p>` : `
           <div class="table-scroll"><table class="list routine-sample"><tbody>
             ${routine.map(([t, w]) => `<tr><td class="name-font">${t}</td><td>${w}</td></tr>`).join("")}
           </tbody></table></div>
-          <p class="muted">প্রতিটি জামাতের নিজস্ব সাপ্তাহিক রুটিন অভিভাবক অ্যাকাউন্টে লগইন করে দেখা যায়।</p>
+          <p class="muted">প্রতিটি জামাতের নিজস্ব সাপ্তাহিক রুটিন অভিভাবক অ্যাকাউন্টে লগইন করে দেখা যায়।</p>`}
           <div class="btn-row"><a class="btn btn-deep" href="#/guardian-login">অ্যাকাউন্টে লগইন করুন</a></div>
         </div>
         <div class="card page-card acad-panel">
@@ -1205,9 +1465,10 @@
         <div class="btn-row"><a class="btn btn-orange" href="#/admission">অনলাইনে আবেদন করুন</a>
         <a class="btn btn-deep" href="#/files">প্রয়োজনীয় কাগজপত্র ডাউনলোড</a></div>
       </div>`,
-      "#/academic", "বিভাগ, রুটিন ও পরীক্ষা — পড়াশোনার পুরো চিত্র এক জায়গায়।");
+      "#/academic", school ? "শ্রেণি, রুটিন ও পরীক্ষা — পড়াশোনার পুরো চিত্র এক জায়গায়।" : "বিভাগ, রুটিন ও পরীক্ষা — পড়াশোনার পুরো চিত্র এক জায়গায়।");
   }
   function pageDonate() {
+    if (isSchool()) { pageHome(); return; }
     const s = settings();
     shell(`<section class="home-sec page-sec"><div class="wrap">
       ${secHead("দান-সদকা", "দান করুন", "যাকাত, সদকা ও লিল্লাহ — প্রতিটি খাতের হিসাব আলাদাভাবে সংরক্ষণ করা হয়।")}
@@ -1225,7 +1486,7 @@
     const notices = (site && site.notices) || [];
     pageWrap("ঘোষণা", "নোটিশ বোর্ড",
       noticeBoard(notices),
-      "#/notices", "মাদ্রাসার সব গুরুত্বপূর্ণ ঘোষণা এখানে পিন করা থাকে।");
+      "#/notices", isSchool() ? "বিদ্যালয়ের সব গুরুত্বপূর্ণ ঘোষণা এখানে পিন করা থাকে।" : "মাদ্রাসার সব গুরুত্বপূর্ণ ঘোষণা এখানে পিন করা থাকে।");
   }
   async function loadCanvasFonts() {
     try { await document.fonts.load('700 64px Kalpurush'); await document.fonts.load('40px "Hind Siliguri"'); } catch (_) {}
@@ -1285,7 +1546,7 @@
     x.fillStyle = "#000000"; x.font = "700 40px Kalpurush, sans-serif";
     x.fillText("বিসমিল্লাহির রাহমানির রাহিম", 620, 128);
     x.fillStyle = "#000000"; x.font = "700 62px Kalpurush, sans-serif";
-    x.fillText(s.name || "মাদ্রাসা", 620, 208);
+    x.fillText(s.name || (isSchool() ? "বিদ্যালয়" : "মাদ্রাসা"), 620, 208);
     x.fillStyle = "#000000"; x.font = "34px 'Hind Siliguri', sans-serif";
     x.fillText(cleanText(s.address || "") + (s.phone ? "  ·  মোবাইল: " + s.phone : ""), 620, 262);
     // শিরোনাম ব্যান্ড
@@ -1293,7 +1554,7 @@
     x.fillStyle = "#000000"; x.font = "700 46px Kalpurush, sans-serif";
     x.fillText("ভর্তি আবেদন ফরম", 620, 354);
     x.fillStyle = "#000000"; x.font = "30px 'Hind Siliguri', sans-serif";
-    x.fillText("ফরমটি হাতে পূরণ করে প্রয়োজনীয় কাগজপত্রসহ মাদ্রাসা অফিসে জমা দিন।", 620, 428);
+    x.fillText(isSchool() ? "ফরমটি হাতে পূরণ করে প্রয়োজনীয় কাগজপত্রসহ বিদ্যালয় অফিসে জমা দিন।" : "ফরমটি হাতে পূরণ করে প্রয়োজনীয় কাগজপত্রসহ মাদ্রাসা অফিসে জমা দিন।", 620, 428);
     // ছবির ঘর
     x.strokeStyle = "#000000"; x.lineWidth = 2; x.setLineDash([8, 6]);
     x.strokeRect(972, 462, 180, 220); x.setLineDash([]);
@@ -1302,7 +1563,7 @@
     x.fillText("(পাসপোর্ট সাইজ)", 1062, 602);
     const fields = [
       "ছাত্রের নাম", "পিতার নাম", "মাতার নাম", "জন্ম তারিখ",
-      "যে জামাতে ভর্তি হতে চায়", "রক্তের গ্রুপ",
+      isSchool() ? "যে শ্রেণিতে ভর্তি হতে চায়" : "যে জামাতে ভর্তি হতে চায়", "রক্তের গ্রুপ",
       "পূর্বের মাদ্রাসা/স্কুলের নাম (যদি থাকে)", "স্থায়ী ঠিকানা",
       "বর্তমান ঠিকানা", "অভিভাবকের নাম", "অভিভাবকের মোবাইল নম্বর",
     ];
@@ -1319,7 +1580,7 @@
     });
     y += 6;
     x.fillStyle = "#000000"; x.font = "32px 'Hind Siliguri', sans-serif";
-    x.fillText("আমি অঙ্গীকার করছি, উপরের তথ্য সঠিক এবং মাদ্রাসার নিয়মকানুন মেনে চলব ইনশাআল্লাহ।", 96, y);
+    x.fillText(isSchool() ? "আমি অঙ্গীকার করছি, উপরের তথ্য সঠিক এবং বিদ্যালয়ের নিয়মকানুন মেনে চলব।" : "আমি অঙ্গীকার করছি, উপরের তথ্য সঠিক এবং মাদ্রাসার নিয়মকানুন মেনে চলব ইনশাআল্লাহ।", 96, y);
     y += 130;
     [["অভিভাবকের স্বাক্ষর", 96], ["ছাত্রের স্বাক্ষর", 500], ["তারিখ", 880]].forEach(([label, lx]) => {
       x.strokeStyle = "#000000"; x.beginPath(); x.moveTo(lx, y); x.lineTo(lx + 260, y); x.stroke();
@@ -1333,7 +1594,7 @@
     x.fillStyle = "#000000"; x.font = "700 32px Kalpurush, sans-serif";
     x.fillText("অফিসের জন্য (পূরণ করবেন না)", 110, y + 52);
     x.fillStyle = "#000000"; x.font = "30px 'Hind Siliguri', sans-serif";
-    x.fillText("আইডি নম্বর: ……………………    জামাত: ……………………    ভর্তির তারিখ: ……………………", 110, y + 112);
+    x.fillText("আইডি নম্বর: ……………………    " + (isSchool() ? "শ্রেণি" : "জামাত") + ": ……………………    ভর্তির তারিখ: ……………………", 110, y + 112);
     return cv;
   }
   // JPG ছবি ডাউনলোড (ভর্তি ফরম / কাগজপত্রের তালিকা)
@@ -1487,7 +1748,7 @@
           <div><label>ছাত্রের নাম *</label><input name="student_name" required></div>
           <div><label>পিতার নাম</label><input name="father_name"></div>
           <div><label>মাতার নাম</label><input name="mother_name"></div>
-          <div><label>জামাত / ক্লাস</label>
+          <div><label>${isSchool() ? "শ্রেণি" : "জামাত / ক্লাস"}</label>
             <select name="class_id"><option value="">— বেছে নিন —</option>
             ${classes.map((c) => `<option value="${c.id}">${esc(c.name)}${c.section ? " (" + esc(c.section) + ")" : ""}</option>`).join("")}
             </select></div>
