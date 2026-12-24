@@ -41,5 +41,23 @@
     return data;
   }
 
-  window.API = { rpc, configured, slug: cfg.MADRASA_SLUG || "" };
+  // ঠিকানা অনুযায়ী প্রতিষ্ঠান চেনা: ?site=slug থাকলে সেটা, না হলে
+  // পথের প্রথম অংশ slug হলে সেটা, কোনোটাই না থাকলে config-এর ডিফল্ট।
+  function detectSlug() {
+    try {
+      const q = new URLSearchParams(location.search).get("site");
+      if (q && /^[a-z0-9-]+$/i.test(q.trim())) return q.trim().toLowerCase();
+      const parts = location.pathname.split("/").filter(Boolean);
+      const reserved = ["index.html", "admin", "superadmin", "porichalona",
+        "school", "madrasa", "id-card", "api", "css", "js", "images",
+        "fonts", "img", "assets"];
+      if (parts.length && !reserved.includes(parts[0].toLowerCase()) &&
+          /^[a-z0-9]+(-[a-z0-9]+)*$/i.test(parts[0])) {
+        return parts[0].toLowerCase();
+      }
+    } catch (_) { /* ডিফল্টই থাকবে */ }
+    return cfg.MADRASA_SLUG || "";
+  }
+
+  window.API = { rpc, configured, slug: detectSlug() };
 })();

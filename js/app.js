@@ -21,13 +21,24 @@
   // ওয়েবসাইটের টেমপ্লেট (হোমপেজের সাজ) — সুপার অ্যাডমিন প্রতিটি মাদ্রাসার জন্য
   // বেছে দেন, বাছাই থাকে institution_settings.site_template-এ (step6/7/8.sql)।
   // ডিফল্ট টেমপ্লেট ১ (আগের সাজ); অজানা/খালি মান এলেও টেমপ্লেট ১-ই দেখাবে।
-  const SITE_TEMPLATES = [
+  const MADRASA_TEMPLATES = [
     { id: "madrasa-1", name: "মাদ্রাসা টেমপ্লেট ১ — জামিয়া ধাঁচ" },
     { id: "madrasa-2", name: "মাদ্রাসা টেমপ্লেট ২ — আল-নূর ধাঁচ" },
     { id: "madrasa-3", name: "মাদ্রাসা টেমপ্লেট ৩ — দারুল হিকমা ধাঁচ" },
     { id: "madrasa-4", name: "মাদ্রাসা টেমপ্লেট ৪ — ফালাহ ধাঁচ" },
     { id: "madrasa-5", name: "মাদ্রাসা টেমপ্লেট ৫ — রহমানিয়া ধাঁচ" },
   ];
+  const SCHOOL_TEMPLATES = [
+    { id: "school-1", name: "স্কুল টেমপ্লেট ১ — শহীদ স্মৃতি ধাঁচ" },
+    { id: "school-2", name: "স্কুল টেমপ্লেট ২ — নবজীবন ধাঁচ" },
+    { id: "school-3", name: "স্কুল টেমপ্লেট ৩ — সবুজ ছায়া ধাঁচ" },
+    { id: "school-4", name: "স্কুল টেমপ্লেট ৪ — বিদ্যানিকেতন ধাঁচ" },
+    { id: "school-5", name: "স্কুল টেমপ্লেট ৫ — আলোকবর্তিকা ধাঁচ" },
+  ];
+  const SITE_TEMPLATES = MADRASA_TEMPLATES.concat(SCHOOL_TEMPLATES);
+  function templatesFor(type) {
+    return type === "school" ? SCHOOL_TEMPLATES : MADRASA_TEMPLATES;
+  }
   function siteTemplate() {
     const t = settings().site_template;
     return SITE_TEMPLATES.some((x) => x.id === t) ? t : "madrasa-1";
@@ -4614,7 +4625,19 @@
   }
 
   // ---------- ID কার্ড প্রিভিউ (ছাত্র / ভর্তি আবেদন) ----------
-  function idCardModal(studentLike) {
+  async function idCardModal(studentLike) {
+    // আইডি কার্ড মডিউল বন্ধ থাকলে সার্ভার থেকেই আটকাবে
+    if (store.admin && store.admin.role !== "super_admin") {
+      try {
+        await API.rpc("admin_check_module",
+          { p_token: store.admin.token, p_key: "id_card" });
+      } catch (e) {
+        if (!/admin_check_module|schema cache|Could not find/i.test(e.message)) {
+          alert(e.message);
+          return;
+        }
+      }
+    }
     const s = settings();
     const back = document.createElement("div");
     back.className = "modal-back";
@@ -4651,89 +4674,438 @@
     ["routine", "রুটিন"], ["leave", "ছুটি"], ["library", "লাইব্রেরি"], ["bkash", "বিকাশ"],
     ["sms", "গেট SMS"], ["reports", "রিপোর্ট"], ["id_card", "আইডি কার্ড"],
     ["teachers", "শিক্ষক ও বেতন"]];
+  const CORE_MODULES = ["attendance", "fees", "notices", "teachers"];
+  const ROLE_NAMES = { super_admin: "সুপার অ্যাডমিন", muhtamim: "প্রতিষ্ঠান অ্যাডমিন",
+    accountant: "হিসাবরক্ষক", teacher: "শিক্ষক" };
+  const AUDIT_NAMES = { institution_create: "প্রতিষ্ঠান তৈরি",
+    institution_update: "প্রতিষ্ঠানের তথ্য বদল", template_set: "টেমপ্লেট বাছাই",
+    module_set: "মডিউল চালু/বন্ধ", admin_create: "অ্যাডমিন অ্যাকাউন্ট তৈরি",
+    super_admin_create: "সুপার অ্যাডমিন অ্যাকাউন্ট তৈরি",
+    admin_pin_reset: "PIN রিসেট", admin_set_active: "অ্যাকাউন্ট চালু/বন্ধ",
+    lead_mark_seen: "লিড দেখা হয়েছে চিহ্ন" };
+
+  // নাম থেকে slug সাজেশন (ইংরেজি অংশ থাকলে সেটা, নইলে ধরন অনুযায়ী)
+  function slugSuggest(name, type) {
+    const words = { "মাদ্রাসা": "madrasa", "স্কুল": "school", "উচ্চ": "uchcha",
+      "বিদ্যালয়": "bidyaloy", "মাধ্যমিক": "madhyamik", "জামিয়া": "jamia",
+      "দারুল": "darul", "উলুম": "ulum", "নূর": "nur", "আল": "al",
+      "ইসলামিয়া": "islamia", "হাফেজিয়া": "hafezia", "কওমি": "qawmi",
+      "একাডেমি": "academy", "ইনস্টিটিউট": "institute", "মডেল": "model" };
+    const parts = String(name || "").split(/[\s,।-]+/).filter(Boolean).map((w) => {
+      if (/^[a-z0-9]+$/i.test(w)) return w.toLowerCase();
+      return words[w] || "";
+    }).filter(Boolean);
+    return parts.length ? parts.join("-") : (type === "school" ? "school" : "madrasa");
+  }
+
+  function superDateTime(d) {
+    return d ? new Date(d).toLocaleString("bn-BD",
+      { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" }) : "";
+  }
+
   async function pageSuper() {
     if (!store.admin || store.admin.role !== "super_admin") { location.hash = "#/super-login"; return; }
     shell(`<div class="spinner">লোড হচ্ছে…</div>`, null, true);
+    const tok = store.admin.token;
+    const soft = async (fn) => { try { return { ok: true, data: await fn() }; }
+      catch (e) { return { ok: false, error: e }; } };
     try {
-      const list = await API.rpc("super_list_madrasas", { p_token: store.admin.token });
-      shell(`<section class="card"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px">
-        <h2 style="margin:0">সুপার অ্যাডমিন — সব মাদ্রাসা</h2>
-        <span><button class="btn" id="add-madrasa">+ নতুন মাদ্রাসা</button>
-        <button class="btn plain" id="super-logout">লগআউট</button></span></div>
-        <div id="super-msg"></div></section>
-        ${list.map((m) => `<section class="card">
+      const [list, leadsR, supersR, auditR] = await Promise.all([
+        API.rpc("super_list_madrasas", { p_token: tok }),
+        soft(() => API.rpc("super_list_leads", { p_token: tok, p_limit: 100 })),
+        soft(() => API.rpc("super_list_admins", { p_token: tok, p_madrasa: null })),
+        soft(() => API.rpc("super_list_audit", { p_token: tok, p_limit: 50 })),
+      ]);
+      const leads = leadsR.ok ? (leadsR.data.leads || []) : [];
+      const newLeads = leadsR.ok ? (leadsR.data.new_count || 0) : 0;
+      const superAdmins = supersR.ok ? supersR.data : [];
+      const audit = auditR.ok ? auditR.data : [];
+      const sqlNote = (!leadsR.ok || !supersR.ok || !auditR.ok)
+        ? `<div class="alert info">কিছু অংশ এখনো আসছে না — step9.sql ডেটাবেসে চালানো হয়েছে কিনা দেখুন।</div>` : "";
+
+      const moduleChecks = MODULES.map(([k, t]) =>
+        `<label class="super-check"><input type="checkbox" data-new-module="${k}"
+          ${CORE_MODULES.includes(k) ? "checked" : ""}> ${t}
+          ${CORE_MODULES.includes(k) ? `<span class="badge">মূল অংশ</span>` : ""}</label>`).join("");
+
+      const createForm = `
+      <section class="card" id="create-card" hidden>
+        <h2>নতুন প্রতিষ্ঠান তৈরি</h2>
+        <div id="create-msg"></div>
+        <div class="grid2">
+          <div><label>প্রতিষ্ঠানের ধরন</label>
+            <select id="new-type">
+              <option value="madrasa">মাদ্রাসা</option>
+              <option value="school">স্কুল</option>
+            </select></div>
+          <div><label>প্রতিষ্ঠানের নাম</label>
+            <input id="new-name" placeholder="যেমন: দারুল উলুম মাদ্রাসা"></div>
+          <div><label>slug (ঠিকানায় থাকবে, বদলানো যাবে)</label>
+            <input id="new-slug" placeholder="darul-ulum" dir="ltr"></div>
+          <div><label>ওয়েবসাইট টেমপ্লেট</label>
+            <select id="new-template"></select></div>
+        </div>
+        <h3>অ্যাডমিন অ্যাকাউন্ট</h3>
+        <div class="grid2">
+          <div><label>ব্যবহারকারীর নাম (ইংরেজিতে)</label>
+            <input id="new-admin-user" placeholder="admin" dir="ltr"></div>
+          <div><label>অ্যাডমিনের নাম</label>
+            <input id="new-admin-name" placeholder="নাম বাংলায়"></div>
+          <div><label>PIN (কমপক্ষে ৪ সংখ্যা)</label>
+            <input id="new-admin-pin" type="password" inputmode="numeric" dir="ltr"></div>
+          <div><label>সাবস্ক্রিপশনের মেয়াদ (ঐচ্ছিক)</label>
+            <input id="new-sub-until" type="date"></div>
+        </div>
+        <h3>মডিউল পারমিশন</h3>
+        <p class="muted">মূল অংশ ডিফল্ট চালু থাকে। বাকিগুলো টিক দিলে তবেই চালু হবে।</p>
+        <div class="super-checks">${moduleChecks}</div>
+        <div class="btn-row">
+          <button class="btn" id="create-submit">প্রতিষ্ঠান তৈরি করুন</button>
+          <button class="btn plain" id="create-cancel">বাতিল</button>
+        </div>
+      </section>`;
+
+      const leadsSection = `
+      <section class="card" id="leads-card">
+        <h2>লিড ${newLeads ? `<span class="badge warn">নতুন ${bnDigits(newLeads)}টি</span>` : ""}</h2>
+        ${!leadsR.ok ? `<p class="muted">লিডের তালিকা এখন আসছে না।</p>`
+          : leads.length ? `<div class="table-scroll"><table class="list">
+            <thead><tr><th>নাম</th><th>প্রতিষ্ঠান</th><th>ফোন</th><th>ধরন</th>
+            <th>টেমপ্লেট</th><th>সময়</th><th></th></tr></thead>
+            <tbody>${leads.map((l) => `<tr>
+              <td>${esc(l.name)}${l.seen ? "" : ` <span class="badge warn">নতুন</span>`}</td>
+              <td>${esc(l.institution)}</td>
+              <td><a href="tel:${esc(l.phone)}">${esc(l.phone)}</a></td>
+              <td>${esc(l.type)}</td><td>${esc(l.template)}</td>
+              <td>${esc(superDateTime(l.created_at))}</td>
+              <td><button class="btn plain small" data-lead-seen="${l.id}"
+                data-seen="${l.seen ? "1" : ""}">${l.seen ? "নতুন হিসেবে রাখুন" : "দেখা হয়েছে"}</button></td>
+            </tr>`).join("")}</tbody></table></div>`
+          : `<p class="muted">এখনো কোনো লিড আসেনি।</p>`}
+      </section>`;
+
+      const adminRow = (au) => `
+        <div class="super-admin-row">
+          <span><strong>${esc(au.display_name || au.username)}</strong>
+            <span class="muted">(${esc(au.username)}) · ${esc(ROLE_NAMES[au.role] || au.role)}</span>
+            ${au.is_active ? `<span class="badge">চালু</span>` : `<span class="badge off">বন্ধ</span>`}</span>
+          <span class="super-admin-actions">
+            <input type="password" inputmode="numeric" placeholder="নতুন PIN"
+              data-pin-for="${au.id}" dir="ltr" aria-label="নতুন PIN">
+            <button class="btn plain small" data-reset-pin="${au.id}">PIN রিসেট</button>
+            <button class="btn plain small" data-admin-active="${au.id}"
+              data-on="${au.is_active}">${au.is_active ? "বন্ধ করুন" : "চালু করুন"}</button>
+          </span>
+        </div>`;
+
+      const supersSection = `
+      <section class="card" id="supers-card">
+        <h2>সুপার অ্যাডমিন অ্যাকাউন্ট</h2>
+        <div id="supers-msg"></div>
+        ${supersR.ok ? (superAdmins.length ? superAdmins.map(adminRow).join("")
+          : `<p class="muted">কোনো সুপার অ্যাডমিন অ্যাকাউন্ট পাওয়া যায়নি।</p>`)
+          : `<p class="muted">তালিকা এখন আসছে না।</p>`}
+        <h3>নতুন সুপার অ্যাডমিন বানান</h3>
+        <div class="grid2">
+          <div><label>ব্যবহারকারীর নাম (ইংরেজিতে)</label>
+            <input id="super-user" dir="ltr"></div>
+          <div><label>নাম</label><input id="super-name"></div>
+          <div><label>PIN (কমপক্ষে ৪ সংখ্যা)</label>
+            <input id="super-pin" type="password" inputmode="numeric" dir="ltr"></div>
+        </div>
+        <div class="btn-row"><button class="btn" id="super-create">সুপার অ্যাডমিন তৈরি করুন</button></div>
+      </section>`;
+
+      const auditSection = `
+      <section class="card" id="audit-card">
+        <h2>কাজের রেকর্ড</h2>
+        ${auditR.ok ? (audit.length ? `<div class="table-scroll"><table class="list">
+          <thead><tr><th>সময়</th><th>কে</th><th>কাজ</th><th>বিবরণ</th></tr></thead>
+          <tbody>${audit.map((x) => `<tr>
+            <td>${esc(superDateTime(x.created_at))}</td>
+            <td>${esc(x.admin_username)}</td>
+            <td>${esc(AUDIT_NAMES[x.action] || x.action)}</td>
+            <td class="muted">${esc([x.details && x.details.name, x.details && x.details.slug,
+              x.details && x.details.username, x.details && x.details.module,
+              x.details && x.details.site_template].filter(Boolean).join(" · "))}</td>
+          </tr>`).join("")}</tbody></table></div>`
+          : `<p class="muted">এখনো কোনো রেকর্ড নেই।</p>`)
+          : `<p class="muted">রেকর্ড এখন আসছে না।</p>`}
+      </section>`;
+
+      const institutionCard = (m) => {
+        const type = m.institution_type === "school" ? "school" : "madrasa";
+        const subExpired = m.subscription_effective === "expired";
+        return `<section class="card">
           <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;align-items:center">
             <div><span class="name-font" style="font-size:1.2rem">${esc(m.name)}</span>
-            <span class="muted"> (${esc(m.slug)}) · ছাত্র: ${m.students}</span>
-            ${m.is_active ? `<span class="badge">সাইট চালু</span>` : `<span class="badge off">সাইট বন্ধ</span>`}</div>
+            <span class="muted"> (${esc(m.slug)}) · ${type === "school" ? "স্কুল" : "মাদ্রাসা"}
+              · শিক্ষার্থী: ${bnDigits(m.students ?? 0)}</span>
+            ${m.is_active ? `<span class="badge">সাইট চালু</span>` : `<span class="badge off">সাইট বন্ধ</span>`}
+            ${subExpired ? `<span class="badge off">সাবস্ক্রিপশনের মেয়াদ শেষ</span>`
+              : `<span class="badge">সাবস্ক্রিপশন চালু</span>`}</div>
             <span>
               <button class="btn plain small" data-toggle="${m.id}" data-on="${m.is_active}">${m.is_active ? "সাইট বন্ধ করুন" : "সাইট চালু করুন"}</button>
-              <button class="btn plain small" data-admin="${m.id}">মুহতামিম অ্যাকাউন্ট বানান</button>
+              <button class="btn plain small" data-admins="${m.id}">অ্যাডমিন অ্যাকাউন্ট</button>
             </span>
           </div>
-          <div style="margin-top:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
-            <strong>ওয়েবসাইট টেমপ্লেট:</strong>
-            <select data-template="${m.id}" aria-label="ওয়েবসাইট টেমপ্লেট">
-              ${SITE_TEMPLATES.map((t) => `<option value="${t.id}" ${(m.site_template || "madrasa-1") === t.id ? "selected" : ""}>${t.name}</option>`).join("")}
-            </select>
-            <span class="muted">হোমপেজের সাজ এই টেমপ্লেট অনুযায়ী হবে</span>
+          <div class="grid2" style="margin-top:6px">
+            <div><label>প্রতিষ্ঠানের নাম</label>
+              <span class="super-inline"><input data-inst-name="${m.id}" value="${esc(m.name)}">
+              <button class="btn plain small" data-save-name="${m.id}">সেভ</button></span></div>
+            <div><label>ওয়েবসাইট টেমপ্লেট</label>
+              <select data-template="${m.id}" aria-label="ওয়েবসাইট টেমপ্লেট">
+                ${templatesFor(type).map((t) => `<option value="${t.id}"
+                  ${(m.site_template || templatesFor(type)[0].id) === t.id ? "selected" : ""}>${t.name}</option>`).join("")}
+              </select></div>
+            <div><label>সাবস্ক্রিপশনের মেয়াদ</label>
+              <input type="date" data-sub-until="${m.id}" value="${esc(m.subscription_until || "")}"></div>
+            <div><label>সাবস্ক্রিপশনের অবস্থা</label>
+              <span class="super-inline">
+                <select data-sub-status="${m.id}">
+                  <option value="active" ${m.subscription_status !== "expired" ? "selected" : ""}>চালু</option>
+                  <option value="expired" ${m.subscription_status === "expired" ? "selected" : ""}>মেয়াদ শেষ</option>
+                </select>
+                <button class="btn plain small" data-save-sub="${m.id}">সেভ</button></span></div>
           </div>
           <div style="margin-top:8px"><strong>মডিউল চালু/বন্ধ:</strong>
           ${MODULES.map(([k, t]) => `<div class="switch-row"><span>${t}</span>
             <input type="checkbox" data-module="${k}" data-madrasa="${m.id}" ${m.modules[k] !== false ? "checked" : ""}></div>`).join("")}
-          </div></section>`).join("")}`, null, true);
-      const msg = document.getElementById("super-msg");
-      document.getElementById("super-logout").onclick = () => logout("admin");
-      document.getElementById("add-madrasa").onclick = async () => {
-        const name = prompt("মাদ্রাসার নাম:"); if (!name) return;
-        const slug = prompt("slug (ইংরেজি ছোট হাতের, যেমন: darul-ulum):"); if (!slug) return;
-        const tplChoice = prompt("ওয়েবসাইট টেমপ্লেট বেছে নিন:\n" +
-          SITE_TEMPLATES.map((t, i) => bnDigits(i + 1) + " = " + t.name).join("\n") +
-          "\n(শুধু ১, ২ বা ৩ লিখুন, খালি রাখলে ১)", "১");
-        const tplIdx = { "১": 0, "1": 0, "২": 1, "2": 1, "৩": 2, "3": 2 }[String(tplChoice || "").trim()];
-        const site_template = (SITE_TEMPLATES[tplIdx] || SITE_TEMPLATES[0]).id;
-        try {
-          await API.rpc("super_save_madrasa", { p_token: store.admin.token, p: { name, slug, site_template } });
-          pageSuper();
-        } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+          </div>
+          <div data-admins-box="${m.id}" hidden>
+            <h3>অ্যাডমিন অ্যাকাউন্ট</h3>
+            <div data-admins-list="${m.id}"><p class="muted">লোড হচ্ছে…</p></div>
+            <h3>নতুন অ্যাডমিন বানান</h3>
+            <div class="grid2">
+              <div><label>ব্যবহারকারীর নাম (ইংরেজিতে)</label>
+                <input data-new-admin-user="${m.id}" dir="ltr"></div>
+              <div><label>নাম</label><input data-new-admin-name="${m.id}"></div>
+              <div><label>ভূমিকা</label>
+                <select data-new-admin-role="${m.id}">
+                  <option value="muhtamim">প্রতিষ্ঠান অ্যাডমিন</option>
+                  <option value="accountant">হিসাবরক্ষক</option>
+                  <option value="teacher">শিক্ষক</option>
+                </select></div>
+              <div><label>PIN (কমপক্ষে ৪ সংখ্যা)</label>
+                <input type="password" inputmode="numeric" data-new-admin-pin="${m.id}" dir="ltr"></div>
+            </div>
+            <div class="btn-row">
+              <button class="btn small" data-create-admin="${m.id}">অ্যাকাউন্ট তৈরি করুন</button>
+            </div>
+          </div>
+        </section>`;
       };
+
+      shell(`<section class="card"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px">
+        <h2 style="margin:0">সুপার অ্যাডমিন — সব প্রতিষ্ঠান</h2>
+        <span><button class="btn" id="add-institution">+ নতুন প্রতিষ্ঠান</button>
+        <button class="btn plain" id="super-logout">লগআউট</button></span></div>
+        ${sqlNote}<div id="super-msg"></div></section>
+        ${createForm}
+        ${leadsSection}
+        ${list.map(institutionCard).join("")}
+        ${supersSection}
+        ${auditSection}`, null, true);
+
+      const msg = document.getElementById("super-msg");
+      const showMsg = (kind, text) => { msg.innerHTML = alertBox(kind, text);
+        msg.scrollIntoView({ behavior: "smooth", block: "center" }); };
+      document.getElementById("super-logout").onclick = () => logout("admin");
+
+      // ----- নতুন প্রতিষ্ঠানের ফর্ম -----
+      const createCard = document.getElementById("create-card");
+      const typeSel = document.getElementById("new-type");
+      const tplSel = document.getElementById("new-template");
+      const nameIn = document.getElementById("new-name");
+      const slugIn = document.getElementById("new-slug");
+      let slugTouched = false;
+      const fillTemplates = () => {
+        tplSel.innerHTML = templatesFor(typeSel.value)
+          .map((t) => `<option value="${t.id}">${t.name}</option>`).join("");
+      };
+      fillTemplates();
+      typeSel.onchange = () => { fillTemplates();
+        if (!slugTouched) slugIn.value = slugSuggest(nameIn.value, typeSel.value); };
+      nameIn.oninput = () => { if (!slugTouched) slugIn.value = slugSuggest(nameIn.value, typeSel.value); };
+      slugIn.oninput = () => { slugTouched = true; };
+      document.getElementById("add-institution").onclick = () => {
+        createCard.hidden = false;
+        createCard.scrollIntoView({ behavior: "smooth" });
+        nameIn.focus();
+      };
+      document.getElementById("create-cancel").onclick = () => { createCard.hidden = true; };
+      document.getElementById("create-submit").onclick = async (ev) => {
+        const btn = ev.currentTarget;
+        const cmsg = document.getElementById("create-msg");
+        const modules = {};
+        document.querySelectorAll("[data-new-module]").forEach((cb) => {
+          modules[cb.dataset.newModule] = cb.checked;
+        });
+        const p = {
+          institution_type: typeSel.value,
+          name: nameIn.value.trim(),
+          slug: slugIn.value.trim().toLowerCase(),
+          site_template: tplSel.value,
+          admin_username: document.getElementById("new-admin-user").value.trim(),
+          admin_display_name: document.getElementById("new-admin-name").value.trim(),
+          admin_pin: document.getElementById("new-admin-pin").value.trim(),
+          subscription_until: document.getElementById("new-sub-until").value || null,
+          modules,
+        };
+        if (!p.name) { cmsg.innerHTML = alertBox("error", "প্রতিষ্ঠানের নাম দিন।"); return; }
+        if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(p.slug)) {
+          cmsg.innerHTML = alertBox("error", "slug ইংরেজি ছোট হাতের অক্ষর, সংখ্যা আর হাইফেন দিয়ে দিন।"); return;
+        }
+        if (!p.admin_username) { cmsg.innerHTML = alertBox("error", "অ্যাডমিনের ব্যবহারকারীর নাম দিন।"); return; }
+        if (!/^[0-9০-৯]{4,}$/.test(p.admin_pin)) {
+          cmsg.innerHTML = alertBox("error", "অ্যাডমিনের PIN কমপক্ষে ৪ সংখ্যার দিন।"); return;
+        }
+        btn.disabled = true; btn.textContent = "তৈরি হচ্ছে…";
+        try {
+          await API.rpc("super_create_institution", { p_token: tok, p });
+          await pageSuper();
+          showMsg("ok", "প্রতিষ্ঠান তৈরি হয়েছে: " + p.name +
+            "। অ্যাডমিনের ব্যবহারকারীর নাম ও PIN তাকে জানিয়ে দিন।");
+        } catch (e) {
+          cmsg.innerHTML = alertBox("error", e.message);
+          btn.disabled = false; btn.textContent = "প্রতিষ্ঠান তৈরি করুন";
+        }
+      };
+
+      // ----- লিড দেখা হয়েছে চিহ্ন -----
+      document.querySelectorAll("[data-lead-seen]").forEach((b) => b.onclick = async () => {
+        try {
+          await API.rpc("super_mark_lead_seen", { p_token: tok,
+            p_lead: b.dataset.leadSeen, p_seen: !b.dataset.seen });
+          pageSuper();
+        } catch (e) { showMsg("error", e.message); }
+      });
+
+      // ----- টেমপ্লেট / সাইট চালু-বন্ধ / মডিউল -----
       document.querySelectorAll("[data-template]").forEach((sel) => {
         let prev = sel.value;
         sel.onchange = async () => {
           try {
-            await API.rpc("super_set_template", { p_token: store.admin.token,
+            await API.rpc("super_set_template", { p_token: tok,
               p_madrasa: sel.dataset.template, p_template: sel.value });
             prev = sel.value;
-            msg.innerHTML = alertBox("ok", "টেমপ্লেট সেভ হয়েছে: " +
+            showMsg("ok", "টেমপ্লেট সেভ হয়েছে: " +
               (SITE_TEMPLATES.find((t) => t.id === sel.value) || {}).name);
-          } catch (e) { sel.value = prev; msg.innerHTML = alertBox("error", e.message); }
+          } catch (e) { sel.value = prev; showMsg("error", e.message); }
         };
       });
       document.querySelectorAll("[data-toggle]").forEach((b) => b.onclick = async () => {
         const turnOn = b.dataset.on !== "true";
-        if (!confirm(turnOn ? "সাইট চালু করবেন?" : "সাইট বন্ধ করবেন? তথ্য মুছবে না, শুধু সাইট বন্ধ থাকবে।")) return;
+        if (!confirm(turnOn ? "সাইট চালু করবেন?"
+          : "সাইট বন্ধ করবেন? তথ্য মুছবে না, কিন্তু ওই প্রতিষ্ঠানের সবার লগইন সেশনও বন্ধ হয়ে যাবে।")) return;
         try {
-          await API.rpc("super_save_madrasa", { p_token: store.admin.token,
+          await API.rpc("super_save_madrasa", { p_token: tok,
             p: { id: b.dataset.toggle, is_active: turnOn } });
           pageSuper();
-        } catch (e) { msg.innerHTML = alertBox("error", e.message); }
-      });
-      document.querySelectorAll("[data-admin]").forEach((b) => b.onclick = async () => {
-        const username = prompt("মুহতামিমের ব্যবহারকারীর নাম (ইংরেজি):"); if (!username) return;
-        const display = prompt("নাম (বাংলায়):") || "";
-        const pin = prompt("পিন (কমপক্ষে ৪ সংখ্যা):"); if (!pin) return;
-        try {
-          await API.rpc("super_create_admin", { p_token: store.admin.token, p: {
-            madrasa_id: b.dataset.admin, username, display_name: display, role: "muhtamim", pin } });
-          msg.innerHTML = alertBox("ok", "মুহতামিম অ্যাকাউন্ট তৈরি হয়েছে। নাম ও পিন তাকে জানিয়ে দিন।");
-        } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+        } catch (e) { showMsg("error", e.message); }
       });
       document.querySelectorAll("[data-module]").forEach((cb) => cb.onchange = async () => {
         try {
-          await API.rpc("super_set_module", { p_token: store.admin.token,
+          await API.rpc("super_set_module", { p_token: tok,
             p_madrasa: cb.dataset.madrasa, p_key: cb.dataset.module, p_on: cb.checked });
-        } catch (e) { cb.checked = !cb.checked; msg.innerHTML = alertBox("error", e.message); }
+        } catch (e) { cb.checked = !cb.checked; showMsg("error", e.message); }
       });
+
+      // ----- নাম ও সাবস্ক্রিপশন -----
+      document.querySelectorAll("[data-save-name]").forEach((b) => b.onclick = async () => {
+        const id = b.dataset.saveName;
+        const name = document.querySelector(`[data-inst-name="${id}"]`).value.trim();
+        if (!name) { showMsg("error", "প্রতিষ্ঠানের নাম দিন।"); return; }
+        try {
+          await API.rpc("super_save_madrasa", { p_token: tok, p: { id, name } });
+          await pageSuper();
+          showMsg("ok", "নাম সেভ হয়েছে।");
+        } catch (e) { showMsg("error", e.message); }
+      });
+      document.querySelectorAll("[data-save-sub]").forEach((b) => b.onclick = async () => {
+        const id = b.dataset.saveSub;
+        try {
+          await API.rpc("super_save_madrasa", { p_token: tok, p: {
+            id,
+            subscription_until: document.querySelector(`[data-sub-until="${id}"]`).value || null,
+            subscription_status: document.querySelector(`[data-sub-status="${id}"]`).value,
+          } });
+          await pageSuper();
+          showMsg("ok", "সাবস্ক্রিপশন সেভ হয়েছে।");
+        } catch (e) { showMsg("error", e.message); }
+      });
+
+      // ----- অ্যাডমিন অ্যাকাউন্ট (প্রতিষ্ঠান অনুযায়ী) -----
+      const bindAdminActions = (root) => {
+        root.querySelectorAll("[data-reset-pin]").forEach((b) => b.onclick = async () => {
+          const pinIn = root.querySelector(`[data-pin-for="${b.dataset.resetPin}"]`);
+          const pin = pinIn.value.trim();
+          if (!/^[0-9০-৯]{4,}$/.test(pin)) { showMsg("error", "PIN কমপক্ষে ৪ সংখ্যার দিন।"); return; }
+          try {
+            await API.rpc("super_reset_admin_pin", { p_token: tok,
+              p_admin: b.dataset.resetPin, p_pin: pin });
+            pinIn.value = "";
+            showMsg("ok", "PIN রিসেট হয়েছে। নতুন PIN তাকে জানিয়ে দিন।");
+          } catch (e) { showMsg("error", e.message); }
+        });
+        root.querySelectorAll("[data-admin-active]").forEach((b) => b.onclick = async () => {
+          const turnOn = b.dataset.on !== "true";
+          if (!confirm(turnOn ? "অ্যাকাউন্ট চালু করবেন?" : "অ্যাকাউন্ট বন্ধ করবেন? তার চলতি লগইনও বন্ধ হবে।")) return;
+          try {
+            await API.rpc("super_set_admin_active", { p_token: tok,
+              p_admin: b.dataset.adminActive, p_on: turnOn });
+            pageSuper();
+          } catch (e) { showMsg("error", e.message); }
+        });
+      };
+      bindAdminActions(document.getElementById("supers-card"));
+
+      document.querySelectorAll("[data-admins]").forEach((b) => b.onclick = async () => {
+        const id = b.dataset.admins;
+        const box = document.querySelector(`[data-admins-box="${id}"]`);
+        box.hidden = !box.hidden;
+        if (box.hidden) return;
+        const listBox = document.querySelector(`[data-admins-list="${id}"]`);
+        try {
+          const admins = await API.rpc("super_list_admins", { p_token: tok, p_madrasa: id });
+          listBox.innerHTML = admins.length ? admins.map(adminRow).join("")
+            : `<p class="muted">এই প্রতিষ্ঠানে এখনো কোনো অ্যাডমিন অ্যাকাউন্ট নেই।</p>`;
+          bindAdminActions(listBox);
+        } catch (e) { listBox.innerHTML = alertBox("error", e.message); }
+      });
+      document.querySelectorAll("[data-create-admin]").forEach((b) => b.onclick = async () => {
+        const id = b.dataset.createAdmin;
+        const p = {
+          madrasa_id: id,
+          username: document.querySelector(`[data-new-admin-user="${id}"]`).value.trim(),
+          display_name: document.querySelector(`[data-new-admin-name="${id}"]`).value.trim(),
+          role: document.querySelector(`[data-new-admin-role="${id}"]`).value,
+          pin: document.querySelector(`[data-new-admin-pin="${id}"]`).value.trim(),
+        };
+        if (!p.username) { showMsg("error", "ব্যবহারকারীর নাম দিন।"); return; }
+        if (!/^[0-9০-৯]{4,}$/.test(p.pin)) { showMsg("error", "PIN কমপক্ষে ৪ সংখ্যার দিন।"); return; }
+        try {
+          await API.rpc("super_create_admin", { p_token: tok, p });
+          await pageSuper();
+          showMsg("ok", "অ্যাডমিন অ্যাকাউন্ট তৈরি হয়েছে। নাম ও PIN তাকে জানিয়ে দিন।");
+        } catch (e) { showMsg("error", e.message); }
+      });
+
+      // ----- নতুন সুপার অ্যাডমিন -----
+      document.getElementById("super-create").onclick = async () => {
+        const p = {
+          username: document.getElementById("super-user").value.trim(),
+          display_name: document.getElementById("super-name").value.trim(),
+          pin: document.getElementById("super-pin").value.trim(),
+        };
+        if (!p.username) { showMsg("error", "ব্যবহারকারীর নাম দিন।"); return; }
+        if (!/^[0-9০-৯]{4,}$/.test(p.pin)) { showMsg("error", "PIN কমপক্ষে ৪ সংখ্যার দিন।"); return; }
+        try {
+          await API.rpc("super_create_super_admin", { p_token: tok, p });
+          await pageSuper();
+          showMsg("ok", "সুপার অ্যাডমিন অ্যাকাউন্ট তৈরি হয়েছে।");
+        } catch (e) { showMsg("error", e.message); }
+      };
     } catch (e) {
       if (/লগইন মেয়াদ/.test(e.message)) { store.admin = null; location.hash = "#/super-login"; return; }
       shell(`<section class="card">${alertBox("error", e.message)}</section>`, null, true);
