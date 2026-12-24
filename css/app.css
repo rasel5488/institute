@@ -2986,3 +2986,29 @@ body.tpl-madrasa-5.theme-dark .tpl5-c-ic { color: #c3cf92; }
   .tpl5-teachers { grid-template-columns: 1fr; }
   .tpl5-sec { padding: 40px 0; }
 }
+
+/* ---------- v20: সুপার অ্যাডমিন (ধাপ ৯) ---------- */
+.super-checks {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 4px 16px; margin: 8px 0 4px;
+}
+.super-check {
+  display: flex; align-items: center; gap: 8px; font-weight: 400;
+  margin: 0; padding: 7px 0; border-bottom: 1px dashed var(--line); cursor: pointer;
+}
+.super-check input[type="checkbox"] {
+  width: 20px; height: 20px; min-height: 0; flex: 0 0 auto; accent-color: var(--green);
+}
+.super-inline { display: flex; gap: 8px; align-items: stretch; }
+.super-inline input, .super-inline select { flex: 1; min-width: 0; }
+.super-inline .btn { flex: 0 0 auto; }
+.super-admin-row {
+  display: flex; justify-content: space-between; align-items: center;
+  flex-wrap: wrap; gap: 8px; padding: 10px 0; border-bottom: 1px dashed var(--line);
+}
+.super-admin-row:last-of-type { border-bottom: none; }
+.super-admin-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.super-admin-actions input { width: 130px; min-height: 38px; padding: 7px 10px; }
+@media (max-width: 620px) {
+  .super-admin-actions input { width: 110px; }
+}
