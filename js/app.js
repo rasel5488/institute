@@ -4685,7 +4685,7 @@
           <div style="display:flex;gap:14px;align-items:center;padding:10px 0;border-bottom:1px dashed var(--line)">
             ${c.photo_data ? `<img class="avatar" src="${esc(c.photo_data)}" alt="">` : `<div class="avatar"></div>`}
             <div><div class="name-font" style="font-size:1.15rem">${esc(c.name)}</div>
-            <div class="muted">জামাত: ${esc(c.class_name || "—")} · আইডি: ${esc(c.student_code)}</div></div>
+            <div class="muted">জামাত: ${esc(c.class_name || "—")}${c.roll_no ? " · রোল: " + esc(c.roll_no) : ""} · আইডি: ${esc(c.student_code)}</div></div>
           </div>
           <div id="g-child-${c.id}"></div>`).join("")
           : `<p class="muted">কোনো ছাত্র পাওয়া যায়নি। মাদ্রাসায় যোগাযোগ করুন।</p>`}
@@ -4732,7 +4732,7 @@
   async function guardianChildSections(c) {
     const box = document.getElementById("g-child-" + c.id);
     if (!box) return;
-    let html = "";
+    let html = `<div id="g-summary-${c.id}"><div class="spinner">সারসংক্ষেপ লোড হচ্ছে…</div></div>`;
     if (moduleOn("attendance")) {
       html += `<div class="sub-box"><h3>হাজিরা</h3>
         <label>মাস</label><input type="month" id="g-att-month-${c.id}" value="${monthStr()}">
@@ -4784,6 +4784,31 @@
         <div id="g-leave-${c.id}" style="margin-top:12px"><button class="btn plain small" type="button" id="g-leave-load-${c.id}">আগের আবেদন দেখুন</button></div></div>`;
     }
     box.innerHTML = html;
+    // সারসংক্ষেপ: এই মাসের হাজিরা, ফি বকেয়া, সর্বশেষ ফল — একবারেই
+    (async () => {
+      const el = document.getElementById("g-summary-" + c.id);
+      try {
+        const d = await API.rpc("guardian_summary", {
+          p_token: store.guardian.token, p_student_id: c.id });
+        const at = d.attendance, fe = d.fees, ex = d.latest_exam;
+        el.innerHTML = `<div class="stat-grid" style="margin:12px 0">
+          ${at ? `<div class="stat"><strong>${bnNum(at.present)} দিন</strong>
+            <span>এই মাসে উপস্থিত</span></div>
+          <div class="stat"><strong>${bnNum(at.absent)} দিন</strong>
+            <span>এই মাসে অনুপস্থিত${Number(at.leave) ? " · ছুটি " + bnNum(at.leave) + " দিন" : ""}</span></div>` : ""}
+          ${fe ? (Number(fe.balance) > 0
+            ? `<div class="stat"><strong>${taka(fe.balance)}</strong>
+               <span>ফি বকেয়া আছে</span></div>`
+            : `<div class="stat"><strong>বকেয়া নেই</strong>
+               <span>ফি সব পরিশোধ</span></div>`) : ""}
+          ${moduleOn("exams") ? (ex
+            ? `<div class="stat"><strong>${bnNum(ex.obtained)} / ${bnNum(ex.full_total)}</strong>
+               <span>সর্বশেষ ফল: ${esc(ex.name)}</span></div>`
+            : `<div class="stat"><strong>এখনো নেই</strong>
+               <span>পরীক্ষার ফলাফল দেওয়া হয়নি</span></div>`) : ""}
+        </div>`;
+      } catch (e) { el.innerHTML = ""; }
+    })();
     const loadAtt = async () => {
       const el = document.getElementById("g-att-" + c.id);
       if (!el) return;
@@ -4824,11 +4849,21 @@
             <div class="stat"><strong>${taka(r.total_paid)}</strong><span>পরিশোধ হয়েছে</span></div>
             <div class="stat"><strong>${taka(r.balance)}</strong><span>বকেয়া</span></div>
           </div>
-          ${r.payments.length ? `<p class="muted" style="margin:12px 0 4px">পরিশোধের ইতিহাস:</p>
+          ${r.payments.length ? `<p class="muted" style="margin:12px 0 4px">পরিশোধের ইতিহাস ও ডিজিটাল রসিদ:</p>
           <div class="table-scroll"><table class="list">
-            <thead><tr><th>তারিখ</th><th>খাত</th><th>পরিমাণ</th><th>রসিদ</th></tr></thead>
-            <tbody>${r.payments.map((p) => `<tr><td>${bnDate(p.paid_on)}</td><td>${esc(p.title)}<br><span class="muted">${METHOD[p.method] || p.method}</span></td><td>${taka(p.amount)}</td><td>${esc(p.receipt_no || "—")}</td></tr>`).join("")}</tbody>
+            <thead><tr><th>তারিখ</th><th>খাত</th><th>পরিমাণ</th><th>রসিদ</th><th></th></tr></thead>
+            <tbody>${r.payments.map((p) => `<tr><td>${bnDate(p.paid_on)}</td><td>${esc(p.title)}<br><span class="muted">${METHOD[p.method] || p.method}</span></td><td>${taka(p.amount)}</td><td>${esc(p.receipt_no || "—")}</td><td><button class="btn plain small" type="button" data-g-receipt="${p.id}">রসিদ দেখুন</button></td></tr>`).join("")}</tbody>
           </table></div>` : `<p class="muted">এখনো কোনো পরিশোধ হয়নি।</p>`}`;
+        el.querySelectorAll("[data-g-receipt]").forEach((b) => b.onclick = () => {
+          const pay = r.payments.find((x) => x.id === b.dataset.gReceipt);
+          const st = r.student || c;
+          receiptModal({ receipt_no: pay.receipt_no, paid_on: pay.paid_on,
+            student_name: st.name, student_code: st.student_code,
+            photo_data: st.photo_data, class_name: st.class_name,
+            title: pay.title, amount: pay.amount, method: pay.method,
+            total_due: r.total_due, total_paid: r.total_paid,
+            balance: r.balance });
+        });
       } catch (e) { el.innerHTML = alertBox("error", e.message); }
     }
     };
@@ -5020,6 +5055,7 @@
 
   // ---------- অ্যাডমিন ----------
   const ADMIN_MENU = [
+    ["home", "হোম", true],
     ["students", "ছাত্র", true], ["applications", "ভর্তি আবেদন", true],
     ["classes", "জামাত / ক্লাস", true], ["settings", "সেটিংস", true],
     ["sajan", "ওয়েবসাইট সাজান", true],
@@ -5174,11 +5210,51 @@
 
   function adminShell(active, body) {
     const a = store.admin;
-    shell(`<div class="admin-wrap">
+    // উপরের নেভিগেশন: হোম, শিক্ষার্থী, + (যোগ করুন), মূল কাজগুলো।
+    // পাশের মেনু আগের মতোই থাকবে — এটা তার উপরে বাড়তি।
+    const isTeacher = a.role === "teacher";
+    const topLinks = isTeacher ? [
+      ["home", "হোম"],
+      ...(moduleOn("attendance") ? [["attendance", "হাজিরা"]] : []),
+      ...(moduleOn("exams") ? [["exams", "পরীক্ষা ও নম্বর"]] : []),
+      ...(moduleOn("leave") ? [["leave", "ছুটির আবেদন"]] : []),
+      ...(moduleOn("notices") ? [["notices", "নোটিশ"]] : []),
+    ] : [
+      ["home", "হোম"], ["students", "শিক্ষার্থী"],
+      ...(moduleOn("attendance") ? [["attendance", "হাজিরা"]] : []),
+      ...(moduleOn("fees") && ["muhtamim", "accountant"].includes(a.role)
+        ? [["fees", "ফি ও রসিদ"]] : []),
+      ...(moduleOn("exams") ? [["exams", "পরীক্ষা"]] : []),
+      ...(moduleOn("notices") ? [["notices", "নোটিশ"]] : []),
+    ];
+    const plusLinks = [
+      ["add-student", "নতুন ছাত্র"],
+      ["applications", "ভর্তি আবেদন"],
+      ["classes", "জামাত / ক্লাস"],
+      ...(moduleOn("teachers") ? [["teachers", "শিক্ষক ও বেতন"]] : []),
+      ...(moduleOn("donors") && a.role !== "teacher" ? [["donors", "দাতা ও যাকাত"]] : []),
+      ...(moduleOn("routine") ? [["routine", "রুটিন"]] : []),
+    ];
+    shell(`<nav class="admin-topnav" aria-label="অ্যাডমিন মেনু">
+        ${topLinks.map(([k, t]) =>
+          `<a href="#/admin/${k}" class="${k === active ? "active" : ""}">${t}</a>`).join("")}
+        ${isTeacher ? "" : `<span class="admin-plus-wrap">
+          <button type="button" class="admin-plus" id="a-plus"
+            aria-label="যোগ করুন" aria-expanded="false">+</button>
+          <span class="admin-plus-menu" id="a-plus-menu" hidden>
+            ${plusLinks.map(([k, t]) => k === "add-student"
+              ? `<button type="button" id="a-plus-student">${t}</button>`
+              : `<a href="#/admin/${k}">${t}</a>`).join("")}
+          </span>
+        </span>`}
+      </nav>
+      <div class="admin-wrap">
       <aside class="side-nav">
         <div style="padding:8px 12px"><strong class="name-font">${esc(a.display_name || a.role)}</strong>
         <div class="muted" style="font-size:.85rem">${{ muhtamim: "মুহতামিম", accountant: "হিসাবরক্ষক", teacher: "শিক্ষক" }[a.role] || a.role}</div></div>
         ${ADMIN_MENU.filter(([k, t, ready, mod]) => moduleOn(mod || k) &&
+          (!isTeacher || ["home", "attendance", "exams", "routine",
+            "leave", "notices"].includes(k)) &&
           ((k !== "subscription" && k !== "sajan") || isInstitutionAdmin())).map(([k, t, ready]) => ready
           ? `<a href="#/admin/${k}" class="${k === active ? "active" : ""}">${t}</a>`
           : `<span class="soon">${t}<span class="soon-tag">পরের ধাপে</span></span>`).join("")}
@@ -5187,6 +5263,24 @@
       <div>${active !== "subscription" && isInstitutionAdmin()
         ? `<div id="sub-banner-slot"></div>` : ""}${body}</div></div>`, null, true);
     document.getElementById("a-logout").onclick = (e) => { e.preventDefault(); logout("admin"); };
+    const plusBtn = document.getElementById("a-plus");
+    const plusMenu = document.getElementById("a-plus-menu");
+    if (plusBtn && plusMenu) {
+      plusBtn.onclick = (e) => {
+        e.stopPropagation();
+        const open = plusMenu.hidden;
+        plusMenu.hidden = !open;
+        plusBtn.setAttribute("aria-expanded", String(open));
+      };
+      document.addEventListener("click", () => { plusMenu.hidden = true; },
+        { once: true });
+      const addBtn = document.getElementById("a-plus-student");
+      if (addBtn) addBtn.onclick = () => {
+        try { sessionStorage.setItem("pa-add-student", "1"); } catch (_) {}
+        if ((location.hash || "") === "#/admin/students") pageAdminStudents();
+        else location.hash = "#/admin/students";
+      };
+    }
     if (active !== "subscription" && isInstitutionAdmin()) loadSubscriptionBanner();
   }
   function adminGuard() {
@@ -5539,6 +5633,109 @@
     } catch (_) {}
   }
 
+  // ---------- অ্যাডমিন: হোম (ড্যাশবোর্ড) ----------
+  // ---------- শিক্ষক প্যানেলের হোম ----------
+  async function pageTeacherHome() {
+    adminShell("home", `<div class="spinner">লোড হচ্ছে…</div>`);
+    try {
+      const d = await API.rpc("teacher_home", { p_token: store.admin.token });
+      const cls = d.classes || [];
+      adminShell("home", `
+        <section class="card"><h2>শিক্ষক প্যানেল</h2>
+          <p class="muted">আসসালামু আলাইকুম, ${esc(d.display_name || "")}।
+          আজ ${bnDate(d.today)}।</p>
+          ${cls.length ? `<div class="stat-grid">
+            ${cls.map((c) => `<div class="stat">
+              <strong>${esc(c.name)}${c.section ? " (" + esc(c.section) + ")" : ""}</strong>
+              <span>ছাত্র ${bnNum(c.students)} জন · আজ উপস্থিত ${bnNum(c.present_today)},
+              অনুপস্থিত ${bnNum(c.absent_today)}${Number(c.marked_today) < Number(c.students)
+                ? ` · হাজিরা বাকি ${bnNum(Number(c.students) - Number(c.marked_today))} জন` : ""}</span>
+            </div>`).join("")}
+          </div>` : `<p class="muted">এখনো কোনো ক্লাস/জামাত আপনার দায়িত্বে দেওয়া হয়নি।
+            মুহতামিমকে বলুন শিক্ষক তালিকা থেকে আপনার ক্লাস বসিয়ে দিতে।</p>`}
+          <div class="stat-grid" style="margin-top:14px">
+            <div class="stat"><strong>${bnNum(d.exams_unpublished)}</strong>
+              <span>ফলাফল প্রকাশ বাকি পরীক্ষা</span></div>
+            <div class="stat"><strong>${bnNum(d.leave_pending)}</strong>
+              <span>ছুটির আবেদন অপেক্ষমাণ</span></div>
+          </div>
+          <div class="admin-quick" style="margin-top:14px">
+            ${moduleOn("attendance") ? `<a href="#/admin/attendance">হাজিরা নিন</a>` : ""}
+            ${moduleOn("exams") ? `<a href="#/admin/exams">পরীক্ষার নম্বর দিন</a>` : ""}
+            ${moduleOn("leave") ? `<a href="#/admin/leave">ছুটির আবেদন</a>` : ""}
+            ${moduleOn("routine") ? `<a href="#/admin/routine">রুটিন</a>` : ""}
+            ${moduleOn("notices") ? `<a href="#/admin/notices">নোটিশ দেখুন</a>` : ""}
+          </div>
+        </section>
+        <section class="card"><h2>পাসওয়ার্ড বদলান</h2>
+          <div id="t-pin-msg"></div>
+          <form id="t-pin-form"><div class="grid2">
+            <div><label>আগের পাসওয়ার্ড</label>
+              <input name="old_pin" type="password" inputmode="numeric" required autocomplete="current-password"></div>
+            <div><label>নতুন পাসওয়ার্ড (কমপক্ষে ৪ সংখ্যা)</label>
+              <input name="new_pin" type="password" inputmode="numeric" required autocomplete="new-password"></div>
+          </div>
+          <div class="btn-row"><button class="btn" type="submit">পাসওয়ার্ড বদলে দিন</button></div>
+          </form></section>`);
+      document.getElementById("t-pin-form").onsubmit = async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target);
+        const btn = ev.target.querySelector("button[type=submit]");
+        btn.disabled = true; btn.textContent = "বদলানো হচ্ছে…";
+        try {
+          await API.rpc("admin_change_own_pin", {
+            p_token: store.admin.token,
+            p_old_pin: fd.get("old_pin"), p_new_pin: fd.get("new_pin") });
+          ev.target.reset();
+          document.getElementById("t-pin-msg").innerHTML =
+            alertBox("ok", "পাসওয়ার্ড বদলে গেছে। পরের বার নতুন পাসওয়ার্ড দিয়ে লগইন করবেন।");
+        } catch (e) {
+          document.getElementById("t-pin-msg").innerHTML =
+            alertBox("error", e.message);
+        } finally { btn.disabled = false; btn.textContent = "পাসওয়ার্ড বদলে দিন"; }
+      };
+    } catch (e) { adminError(e); }
+  }
+
+  async function pageAdminHome() {
+    if (!adminGuard()) return;
+    if (store.admin.role === "teacher") { pageTeacherHome(); return; }
+    adminShell("home", `<div class="spinner">লোড হচ্ছে…</div>`);
+    try {
+      const d = await API.rpc("admin_dashboard", { p_token: store.admin.token });
+      const f = d.fees;
+      const quick = ADMIN_MENU.filter(([k, t, ready, mod]) => k !== "home"
+        && moduleOn(mod || k)
+        && ((k !== "subscription" && k !== "sajan") || isInstitutionAdmin()));
+      adminShell("home", `
+        <section class="card"><h2>হোম</h2>
+          <div class="stat-grid">
+            <div class="stat"><strong>${bnNum(d.total_students)}</strong><span>মোট শিক্ষার্থী</span></div>
+            <div class="stat"><strong>${bnNum(d.today_present)}</strong><span>আজ উপস্থিত</span></div>
+            <div class="stat"><strong>${bnNum(d.today_absent)}</strong><span>আজ অনুপস্থিত</span></div>
+            <div class="stat"><strong>${bnNum(d.today_not_marked)}</strong><span>আজ হাজিরা বাকি</span></div>
+            <div class="stat"><strong>${bnNum(d.total_teachers)}</strong><span>শিক্ষক</span></div>
+            ${d.pending_applications == null ? "" :
+              `<div class="stat"><strong>${bnNum(d.pending_applications)}</strong><span>ভর্তি আবেদন অপেক্ষমাণ</span></div>`}
+          </div>
+          ${f ? `<h3 style="margin:18px 0 8px">ফি আদায়</h3>
+          <div class="stat-grid">
+            <div class="stat"><strong>${taka(f.total_due)}</strong><span>মোট নির্ধারিত</span></div>
+            <div class="stat"><strong>${taka(f.today_collected)}</strong><span>আজ আদায়</span></div>
+            <div class="stat"><strong>${taka(f.month_collected)}</strong><span>এই মাসে আদায়</span></div>
+            <div class="stat"><strong>${taka(f.month_expected)}</strong><span>মাসের মাসিক ফি মোট</span></div>
+            <div class="stat"><strong>${taka(f.month_remaining)}</strong><span>এই মাসে বাকি</span></div>
+            <div class="stat"><strong>${taka(f.balance)}</strong><span>মোট বকেয়া</span></div>
+          </div>` : ""}
+        </section>
+        <section class="card"><h2>সব কাজ</h2>
+          <div class="admin-quick">
+            ${quick.map(([k, t]) => `<a href="#/admin/${k}">${t}</a>`).join("")}
+          </div>
+        </section>`);
+    } catch (e) { adminError(e); }
+  }
+
   async function pageAdminStudents() {
     if (!adminGuard()) return;
     adminShell("students", `<div class="spinner">লোড হচ্ছে…</div>`);
@@ -5595,6 +5792,12 @@
       };
       render(students);
       document.getElementById("add-student").onclick = () => studentModal(null, classes);
+      try {
+        if (sessionStorage.getItem("pa-add-student") === "1") {
+          sessionStorage.removeItem("pa-add-student");
+          studentModal(null, classes);
+        }
+      } catch (_) {}
       let t;
       document.getElementById("stu-search").oninput = (e) => {
         clearTimeout(t);
@@ -5636,7 +5839,11 @@
           <p class="muted" style="margin:4px 0 0">মোবাইল নম্বরটাই অভিভাবকের
             username; এই পিন দিয়েই তিনি লগইন করবেন।</p></div>
         <div><label>কার্ডের মেয়াদ</label><input name="card_expiry" type="date" value="${esc(st.card_expiry || "")}"></div>
+        <div><label>ভর্তি ফি (টাকা)</label><input name="admission_fee" type="number" min="0" step="any" inputmode="decimal" value="${esc(st.admission_fee ?? "")}" placeholder="যেমন: 1000"></div>
+        <div><label>মাসিক ফি (টাকা)</label><input name="monthly_fee" type="number" min="0" step="any" inputmode="decimal" value="${esc(st.monthly_fee ?? "")}" placeholder="যেমন: 500"></div>
       </div>
+      <p class="muted" style="margin:4px 0 0">ভর্তি ফি ও মাসিক ফি ছাত্রের মোট
+        নির্ধারিত ফিতে যোগ হবে; বকেয়া ও আদায়ের হিসাব সেখান থেকেই আসবে।</p>
       <label>ঠিকানা</label><textarea name="address" rows="2">${esc(st.address || "")}</textarea>
       ${`<div class="sub-box"><h3>ID কার্ড প্রিভিউ</h3>
         <label>টেমপ্লেট</label>
@@ -5706,6 +5913,8 @@
           date_of_birth: fd.get("date_of_birth") || null, blood_group: fd.get("blood_group"),
           guardian_name: fd.get("guardian_name"), guardian_mobile: fd.get("guardian_mobile"),
           guardian_pin: fd.get("guardian_pin") || "", address: fd.get("address"),
+          admission_fee: fd.get("admission_fee") || 0,
+          monthly_fee: fd.get("monthly_fee") || 0,
           photo_data: photoData || null, card_expiry: fd.get("card_expiry") || null,
         }});
         back.remove(); pageAdminStudents();
@@ -5737,18 +5946,30 @@
           </div></div>`).join("") : `<p class="muted">অপেক্ষমাণ কোনো আবেদন নেই।</p>`}
         </section>`);
       const decide = async (id, approve) => {
-        let pin = null;
+        let pin = null, admFee = 0, monFee = 0;
         if (approve) {
           pin = prompt("অভিভাবকের পিন বসিয়ে দিন (কমপক্ষে ৪ সংখ্যা)।\n" +
             "মোবাইল নম্বরটাই অভিভাবকের username, এই পিন দিয়ে তিনি লগইন করবেন।\n" +
             "একই মোবাইলের আরেক সন্তান থাকলে খালি রাখলেও আগের পিনই চলবে।");
           if (pin === null) return;
           pin = pin.trim() || null;
+          const adm = prompt("ভর্তি ফি কত টাকা? (না থাকলে খালি রাখুন)", "");
+          if (adm === null) return;
+          admFee = Number(adm.trim()) || 0;
+          const mon = prompt("মাসিক ফি কত টাকা? (না থাকলে খালি রাখুন)", "");
+          if (mon === null) return;
+          monFee = Number(mon.trim()) || 0;
+          if (admFee < 0 || monFee < 0) {
+            document.getElementById("app-msg").innerHTML =
+              alertBox("error", "ভর্তি ফি ও মাসিক ফি ঋণাত্মক হতে পারে না।");
+            return;
+          }
         }
         try {
           const r = await API.rpc("admin_decide_application",
             { p_token: store.admin.token, p_id: id, p_approve: approve,
-              p_guardian_pin: pin });
+              p_guardian_pin: pin,
+              p_admission_fee: admFee, p_monthly_fee: monFee });
           if (approve) alert(`অনুমোদন হয়েছে। ছাত্রের আইডি নম্বর: ${r.student_code}\nঅভিভাবক মোবাইল নম্বর ও পিন দিয়ে লগইন করতে পারবেন।`);
           pageAdminApplications();
         } catch (e) { document.getElementById("app-msg").innerHTML = alertBox("error", e.message); }
@@ -5824,7 +6045,7 @@
           <div id="att-msg"></div>
           ${classes.length ? `
           <div class="grid2">
-            <div><label>জামাত</label><select id="att-class">${classOptions(classes)}</select></div>
+            <div><label>জামাত</label><select id="att-class">${classOptions(classes, "", "সব জামাত")}</select></div>
             <div><label>তারিখ</label><input type="date" id="att-date" value="${todayStr()}" max="${todayStr()}"></div>
           </div>
           <div class="btn-row">
@@ -5837,7 +6058,7 @@
         </section>
         ${classes.length ? `<section class="card"><h2>মাসিক হাজিরা রিপোর্ট</h2>
           <div class="grid2">
-            <div><label>জামাত</label><select id="att-m-class">${classOptions(classes)}</select></div>
+            <div><label>জামাত</label><select id="att-m-class">${classOptions(classes, "", "সব জামাত")}</select></div>
             <div><label>মাস</label><input type="month" id="att-month" value="${monthStr()}"></div>
           </div>
           <div id="att-month-list" style="margin-top:12px"><div class="spinner">লোড হচ্ছে…</div></div>
@@ -5851,20 +6072,26 @@
         try {
           const r = await API.rpc("admin_attendance_day", {
             p_token: store.admin.token,
-            p_class_id: document.getElementById("att-class").value,
+            p_class_id: document.getElementById("att-class").value || null,
             p_date: document.getElementById("att-date").value || todayStr() });
           Object.keys(marks).forEach((k) => delete marks[k]);
           r.students.forEach((s) => { if (s.status) marks[s.id] = s.status; });
-          el.innerHTML = r.students.length ? r.students.map((s) => `
+          const showAll = !document.getElementById("att-class").value;
+          let lastClass = null;
+          el.innerHTML = r.students.length ? r.students.map((s) => {
+            const head = showAll && s.class_name !== lastClass
+              ? `<div class="att-group">${esc(s.class_name || "জামাত বসানো হয়নি")}</div>` : "";
+            lastClass = s.class_name;
+            return head + `
             <div class="att-row" data-student="${s.id}">
               ${s.photo_data ? `<img class="avatar" src="${esc(s.photo_data)}" alt="">` : `<div class="avatar"></div>`}
               <div style="flex:1;min-width:130px"><span class="name-font">${esc(s.name)}</span>
-              <div class="muted" style="font-size:.85rem">আইডি: ${esc(s.student_code)}${s.roll_no ? " · রোল: " + esc(s.roll_no) : ""}</div></div>
+              <div class="muted" style="font-size:.85rem">আইডি: ${esc(s.student_code)}${s.roll_no ? " · রোল: " + esc(s.roll_no) : ""}${s.class_name ? " · " + esc(s.class_name) : ""}</div></div>
               <div class="seg" role="group">
                 ${["present", "absent", "leave"].map((st) =>
                   `<button type="button" data-status="${st}" class="${marks[s.id] === st ? "on " + st : ""}" ${canMark ? "" : "disabled"}>${ATT[st]}</button>`).join("")}
               </div>
-            </div>`).join("")
+            </div>`; }).join("")
             : `<p class="muted">এই জামাতে কোনো ছাত্র নেই।</p>`;
           el.querySelectorAll(".att-row").forEach((row) => {
             row.querySelectorAll("[data-status]").forEach((b) => b.onclick = () => {
@@ -5883,7 +6110,7 @@
         try {
           const r = await API.rpc("admin_attendance_month", {
             p_token: store.admin.token,
-            p_class_id: document.getElementById("att-m-class").value,
+            p_class_id: document.getElementById("att-m-class").value || null,
             p_month: document.getElementById("att-month").value || monthStr() });
           el.innerHTML = `
             <p class="muted">এই মাসে হাজিরা দেওয়া হয়েছে ${r.days_marked} দিন।</p>
@@ -5913,7 +6140,7 @@
             const ids = JSON.parse(document.getElementById("att-list").dataset.students || "[]");
             const r = await API.rpc("admin_save_attendance", {
               p_token: store.admin.token,
-              p_class_id: document.getElementById("att-class").value,
+              p_class_id: document.getElementById("att-class").value || null,
               p_date: document.getElementById("att-date").value || todayStr(),
               p_marks: ids.map((id) => ({ student_id: id, status: marks[id] || "none" })) });
             msg.innerHTML = alertBox("ok", `হাজিরা সংরক্ষণ হয়েছে (${r.saved} জনের)।`);
@@ -6081,13 +6308,16 @@
       ]);
       const activeStudents = students.filter((s) => s.is_active !== false);
       const studentOptions = (sel) => `<option value="">— ছাত্র বেছে নিন —</option>` +
-        activeStudents.map((s) => `<option value="${s.id}" ${s.id === sel ? "selected" : ""}>${esc(s.name)} (${esc(s.student_code)}${s.class_name ? " · " + esc(s.class_name) : ""})</option>`).join("");
+        activeStudents.map((s) => `<option value="${s.id}" ${s.id === sel ? "selected" : ""}>${esc(s.name)} (${esc(s.student_code)}${s.roll_no ? " · রোল: " + esc(s.roll_no) : ""}${s.class_name ? " · " + esc(s.class_name) : ""})</option>`).join("");
       adminShell("fees", `
+        <section class="card"><h2>ফি আদায়ের হিসাব</h2>
+          <div id="fee-summary"><div class="spinner">লোড হচ্ছে…</div></div>
+        </section>
         <section class="card"><h2>ফি পরিশোধ নিন</h2>
           <div id="pay-msg"></div>
           <form id="pay-form">
             <label>ছাত্র</label>
-            <input id="pay-search" placeholder="নাম / আইডি লিখে খুঁজুন…">
+            <input id="pay-search" placeholder="নাম / আইডি / রোল লিখে খুঁজুন…">
             <select name="student_id" id="pay-student" required style="margin-top:8px">${studentOptions()}</select>
             <div class="grid2">
               <div><label>খাত</label><input name="title" id="pay-title" required placeholder="যেমন: মাসিক বেতন" list="fee-titles">
@@ -6128,6 +6358,26 @@
           </div><div class="btn-row"><button class="btn" type="submit">খাত যোগ করুন</button></div></form>
         </section>`);
 
+      // --- আদায়ের সারসংক্ষেপ ---
+      const loadSummary = async () => {
+        const el = document.getElementById("fee-summary");
+        if (!el) return;
+        try {
+          const f = await API.rpc("admin_fee_summary",
+            { p_token: store.admin.token });
+          el.innerHTML = `<div class="stat-grid">
+            <div class="stat"><strong>${bnNum(f.total_students)}</strong><span>মোট ছাত্র</span></div>
+            <div class="stat"><strong>${taka(f.total_due)}</strong><span>মোট নির্ধারিত টাকা</span></div>
+            <div class="stat"><strong>${taka(f.today_collected)}</strong><span>আজ আদায়</span></div>
+            <div class="stat"><strong>${taka(f.month_collected)}</strong><span>এই মাসে আদায়</span></div>
+            <div class="stat"><strong>${taka(f.month_expected)}</strong><span>মাসের মাসিক ফি মোট</span></div>
+            <div class="stat"><strong>${taka(f.month_remaining)}</strong><span>এই মাসে বাকি</span></div>
+            <div class="stat"><strong>${taka(f.total_paid)}</strong><span>মোট পরিশোধ</span></div>
+            <div class="stat"><strong>${taka(f.balance)}</strong><span>মোট বকেয়া</span></div>
+          </div>`;
+        } catch (e) { el.innerHTML = alertBox("error", e.message); }
+      };
+
       // --- ফি খাত ---
       const feeMsg = document.getElementById("fee-msg");
       const loadFees = async () => {
@@ -6151,14 +6401,14 @@
               await API.rpc("admin_save_class_fee", { p_token: store.admin.token,
                 p: { id: f.id, class_id: f.class_id, title, amount } });
               feeMsg.innerHTML = alertBox("ok", "খাত হালনাগাদ হয়েছে।");
-              loadFees(); loadDues();
+              loadFees(); loadDues(); loadSummary();
             } catch (e) { feeMsg.innerHTML = alertBox("error", e.message); }
           });
           el.querySelectorAll("[data-fee-del]").forEach((b) => b.onclick = async () => {
             if (!confirm("খাতটা মুছে ফেলবেন? সবার বকেয়া হিসাব বদলে যাবে।")) return;
             try {
               await API.rpc("admin_delete_class_fee", { p_token: store.admin.token, p_id: b.dataset.feeDel });
-              loadFees(); loadDues();
+              loadFees(); loadDues(); loadSummary(); loadSummary();
             } catch (e) { feeMsg.innerHTML = alertBox("error", e.message); }
           });
         } catch (e) { el.innerHTML = alertBox("error", e.message); }
@@ -6173,7 +6423,7 @@
             class_id: fd.get("class_id") || null, title: fd.get("title"), amount: fd.get("amount") } });
           ev.target.reset();
           feeMsg.innerHTML = alertBox("ok", "খাত যোগ হয়েছে।");
-          loadFees(); loadDues();
+          loadFees(); loadDues(); loadSummary();
         } catch (e) { feeMsg.innerHTML = alertBox("error", e.message); }
         finally { btn.disabled = false; }
       };
@@ -6268,13 +6518,13 @@
           msg.innerHTML = alertBox("ok", `টাকা গ্রহণ হয়েছে। রসিদ নম্বর: ${r.receipt_no} · বকেয়া এখন ${taka(r.balance)}।`);
           receiptModal(r);
           ev.target.querySelector("[name=amount]").value = "";
-          payStudent.onchange(); loadDues();
+          payStudent.onchange(); loadDues(); loadSummary();
           if (document.getElementById("hist-student").value === fd.get("student_id")) loadHistory();
         } catch (e) { msg.innerHTML = alertBox("error", e.message); }
         finally { btn.disabled = false; btn.textContent = "টাকা গ্রহণ করে রসিদ দিন"; }
       };
 
-      loadFees(); loadDues();
+      loadSummary(); loadFees(); loadDues();
     } catch (e) { adminError(e); }
   }
 
@@ -6987,14 +7237,38 @@
           el.innerHTML = exams.length ? exams.map((e) => `
             <div class="switch-row"><span><span class="name-font">${esc(e.name)}</span>
               <span class="muted"> · ${esc(e.class_name || "জামাত নেই")}${e.exam_date ? " · " + bnDate(e.exam_date) : ""}
-              · বিষয়: ${bnNum(e.subject_count)}টি · পূর্ণমান মোট: ${bnNum(e.full_total)}</span></span>
+              · বিষয়: ${bnNum(e.subject_count)}টি · পূর্ণমান মোট: ${bnNum(e.full_total)}</span>
+              ${e.is_published === false
+                ? `<span class="badge warn">ফলাফল প্রকাশ হয়নি</span>`
+                : `<span class="badge">ফলাফল প্রকাশিত</span>`}</span>
               <span style="white-space:nowrap">
+                ${canWrite ? `<button class="btn plain small" data-publish="${e.id}">${e.is_published === false ? "ফলাফল পাবলিশ করুন" : "প্রকাশ বন্ধ করুন"}</button>` : ""}
                 <button class="btn small" data-open="${e.id}">খুলুন</button>
                 ${canWrite ? `<button class="btn plain small" data-edit-exam="${e.id}">সম্পাদনা</button>` : ""}
                 ${isMuhtamim ? `<button class="btn danger small" data-del-exam="${e.id}">মুছুন</button>` : ""}
               </span></div>`).join("")
             : `<p class="muted">এখনো কোনো পরীক্ষা তৈরি হয়নি।</p>`;
           el.querySelectorAll("[data-open]").forEach((b) => b.onclick = () => loadDetail(b.dataset.open));
+          el.querySelectorAll("[data-publish]").forEach((b) => b.onclick = async () => {
+            const e = exams.find((x) => x.id === b.dataset.publish);
+            const next = e.is_published === false;
+            if (!confirm(next
+              ? `"${e.name}"-এর ফলাফল পাবলিশ করবেন? অভিভাবকরা তখন ফলাফল দেখতে পাবেন।`
+              : `"${e.name}"-এর ফলাফল প্রকাশ বন্ধ করবেন? অভিভাবকরা আর দেখতে পাবেন না।`)) return;
+            b.disabled = true;
+            try {
+              await API.rpc("admin_publish_exam", { p_token: store.admin.token,
+                p_exam_id: e.id, p_published: next });
+              msg.innerHTML = alertBox("ok", next
+                ? "ফলাফল পাবলিশ হয়েছে। অভিভাবকরা এখন দেখতে পাবেন।"
+                : "ফলাফল প্রকাশ বন্ধ হয়েছে।");
+              loadList();
+              if (current && current.exam && current.exam.id === e.id) loadDetail(e.id);
+            } catch (err) {
+              msg.innerHTML = alertBox("error", err.message);
+              b.disabled = false;
+            }
+          });
           el.querySelectorAll("[data-edit-exam]").forEach((b) => b.onclick = () => {
             const e = exams.find((x) => x.id === b.dataset.editExam);
             const form = document.getElementById("exam-form");
@@ -7032,6 +7306,9 @@
         const ex = current.exam, subs = current.subjects, studs = current.students;
         box.innerHTML = `
         <section class="card"><h2>${esc(ex.name)} — ${esc(ex.class_name)}</h2>
+          <p>${ex.is_published === false
+            ? `<span class="badge warn">ফলাফল প্রকাশ হয়নি — অভিভাবক দেখতে পাচ্ছেন না</span>`
+            : `<span class="badge">ফলাফল প্রকাশিত — অভিভাবক দেখতে পাচ্ছেন</span>`}</p>
           <div id="detail-msg"></div>
           <h3>বিষয়সমূহ</h3>
           ${subs.length ? subs.map((s) => `<div class="switch-row">
@@ -8586,7 +8863,9 @@
     const isMuhtamim = store.admin.role === "muhtamim";
     adminShell("teachers", `<div class="spinner">লোড হচ্ছে…</div>`);
     try {
-      const teachers = await API.rpc("admin_list_teachers", { p_token: store.admin.token });
+      const [teachers, teachClasses] = await Promise.all([
+        API.rpc("admin_list_teachers", { p_token: store.admin.token }),
+        API.rpc("admin_list_classes", { p_token: store.admin.token })]);
       adminShell("teachers", `
         <section class="card"><h2>শিক্ষক তালিকা (${teachers.length})</h2>
           <div id="teach-msg"></div>
@@ -8606,6 +8885,9 @@
                 <span>যোগদান</span><strong>${t.joining_date ? bnDate(t.joining_date) : "—"}</strong>
                 <span>মাসিক বেতন</span><strong>${taka(t.monthly_salary)}</strong>
                 <span>শেষ বেতন</span><strong>${t.last_paid_month ? esc(t.last_paid_month) : "—"}</strong>
+                <span>লগইন</span><strong>${t.has_login ? esc(t.mobile || "চালু") : "নেই"}</strong>
+                <span>দায়িত্বের ক্লাস</span><strong>${(t.class_names || []).length
+                  ? esc(t.class_names.join(", ")) : "—"}</strong>
               </div>
               ${isMuhtamim ? `<div class="btn-row" style="justify-content:center">
                 <button class="btn plain small" data-teach-edit="${t.id}">সম্পাদনা</button>
@@ -8619,6 +8901,15 @@
               <div><label>মোবাইল</label><input name="mobile" inputmode="tel" placeholder="01XXXXXXXXX"></div>
               <div><label>যোগদানের তারিখ</label><input name="joining_date" type="date"></div>
               <div><label>মাসিক বেতন (টাকা)</label><input name="monthly_salary" type="number" min="0" step="any" inputmode="decimal"></div>
+              <div><label>লগইন পাসওয়ার্ড</label><input name="login_pin" type="password" inputmode="numeric" autocomplete="new-password" placeholder="কমপক্ষে ৪ সংখ্যা"></div>
+            </div>
+            <p class="muted" style="margin:8px 0">শিক্ষক মোবাইল নম্বর ও এই পাসওয়ার্ড দিয়ে
+            লগইন করে নিজের প্যানেলে ঢুকবেন। সম্পাদনার সময় পাসওয়ার্ড খালি রাখলে আগেরটাই থাকবে।</p>
+            <label>দায়িত্বের ক্লাস / জামাত</label>
+            <div class="check-grid" id="teach-class-box">
+              ${teachClasses.length ? teachClasses.map((c) =>
+                `<label class="switch-line"><input type="checkbox" name="teach_class" value="${c.id}"> ${esc(c.name)}${c.section ? " (" + esc(c.section) + ")" : ""}</label>`).join("")
+                : `<span class="muted">আগে জামাত / ক্লাস তৈরি করুন।</span>`}
             </div>
             <label class="switch-line"><input type="checkbox" name="is_active" checked> চালু আছেন</label>
             <div class="btn-row"><button class="btn" type="submit" id="teach-submit">শিক্ষক যোগ করুন</button>
@@ -8718,6 +9009,9 @@
               designation: fd.get("designation"), mobile: fd.get("mobile"),
               joining_date: fd.get("joining_date") || null,
               monthly_salary: fd.get("monthly_salary") || 0,
+              login_pin: fd.get("login_pin") || "",
+              class_ids: [...form.querySelectorAll("[name=teach_class]:checked")]
+                .map((x) => x.value),
               is_active: fld(form, "is_active").checked } });
             msg.innerHTML = alertBox("ok", "শিক্ষকের তথ্য সংরক্ষণ হয়েছে।");
             pageAdminTeachers();
@@ -8731,6 +9025,10 @@
           fld(form, "mobile").value = t.mobile || "";
           fld(form, "joining_date").value = t.joining_date || "";
           fld(form, "monthly_salary").value = t.monthly_salary;
+          fld(form, "login_pin").value = "";
+          form.querySelectorAll("[name=teach_class]").forEach((x) => {
+            x.checked = (t.class_ids || []).includes(x.value);
+          });
           fld(form, "is_active").checked = !!t.is_active;
           document.getElementById("teach-submit").textContent = "হালনাগাদ করুন";
           document.getElementById("teach-cancel").style.display = "";
@@ -10005,7 +10303,8 @@
     else if (h === "#superadmin" || h === "#/super-login") loginPage("super");
     else if (h === "#/guardian") pageGuardian();
     else if (h === "#/super") pageSuper();
-    else if (h === "#/admin" || h === "#/admin/students") pageAdminStudents();
+    else if (h === "#/admin" || h === "#/admin/home") pageAdminHome();
+    else if (h === "#/admin/students") pageAdminStudents();
     else if (h === "#/admin/applications") pageAdminApplications();
     else if (h === "#/admin/classes") pageAdminClasses();
     else if (h === "#/admin/attendance") pageAdminAttendance();
