@@ -1844,7 +1844,9 @@
   async function logout(kind) {
     const s = kind === "guardian" ? store.guardian : store.admin;
     if (s && s.token) { try { await API.rpc("logout", { p_token: s.token }); } catch (_) {} }
-    if (kind === "guardian") store.guardian = null; else store.admin = null;
+    if (kind === "guardian") store.guardian = null;
+    else { store.admin = null; subStatusCache = null;
+      try { sessionStorage.removeItem("pa_admin_renew_order"); } catch (_) {} }
     location.hash = "#/";
   }
 
@@ -2158,20 +2160,146 @@
     ["library", "লাইব্রেরি", true], ["teachers", "শিক্ষক ও বেতন", true],
     ["bkash", "বিকাশ পেমেন্ট", true], ["sms", "গেট SMS", true],
     ["reports", "রিপোর্ট", true], ["backup", "ব্যাকআপ", true, "reports"],
+    ["subscription", "সাবস্ক্রিপশন", true],
   ];
+
+  // ---------- সাবস্ক্রিপশন (শুধু প্রতিষ্ঠান অ্যাডমিন = muhtamim) ----------
+  // কঠোর শর্ত: মেয়াদ/সতর্কবার্তা/রিনিউ শিক্ষক, হিসাবরক্ষক বা অভিভাবক
+  // দেখতে পাবে না। তাই UI-তে শুধু muhtamim ভূমিকায় কার্ড/মেনু/ব্যানার
+  // বসে, আর অন্য ভূমিকায় admin_subscription_status RPC ডাকাই হয় না
+  // (সার্ভারেও RPC-টি অ্যাডমিন-শুধু)। অভিভাবক প্যানেল adminShell ব্যবহারই করে না।
+  const SUB_PACKAGES = {
+    small:  { name: "ছোট",   limit: "২০০ শিক্ষার্থী পর্যন্ত",   monthly: 590,  yearly: 5000 },
+    medium: { name: "মাঝারি", limit: "৭০০ শিক্ষার্থী পর্যন্ত",   monthly: 890,  yearly: 8000 },
+    large:  { name: "বড়",    limit: "৭০০-এর বেশি শিক্ষার্থী", monthly: 1390, yearly: 13000 },
+  };
+  const SUB_PRODUCTS = {
+    website: "শুধু ওয়েবসাইট",
+    app: "শুধু অ্যাপ",
+    both: "ওয়েবসাইট + অ্যাপ (দুটোই)",
+  };
+  function isInstitutionAdmin() {
+    return !!(store.admin && store.admin.role === "muhtamim");
+  }
+  // বিকাশ নম্বর: config.js-এর paymentBkashNumber এক জায়গা থেকে আসে।
+  // খালি/ভুল থাকলে ভুয়া নম্বর নয় — সৎ বার্তা, অর্ডার বন্ধ।
+  function paymentBkash() {
+    let n = String(((window.APP_CONFIG || {}).paymentBkashNumber) || "")
+      .replace(/[\s-]/g, "");
+    if (n.startsWith("+880")) n = "0" + n.slice(4);
+    return { number: n, ready: /^01[0-9]{9}$/.test(n) };
+  }
+  let subStatusCache = null; // { token, at, promise }
+  function fetchSubscriptionStatus(force) {
+    if (!isInstitutionAdmin()) return Promise.resolve(null); // অন্য ভূমিকায় RPC নয়
+    const tok = store.admin.token;
+    const now = Date.now();
+    if (!force && subStatusCache && subStatusCache.token === tok &&
+        now - subStatusCache.at < 60000) return subStatusCache.promise;
+    const promise = API.rpc("admin_subscription_status", { p_token: tok })
+      .catch((e) => { if (subStatusCache && subStatusCache.promise === promise)
+        subStatusCache = null; throw e; });
+    subStatusCache = { token: tok, at: now, promise };
+    return promise;
+  }
+  // অবস্থা বোঝা: status/days_left/তারিখ — যেটাই আসুক, সৎভাবে
+  function subState(d) {
+    d = d || {};
+    const status = String(d.status || "").toLowerCase();
+    let days = (d.days_left === null || d.days_left === undefined || d.days_left === "")
+      ? null : Number(d.days_left);
+    if (days !== null && !Number.isFinite(days)) days = null;
+    const exp = d.subscription_expires_at || d.subscription_until || "";
+    if (days === null && exp) {
+      const t = new Date(exp).getTime();
+      if (Number.isFinite(t)) days = Math.ceil((t - Date.now()) / 86400000);
+    }
+    const expired = status === "expired" || (days !== null && days < 0) ||
+      (status === "" && days === null && !!exp && new Date(exp).getTime() < Date.now());
+    const warn = !expired && (status === "expiring" || status === "expiring_soon" ||
+      (days !== null && days <= 7));
+    return { days, exp, expired, warn, status };
+  }
+  function subDaysText(st) {
+    if (st.expired) return st.days !== null && st.days < 0
+      ? bnDigits(Math.abs(st.days)) + " দিন আগে মেয়াদ শেষ হয়েছে"
+      : "মেয়াদ শেষ হয়ে গেছে";
+    if (st.days === null) return "—";
+    if (st.days === 0) return "আজই শেষ দিন";
+    return "আর " + bnDigits(st.days) + " দিন বাকি";
+  }
+  function subscriptionCardHtml(d, onPage) {
+    const st = subState(d);
+    const cls = st.expired ? " is-expired" : st.warn ? " is-warn" : "";
+    const badge = st.expired ? `<span class="badge off">মেয়াদ শেষ</span>`
+      : st.warn ? `<span class="badge warn">মেয়াদ শেষের কাছাকাছি</span>`
+      : `<span class="badge">সাবস্ক্রিপশন চালু</span>`;
+    const alert = st.expired
+      ? alertBox("error", "আপনার প্রতিষ্ঠানের সাবস্ক্রিপশনের মেয়াদ শেষ হয়ে গেছে। " +
+          "সেবা চালু রাখতে এখনই রিনিউ করুন।")
+      : st.warn
+      ? alertBox("info", "সতর্কবার্তা: সাবস্ক্রিপশনের মেয়াদ শেষ হতে " +
+          (st.days === 0 ? "আজই শেষ দিন" : "আর মাত্র " + bnDigits(st.days) + " দিন বাকি") +
+          "। মেয়াদ শেষ হওয়ার আগেই রিনিউ করে নিন।")
+      : "";
+    return `<section class="card sub-card${cls}">
+      <div class="sub-head"><h2>সাবস্ক্রিপশন</h2>${badge}</div>
+      ${alert}
+      <div class="sub-grid">
+        <div class="sub-stat"><span>প্রতিষ্ঠান</span>
+          <strong>${esc(d.institution_name || settings().name || "—")}</strong></div>
+        <div class="sub-stat"><span>প্রতিষ্ঠানের নির্দিষ্ট আইডি</span>
+          <strong dir="ltr">${esc(d.public_code || "—")}</strong></div>
+        <div class="sub-stat"><span>মেয়াদ শেষের তারিখ</span>
+          <strong>${st.exp ? esc(bnDate(st.exp)) : "এখনো বসানো হয়নি"}</strong></div>
+        <div class="sub-stat"><span>বাকি সময়</span>
+          <strong>${esc(subDaysText(st))}</strong></div>
+      </div>
+      <div class="btn-row">
+        ${onPage
+          ? `<a class="btn" href="#renew-box">রিনিউ করুন</a>`
+          : `<a class="btn" href="#/admin/subscription">রিনিউ করুন</a>`}
+      </div>
+    </section>`;
+  }
+  // অন্য অ্যাডমিন পেজের উপরে শুধু সতর্ক ব্যানার (৭ দিন বা কম / মেয়াদ শেষ)
+  async function loadSubscriptionBanner() {
+    if (!isInstitutionAdmin()) return;
+    const slot = document.getElementById("sub-banner-slot");
+    if (!slot) return;
+    try {
+      const d = await fetchSubscriptionStatus(false);
+      if (!d || !document.body.contains(slot)) return;
+      const st = subState(d);
+      if (!st.expired && !st.warn) { slot.innerHTML = ""; return; }
+      slot.innerHTML = `<div class="sub-banner ${st.expired ? "is-expired" : "is-warn"}"
+          role="alert">
+        <span>${st.expired
+          ? "সাবস্ক্রিপশনের মেয়াদ শেষ হয়ে গেছে।"
+          : "সাবস্ক্রিপশনের মেয়াদ শেষ হতে " +
+            (st.days === 0 ? "আজই শেষ দিন" : "আর মাত্র " + bnDigits(st.days) + " দিন বাকি") + "।"}
+        </span>
+        <a class="btn ${st.expired ? "" : "gold"} small" href="#/admin/subscription">রিনিউ করুন</a>
+      </div>`;
+    } catch (_) { slot.innerHTML = ""; } // RPC না এলে প্যানেল ভাঙবে না
+  }
+
   function adminShell(active, body) {
     const a = store.admin;
     shell(`<div class="admin-wrap">
       <aside class="side-nav">
         <div style="padding:8px 12px"><strong class="name-font">${esc(a.display_name || a.role)}</strong>
         <div class="muted" style="font-size:.85rem">${{ muhtamim: "মুহতামিম", accountant: "হিসাবরক্ষক", teacher: "শিক্ষক" }[a.role] || a.role}</div></div>
-        ${ADMIN_MENU.filter(([k, t, ready, mod]) => moduleOn(mod || k)).map(([k, t, ready]) => ready
+        ${ADMIN_MENU.filter(([k, t, ready, mod]) => moduleOn(mod || k) &&
+          (k !== "subscription" || isInstitutionAdmin())).map(([k, t, ready]) => ready
           ? `<a href="#/admin/${k}" class="${k === active ? "active" : ""}">${t}</a>`
           : `<span class="soon">${t}<span class="soon-tag">পরের ধাপে</span></span>`).join("")}
         <a href="#" id="a-logout">লগআউট</a>
       </aside>
-      <div>${body}</div></div>`, null, true);
+      <div>${active !== "subscription" && isInstitutionAdmin()
+        ? `<div id="sub-banner-slot"></div>` : ""}${body}</div></div>`, null, true);
     document.getElementById("a-logout").onclick = (e) => { e.preventDefault(); logout("admin"); };
+    if (active !== "subscription" && isInstitutionAdmin()) loadSubscriptionBanner();
   }
   function adminGuard() {
     if (!store.admin || store.admin.role === "super_admin") { location.hash = "#/admin-login"; return false; }
@@ -2181,6 +2309,345 @@
     if (/লগইন মেয়াদ/.test(e.message)) { store.admin = null; location.hash = "#/admin-login"; return; }
     adminShell("", `<section class="card">${alertBox("error", e.message)}
       <div class="btn-row"><button class="btn plain" onclick="location.reload()">আবার চেষ্টা করুন</button></div></section>`);
+  }
+
+
+  // ---------- অ্যাডমিন: সাবস্ক্রিপশন ও রিনিউ (শুধু প্রতিষ্ঠান অ্যাডমিন) ----------
+  async function pageAdminSubscription() {
+    if (!adminGuard()) return;
+    // শিক্ষক/হিসাবরক্ষক সরাসরি ঠিকানা লিখলেও কার্ড/RPC কিছুই নয় —
+    // নীরবে ছাত্র পেজে ফেরত (প্যানেলে এই অংশের কোনো চিহ্ন থাকবে না)
+    if (!isInstitutionAdmin()) { location.hash = "#/admin/students"; return; }
+    adminShell("subscription", `<div class="spinner">লোড হচ্ছে…</div>`);
+    let status = null, statusErr = null;
+    try { status = await fetchSubscriptionStatus(true); }
+    catch (e) { statusErr = e; }
+    if (!isInstitutionAdmin()) return; // লোডের মধ্যে লগআউট/ভূমিকা বদল
+    const bk = paymentBkash();
+    const pkgBtns = Object.entries(SUB_PACKAGES).map(([k, p]) => `
+      <button type="button" class="renew-opt" data-sub-package="${k}" aria-pressed="false">
+        <strong>${p.name} প্যাকেজ</strong>
+        <span>${p.limit}</span>
+        <span>মাসিক ${taka(p.monthly)} · বার্ষিক ${taka(p.yearly)}</span>
+      </button>`).join("");
+    const prodBtns = Object.entries(SUB_PRODUCTS).map(([k, t]) => `
+      <button type="button" class="renew-opt" data-sub-product="${k}" aria-pressed="false">
+        <strong>${t}</strong>
+      </button>`).join("");
+    adminShell("subscription", `
+      <div id="sub-card-slot">${status
+        ? subscriptionCardHtml(status, true)
+        : `<section class="card sub-card"><h2>সাবস্ক্রিপশন</h2>
+           ${alertBox("error", "সাবস্ক্রিপশনের তথ্য এখন আসছে না" +
+             (statusErr ? " — " + statusErr.message : "") +
+             "। কিছুক্ষণ পরে আবার চেষ্টা করুন।")}
+           <div class="btn-row"><button class="btn plain" id="sub-retry">আবার চেষ্টা করুন</button></div>
+           </section>`}</div>
+      <section class="card" id="renew-box">
+        <h2>সাবস্ক্রিপশন রিনিউ</h2>
+        <p class="muted">প্যাকেজ, মেয়াদ ও পণ্য বেছে অর্ডার তৈরি করুন, তারপর বিকাশে
+          টাকা পাঠিয়ে ট্রানজেকশন আইডি জমা দিন। লগইন থাকায় আপনার প্রতিষ্ঠান
+          নিজে থেকেই চেনা হবে — আলাদা আইডি বসাতে হবে না।</p>
+        ${bk.ready ? "" : alertBox("info",
+          "বিকাশ নম্বর শীঘ্রই জানানো হবে — নম্বর বসানো হলেই এখান থেকে রিনিউ করা যাবে।")}
+        <div id="renew-msg"></div>
+        <h3>১. প্যাকেজ বেছে নিন</h3>
+        <div class="renew-options">${pkgBtns}</div>
+        <h3>২. মেয়াদ</h3>
+        <div class="seg sub-seg" role="group" aria-label="মেয়াদ">
+          <button type="button" data-sub-billing="monthly">মাসিক</button>
+          <button type="button" data-sub-billing="yearly">বার্ষিক</button>
+        </div>
+        <h3>৩. পণ্য</h3>
+        <div class="renew-options">${prodBtns}</div>
+        <div class="sub-summary" id="renew-summary"></div>
+        <div class="btn-row">
+          <button class="btn" id="renew-create" ${bk.ready ? "" : "disabled"}>অর্ডার তৈরি করুন</button>
+          <span class="muted" id="renew-lock-note" hidden>অর্ডার তৈরি হয়ে গেছে — বাছাই বদলাতে নিচে "নতুন অর্ডার শুরু করুন" চাপুন।</span>
+        </div>
+        <div id="renew-step2" hidden>
+          <h3>৪. বিকাশে টাকা পাঠান</h3>
+          <p>অর্ডার কোড: <strong dir="ltr" id="renew-order-code">—</strong>
+            <span class="muted">(নিজের কাছে রেখে দিন)</span></p>
+          <div class="sub-grid">
+            <div class="sub-stat"><span>বিকাশ নম্বর</span>
+              <strong dir="ltr" id="renew-bkash-number">${esc(bk.number)}</strong>
+              <button type="button" class="btn plain small" id="renew-copy-number">নম্বর কপি করুন</button></div>
+            <div class="sub-stat"><span>পরিমাণ</span>
+              <strong id="renew-amount">—</strong>
+              <button type="button" class="btn plain small" id="renew-copy-amount">পরিমাণ কপি করুন</button></div>
+          </div>
+          <p class="muted">উপরের নম্বরে ঠিক <strong id="renew-amount-inline">—</strong>
+            টাকা পাঠান। কম বা বেশি পাঠালে পেমেন্ট মেলাতে দেরি হতে পারে।</p>
+          <h3>৫. পাঠানো নম্বর ও ট্রানজেকশন আইডি জমা দিন</h3>
+          <p class="muted">যে নম্বর থেকে টাকা পাঠিয়েছেন সেই নম্বর, TrxID ও
+            পরিমাণ — তিনটাই SMS-এর সঙ্গে মিললেই পেমেন্ট যাচাই হবে।</p>
+          <div id="renew-trx-msg"></div>
+          <form id="renew-trx-form">
+            <label>যে নম্বর থেকে টাকা পাঠিয়েছেন</label>
+            <input id="renew-sender" type="tel" inputmode="numeric" dir="ltr"
+              autocomplete="tel" placeholder="01XXXXXXXXX" required>
+            <label>বিকাশের ট্রানজেকশন আইডি (TrxID)</label>
+            <input id="renew-trx" dir="ltr" autocomplete="off"
+              placeholder="যেমন: ABC123XYZ" required>
+            <div class="btn-row">
+              <button class="btn" type="submit" id="renew-trx-btn">নম্বর ও ট্রানজেকশন আইডি জমা দিন</button>
+              <button class="btn plain" type="button" id="renew-reset">নতুন অর্ডার শুরু করুন</button>
+            </div>
+          </form>
+          <div id="renew-status" hidden></div>
+          <div class="btn-row">
+            <button class="btn plain" type="button" id="renew-recheck" hidden>অবস্থা আবার চেক করুন</button>
+          </div>
+        </div>
+      </section>`);
+    const retry = document.getElementById("sub-retry");
+    if (retry) retry.onclick = () => pageAdminSubscription();
+
+    // ----- রিনিউ ফ্লোর অবস্থা -----
+    const selected = { package: "medium", billing: "yearly", product: "both" };
+    let order = null; // { order_id, order_code, amount }
+    let trxSubmitted = false;
+    let pollTimer = null, pollCount = 0;
+    const $ = (id) => document.getElementById(id);
+    const expectedAmount = () => SUB_PACKAGES[selected.package][selected.billing];
+    function renderSelection() {
+      document.querySelectorAll("[data-sub-package]").forEach((b) => {
+        const on = b.dataset.subPackage === selected.package;
+        b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on));
+      });
+      document.querySelectorAll("[data-sub-product]").forEach((b) => {
+        const on = b.dataset.subProduct === selected.product;
+        b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on));
+      });
+      document.querySelectorAll("[data-sub-billing]").forEach((b) => {
+        const on = b.dataset.subBilling === selected.billing;
+        b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on));
+      });
+      $("renew-summary").innerHTML =
+        `<span>${esc(SUB_PACKAGES[selected.package].name)} প্যাকেজ</span>` +
+        `<span>${selected.billing === "yearly" ? "বার্ষিক" : "মাসিক"}</span>` +
+        `<span>${esc(SUB_PRODUCTS[selected.product])}</span>` +
+        `<strong>মোট ${taka(expectedAmount())}</strong>`;
+    }
+    document.querySelectorAll("[data-sub-package]").forEach((b) => b.onclick = () => {
+      if (order) return; selected.package = b.dataset.subPackage; renderSelection();
+    });
+    document.querySelectorAll("[data-sub-product]").forEach((b) => b.onclick = () => {
+      if (order) return; selected.product = b.dataset.subProduct; renderSelection();
+    });
+    document.querySelectorAll("[data-sub-billing]").forEach((b) => b.onclick = () => {
+      if (order) return; selected.billing = b.dataset.subBilling; renderSelection();
+    });
+    function lockSelection(lock) {
+      document.querySelectorAll("[data-sub-package],[data-sub-product],[data-sub-billing]")
+        .forEach((b) => { b.disabled = lock; });
+      $("renew-create").disabled = lock || !bk.ready;
+      $("renew-lock-note").hidden = !lock;
+    }
+    function saveOrder() {
+      try { sessionStorage.setItem("pa_admin_renew_order", JSON.stringify({
+        order, selected, trxSubmitted,
+        public_code: (status && status.public_code) || "",
+      })); } catch (_) {}
+    }
+    function showOrderSteps() {
+      $("renew-step2").hidden = false;
+      $("renew-order-code").textContent = order.order_code || "—";
+      $("renew-amount").textContent = taka(order.amount);
+      $("renew-amount-inline").textContent = taka(order.amount);
+    }
+    function copyText(text, btn) {
+      const done = () => { const old = btn.textContent;
+        btn.textContent = "কপি হয়েছে";
+        setTimeout(() => { btn.textContent = old; }, 1800); };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done).catch(() => fallback());
+      } else fallback();
+      function fallback() {
+        const ta = document.createElement("textarea");
+        ta.value = text; document.body.appendChild(ta); ta.select();
+        try { document.execCommand("copy"); done(); } catch (_) {}
+        ta.remove();
+      }
+    }
+    $("renew-copy-number").onclick = (e) => copyText(bk.number, e.currentTarget);
+    $("renew-copy-amount").onclick = (e) => { if (order) copyText(String(order.amount), e.currentTarget); };
+
+    // ধাপ: অর্ডার তৈরি (লগইন টোকেনেই প্রতিষ্ঠান চেনা)
+    $("renew-create").onclick = async (e) => {
+      if (!bk.ready || order || !isInstitutionAdmin()) return;
+      const btn = e.currentTarget, msg = $("renew-msg");
+      btn.disabled = true; btn.textContent = "অর্ডার তৈরি হচ্ছে…"; msg.innerHTML = "";
+      try {
+        const r = await API.rpc("admin_payment_create_order", {
+          p_token: store.admin.token,
+          p_package: selected.package,
+          p_billing: selected.billing,
+          p_product: selected.product,
+        });
+        const oid = r && (r.order_id ?? r.id);
+        if (oid === null || oid === undefined || oid === "")
+          throw new Error("অর্ডার তৈরি হয়নি। আবার চেষ্টা করুন।");
+        order = { order_id: oid, order_code: (r && r.order_code) || "",
+          amount: (r && r.amount != null) ? Number(r.amount) : expectedAmount() };
+        trxSubmitted = false;
+        saveOrder(); lockSelection(true); showOrderSteps();
+        btn.textContent = "অর্ডার তৈরি হয়েছে";
+        $("renew-step2").scrollIntoView({ behavior: "smooth", block: "start" });
+      } catch (err) {
+        msg.innerHTML = alertBox("error", err.message);
+        btn.disabled = false; btn.textContent = "অর্ডার তৈরি করুন";
+      }
+    };
+
+    // অবস্থা: সফল দাবি শুধু সার্ভার মিল/অনুমোদন বললেই
+    const PAY_OK = ["approved", "matched", "paid", "success", "successful",
+      "verified", "confirmed", "completed"];
+    const PAY_BAD = ["amount_mismatch", "sender_mismatch", "mismatch",
+      "rejected", "failed",
+      "invalid", "expired", "cancelled", "canceled", "duplicate"];
+    function stopPoll() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
+    function startPoll() {
+      stopPoll(); pollCount = 0;
+      pollTimer = setInterval(() => {
+        pollCount++;
+        if (pollCount > 15 || !order || !$("renew-status")) { stopPoll(); return; }
+        checkStatus(true);
+      }, 20000);
+    }
+    async function refreshCard() {
+      try {
+        const d = await fetchSubscriptionStatus(true);
+        const slot = $("sub-card-slot");
+        if (d && slot) slot.innerHTML = subscriptionCardHtml(d, true);
+      } catch (_) { /* কার্ড আগেরটাই থাকবে */ }
+    }
+    function showStatus(rawStatus, message) {
+      const s = String(rawStatus || "").toLowerCase();
+      const box = $("renew-status");
+      if (!box) return;
+      box.hidden = false;
+      $("renew-recheck").hidden = true;
+      if (PAY_OK.includes(s)) {
+        stopPoll();
+        box.innerHTML = alertBox("ok", message ||
+          "পেমেন্ট মিলে গেছে। মেয়াদ বাড়ানো হলে উপরের সাবস্ক্রিপশন কার্ডে নতুন তারিখ দেখা যাবে। অর্ডার কোডটি নিজের কাছে রেখে দিন।");
+        $("renew-trx").disabled = true;
+        $("renew-sender").disabled = true;
+        $("renew-trx-btn").disabled = true;
+        refreshCard();
+      } else if (PAY_BAD.includes(s)) {
+        stopPoll();
+        box.innerHTML = alertBox("error", message ||
+          "পেমেন্ট মেলানো যায়নি — পাঠানো নম্বর, পরিমাণ বা ট্রানজেকশন আইডিতে ভুল থাকতে পারে। ঠিক করে আবার জমা দিন। টাকা পাঠিয়ে থাকলে অর্ডার কোড, পাঠানো নম্বর ও ট্রানজেকশন আইডি জানালে যাচাই করে দেওয়া হবে।");
+        $("renew-trx").disabled = false;
+        $("renew-sender").disabled = false;
+        $("renew-trx-btn").disabled = false;
+      } else {
+        box.innerHTML = alertBox("info", message ||
+          "ট্রানজেকশন আইডি পেয়েছি, যাচাই চলছে। কিছুক্ষণ অপেক্ষা করুন — সাধারণত অল্প সময়েই মিলে যায়। তারপর আবার চেক করুন।");
+        $("renew-recheck").hidden = false;
+        startPoll();
+      }
+    }
+    async function checkStatus(silent) {
+      if (!order) return;
+      const btn = $("renew-recheck");
+      if (!silent && btn) { btn.disabled = true; btn.textContent = "চেক করা হচ্ছে…"; }
+      try {
+        const r = await API.rpc("payment_order_status", { p_order_id: order.order_id });
+        showStatus(typeof r === "string" ? r : (r && r.status),
+          r && (r.message_bn || r.message));
+      } catch (_) {
+        if (!silent) {
+          const box = $("renew-status");
+          if (box) { box.hidden = false;
+            box.innerHTML = alertBox("info",
+              "এই মুহূর্তে অর্ডারের অবস্থা জানা যাচ্ছে না। কিছুক্ষণ পরে আবার চেক করুন। টাকা পাঠিয়ে থাকলে অর্ডার কোড ও ট্রানজেকশন আইডি নিজের কাছে রাখুন।"); }
+          if (btn) btn.hidden = false;
+        }
+      } finally {
+        if (!silent && btn) { btn.disabled = false; btn.textContent = "অবস্থা আবার চেক করুন"; }
+      }
+    }
+    $("renew-recheck").onclick = () => checkStatus(false);
+
+    // ধাপ: ট্রানজেকশন আইডি জমা
+    $("renew-trx-form").onsubmit = async (ev) => {
+      ev.preventDefault();
+      if (!order) return;
+      let sender = $("renew-sender").value
+        .replace(/[০-৯]/g, (d) => "০১২৩৪৫৬৭৮৯".indexOf(d))
+        .replace(/[\s-]/g, "");
+      if (sender.indexOf("+880") === 0) sender = "0" + sender.slice(4);
+      else if (sender.indexOf("880") === 0 && sender.length === 13)
+        sender = "0" + sender.slice(3);
+      const trx = $("renew-trx").value.replace(/\s/g, "").toUpperCase();
+      const msg = $("renew-trx-msg");
+      if (!/^01[0-9]{9}$/.test(sender)) {
+        msg.innerHTML = alertBox("error",
+          "যে নম্বর থেকে টাকা পাঠিয়েছেন সেই সঠিক মোবাইল নম্বর দিন — 01 দিয়ে শুরু, ১১ সংখ্যা।");
+        return;
+      }
+      if (!/^[A-Z0-9]{6,20}$/.test(trx)) {
+        msg.innerHTML = alertBox("error",
+          "ট্রানজেকশন আইডি ঠিকমতো লিখুন — বিকাশের SMS-এ থাকা আইডিটি হুবহু বসান।");
+        return;
+      }
+      const btn = $("renew-trx-btn");
+      btn.disabled = true; btn.textContent = "জমা দেওয়া হচ্ছে…"; msg.innerHTML = "";
+      try {
+        const r = await API.rpc("payment_submit_trx",
+          { p_order_id: order.order_id, p_trx_id: trx,
+            p_sender_number: sender });
+        trxSubmitted = true; saveOrder();
+        btn.textContent = "নম্বর ও ট্রানজেকশন আইডি জমা দিন";
+        const st = typeof r === "string" ? r : (r && r.status);
+        if (st) showStatus(st, r && (r.message_bn || r.message));
+        else checkStatus(true);
+      } catch (err) {
+        msg.innerHTML = alertBox("error", err.message);
+        btn.disabled = false;
+        btn.textContent = "নম্বর ও ট্রানজেকশন আইডি জমা দিন";
+      }
+    };
+
+    $("renew-reset").onclick = () => {
+      stopPoll(); order = null; trxSubmitted = false;
+      try { sessionStorage.removeItem("pa_admin_renew_order"); } catch (_) {}
+      lockSelection(false);
+      $("renew-step2").hidden = true;
+      $("renew-status").hidden = true;
+      $("renew-trx").value = "";
+      $("renew-trx").disabled = false;
+      $("renew-sender").value = "";
+      $("renew-sender").disabled = false;
+      $("renew-trx-btn").disabled = false;
+      $("renew-create").textContent = "অর্ডার তৈরি করুন";
+      renderSelection();
+      $("renew-box").scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+
+    renderSelection();
+    // পেজ রিফ্রেশ হলেও একই প্রতিষ্ঠানের আগের অর্ডার ফিরিয়ে আনা
+    try {
+      const saved = JSON.parse(sessionStorage.getItem("pa_admin_renew_order") || "null");
+      if (saved && saved.order && saved.order.order_id != null && bk.ready &&
+          (!saved.public_code || !status || !status.public_code ||
+           saved.public_code === status.public_code)) {
+        if (SUB_PACKAGES[saved.selected.package]) selected.package = saved.selected.package;
+        if (["monthly", "yearly"].includes(saved.selected.billing))
+          selected.billing = saved.selected.billing;
+        if (SUB_PRODUCTS[saved.selected.product]) selected.product = saved.selected.product;
+        order = saved.order;
+        trxSubmitted = !!saved.trxSubmitted;
+        renderSelection(); lockSelection(true);
+        $("renew-create").textContent = "অর্ডার তৈরি হয়েছে";
+        showOrderSteps();
+        if (trxSubmitted) { showStatus("submitted", ""); checkStatus(true); }
+      }
+    } catch (_) {}
   }
 
   async function pageAdminStudents() {
@@ -4943,7 +5410,53 @@
     module_set: "মডিউল চালু/বন্ধ", admin_create: "অ্যাডমিন অ্যাকাউন্ট তৈরি",
     super_admin_create: "সুপার অ্যাডমিন অ্যাকাউন্ট তৈরি",
     admin_pin_reset: "PIN রিসেট", admin_set_active: "অ্যাকাউন্ট চালু/বন্ধ",
-    lead_mark_seen: "লিড দেখা হয়েছে চিহ্ন" };
+    lead_mark_seen: "লিড দেখা হয়েছে চিহ্ন",
+    payment_approve: "পেমেন্ট অনুমোদন", payment_reject: "পেমেন্ট বাতিল",
+    payment_decide: "পেমেন্ট সিদ্ধান্ত",
+    payment_device_create: "SMS ডিভাইস সিক্রেট তৈরি" };
+
+  // ----- পেমেন্ট (SMS-ডিটেক্ট) -----
+  // অবস্থা: created/submitted/matched/amount_mismatch/sender_mismatch/
+  // rejected/approved
+  const PAY_STATUS = {
+    created: ["অর্ডার তৈরি", ""],
+    submitted: ["যাচাই অপেক্ষমাণ", "warn"],
+    matched: ["SMS মিলেছে", ""],
+    amount_mismatch: ["পরিমাণ মেলেনি", "warn"],
+    sender_mismatch: ["পাঠানো নম্বর মেলেনি", "warn"],
+    approved: ["অনুমোদিত", ""],
+    rejected: ["বাতিল", "off"],
+  };
+  // অপেক্ষমাণ (submitted/amount_mismatch/sender_mismatch) সবার আগে
+  const PAY_PRIORITY = { sender_mismatch: 0, amount_mismatch: 1,
+    submitted: 2, matched: 3, created: 4, approved: 5, rejected: 6 };
+  function payPackage(v) {
+    const names = { small: "ছোট", medium: "মাঝারি", large: "বড়",
+      basic: "বেসিক", standard: "স্ট্যান্ডার্ড", premium: "প্রিমিয়াম" };
+    return names[String(v || "").toLowerCase()] || v || "—";
+  }
+  function payProduct(v) {
+    const names = { website: "শুধু ওয়েবসাইট", app: "শুধু অ্যাপ",
+      both: "দুটোই", website_app: "দুটোই", "website+app": "দুটোই" };
+    return names[String(v || "").toLowerCase()] || v || "—";
+  }
+  function payOrderType(v) {
+    const names = { new: "নতুন", renew: "রিনিউ", renewal: "রিনিউ",
+      "নতুন": "নতুন", "রিনিউ": "রিনিউ" };
+    return names[String(v || "").toLowerCase()] || v || "—";
+  }
+  function payBilling(v) {
+    const names = { monthly: "মাসিক", month: "মাসিক",
+      yearly: "বার্ষিক", annual: "বার্ষিক", year: "বার্ষিক" };
+    return names[String(v || "").toLowerCase()] || v || "—";
+  }
+  // RPC-র ফিল্ডের নামে সামান্য হেরফের থাকলেও যাতে দেখা যায়
+  function payFirst(obj, keys) {
+    for (const k of keys) {
+      if (obj && obj[k] !== undefined && obj[k] !== null && obj[k] !== "") return obj[k];
+    }
+    return "";
+  }
 
   // নাম থেকে slug সাজেশন (ইংরেজি অংশ থাকলে সেটা, নইলে ধরন অনুযায়ী)
   function slugSuggest(name, type) {
@@ -4971,16 +5484,33 @@
     const soft = async (fn) => { try { return { ok: true, data: await fn() }; }
       catch (e) { return { ok: false, error: e }; } };
     try {
-      const [list, leadsR, supersR, auditR] = await Promise.all([
+      const [list, leadsR, supersR, auditR, payR] = await Promise.all([
         API.rpc("super_list_madrasas", { p_token: tok }),
         soft(() => API.rpc("super_list_leads", { p_token: tok, p_limit: 100 })),
         soft(() => API.rpc("super_list_admins", { p_token: tok, p_madrasa: null })),
         soft(() => API.rpc("super_list_audit", { p_token: tok, p_limit: 50 })),
+        soft(() => API.rpc("super_payment_list", { p_token: tok })),
       ]);
       const leads = leadsR.ok ? (leadsR.data.leads || []) : [];
       const newLeads = leadsR.ok ? (leadsR.data.new_count || 0) : 0;
       const superAdmins = supersR.ok ? supersR.data : [];
       const audit = auditR.ok ? auditR.data : [];
+      // পেমেন্ট: { orders: [...], sms: [...] } আকারে আসার কথা;
+      // নামে হেরফের থাকলেও যাতে তালিকা দেখা যায় সেজন্য বিকল্প নামও ধরা হলো।
+      const payData = (payR.ok && payR.data) ? payR.data : {};
+      const payOrders = (Array.isArray(payData) ? payData
+        : (payData.orders || payData.payments || payData.payment_orders || []))
+        .slice().sort((a, b) => {
+          const pa = PAY_PRIORITY[a.status] ?? 6;
+          const pb = PAY_PRIORITY[b.status] ?? 6;
+          if (pa !== pb) return pa - pb;
+          return new Date(b.created_at || 0) - new Date(a.created_at || 0);
+        });
+      const paySms = Array.isArray(payData) ? []
+        : (payData.sms || payData.sms_list || payData.sms_messages || payData.messages || []);
+      const payPending = payOrders.filter((o) =>
+        o.status === "submitted" || o.status === "amount_mismatch" ||
+        o.status === "sender_mismatch").length;
       const sqlNote = (!leadsR.ok || !supersR.ok || !auditR.ok)
         ? `<div class="alert info">কিছু অংশ এখনো আসছে না — step9.sql ডেটাবেসে চালানো হয়েছে কিনা দেখুন।</div>` : "";
 
@@ -5045,6 +5575,110 @@
           : `<p class="muted">এখনো কোনো লিড আসেনি।</p>`}
       </section>`;
 
+      const payOrderRow = (o) => {
+        const st = PAY_STATUS[o.status] || [o.status || "—", ""];
+        const pending = o.status === "submitted" ||
+          o.status === "amount_mismatch" || o.status === "sender_mismatch";
+        const final = o.status === "approved" || o.status === "rejected";
+        const inst = payFirst(o, ["institution_name", "institution", "madrasa_name", "name"]);
+        const contact = payFirst(o, ["contact_name", "contact"]);
+        const phone = payFirst(o, ["phone", "contact_phone", "mobile"]);
+        const trx = payFirst(o, ["trx_id", "trxid", "transaction_id"]);
+        const senderNo = payFirst(o, ["sender_number", "sender"]);
+        const pubCode = payFirst(o, ["public_code", "institution_code"]);
+        const product = payProduct(payFirst(o, ["product", "product_type"]));
+        const orderType = payOrderType(payFirst(o, ["order_type", "type", "kind"]));
+        const info = [o.order_code, inst, pubCode && ("আইডি: " + pubCode),
+          product !== "—" && product, orderType !== "—" && orderType,
+          taka(o.amount), senderNo && ("পাঠানো নম্বর: " + senderNo),
+          trx && ("TrxID: " + trx)]
+          .filter(Boolean).join(" · ");
+        return `<tr${pending ? ` class="pay-pending"` : ""}>
+          <td>${esc(o.order_code || "—")}</td>
+          <td><strong>${esc(inst || "—")}</strong>
+            ${contact ? `<br><span class="muted">${esc(contact)}</span>` : ""}</td>
+          <td dir="ltr">${esc(pubCode || "—")}</td>
+          <td>${phone ? `<a href="tel:${esc(phone)}">${esc(phone)}</a>` : "—"}</td>
+          <td>${esc(product)}</td>
+          <td>${esc(orderType)}</td>
+          <td>${esc(payPackage(payFirst(o, ["package", "package_name", "plan"])))}</td>
+          <td>${esc(payBilling(payFirst(o, ["billing", "billing_cycle", "cycle", "period"])))}</td>
+          <td>${taka(o.amount)}</td>
+          <td dir="ltr">${esc(trx || "—")}${senderNo
+            ? `<br><span class="muted">${esc(senderNo)}</span>` : ""}</td>
+          <td><span class="badge ${st[1]}">${esc(st[0])}</span>
+            ${o.note ? `<br><span class="muted">${esc(o.note)}</span>` : ""}</td>
+          <td>${esc(superDateTime(o.created_at))}</td>
+          <td><span class="pay-actions">
+            <input data-pay-note="${o.id}" placeholder="নোট (ঐচ্ছিক)" aria-label="নোট"
+              ${final ? "disabled" : ""}>
+            <button class="btn small" data-pay-decide="approve" data-pay-order="${o.id}"
+              data-pay-info="${esc(info)}" ${final ? "disabled" : ""}>অনুমোদন</button>
+            <button class="btn plain small" data-pay-decide="reject" data-pay-order="${o.id}"
+              data-pay-info="${esc(info)}" ${final ? "disabled" : ""}>বাতিল</button>
+          </span></td>
+        </tr>`;
+      };
+
+      const paySmsRow = (s) => {
+        const sender = payFirst(s, ["sender", "from", "address", "sender_id"]);
+        const trx = payFirst(s, ["trx_id", "trxid", "transaction_id"]);
+        const official = s.is_official ?? s.official ?? s.verified_sender;
+        const matched = s.matched ?? s.is_matched ??
+          ((s.order_id || s.matched_order_id) ? true : undefined);
+        const body = payFirst(s, ["body", "text", "message", "raw_body"]);
+        return `<tr>
+          <td>${esc(sender || "—")}
+            ${body ? `<br><span class="muted pay-sms-body">${esc(body)}</span>` : ""}</td>
+          <td>${s.amount === undefined || s.amount === null || s.amount === ""
+            ? "—" : taka(s.amount)}</td>
+          <td dir="ltr">${esc(trx || "—")}</td>
+          <td>${official === undefined || official === null ? "—"
+            : official ? `<span class="badge">অফিসিয়াল</span>`
+            : `<span class="badge warn">অফিসিয়াল নয়</span>`}</td>
+          <td>${matched === undefined ? "—"
+            : matched ? `<span class="badge">অর্ডারে মিলেছে</span>`
+            : `<span class="badge warn">মেলেনি</span>`}</td>
+          <td>${esc(superDateTime(s.received_at || s.created_at || s.sms_at))}</td>
+        </tr>`;
+      };
+
+      const paymentSection = `
+      <section class="card" id="payment-card">
+        <h2>পেমেন্ট ${payPending ? `<span class="badge warn">অপেক্ষমাণ ${bnDigits(payPending)}টি</span>` : ""}</h2>
+        <div id="payment-msg"></div>
+        <p class="muted">অপেক্ষমাণ অর্ডার সবার আগে দেখানো হচ্ছে। অনুমোদনের পর
+          প্রতিষ্ঠান অ্যাকাউন্ট তৈরি করা বা সাবস্ক্রিপশনের মেয়াদ বাড়ানো এই পেজের
+          প্রতিষ্ঠান অংশ থেকে হাতে করতে হবে — অটো অ্যাকাউন্ট তৈরি হয় না।</p>
+        ${!payR.ok ? `<p class="muted">পেমেন্টের তালিকা এখন আসছে না — পেমেন্টের SQL ডেটাবেসে চালানো হয়েছে কিনা দেখুন।</p>`
+          : payOrders.length ? `<div class="table-scroll"><table class="list">
+            <thead><tr><th>অর্ডার কোড</th><th>প্রতিষ্ঠান</th><th>প্রতিষ্ঠান আইডি</th>
+            <th>ফোন</th><th>পণ্য</th><th>নতুন/রিনিউ</th><th>প্যাকেজ</th>
+            <th>মাসিক/বার্ষিক</th><th>পরিমাণ</th><th>TrxID</th><th>অবস্থা</th>
+            <th>সময়</th><th>সিদ্ধান্ত</th></tr></thead>
+            <tbody>${payOrders.map(payOrderRow).join("")}</tbody></table></div>`
+          : `<p class="muted">এখনো কোনো পেমেন্ট অর্ডার আসেনি।</p>`}
+        <h3>আসা SMS</h3>
+        <p class="muted">মেলেনি এমন SMS-ও এখানে দেখা যাবে, যাতে TrxID দেখে হাতে মেলানো যায়।</p>
+        ${!payR.ok ? `<p class="muted">SMS-এর তালিকা এখন আসছে না।</p>`
+          : paySms.length ? `<div class="table-scroll"><table class="list">
+            <thead><tr><th>সেন্ডার</th><th>পরিমাণ</th><th>TrxID</th>
+            <th>অফিসিয়াল কিনা</th><th>মিলেছে কিনা</th><th>সময়</th></tr></thead>
+            <tbody>${paySms.map(paySmsRow).join("")}</tbody></table></div>`
+          : `<p class="muted">এখনো কোনো SMS আসেনি।</p>`}
+        <h3>SMS ডিভাইস সিক্রেট</h3>
+        <p class="muted">যে ফোনে পেমেন্টের SMS আসে, সেই ফোনের অ্যাপে বসানোর জন্য
+          ডিভাইস সিক্রেট তৈরি করুন। সিক্রেট একবারই দেখানো হবে।</p>
+        <div class="grid2">
+          <div><label>ডিভাইসের নাম</label>
+            <input id="pay-device-name" placeholder="যেমন: অফিসের ফোন"></div>
+        </div>
+        <div class="btn-row">
+          <button class="btn" id="pay-device-create">ডিভাইস সিক্রেট তৈরি করুন</button>
+        </div>
+        <div id="pay-device-secret"></div>
+      </section>`;
+
       const adminRow = (au) => `
         <div class="super-admin-row">
           <span><strong>${esc(au.display_name || au.username)}</strong>
@@ -5101,7 +5735,8 @@
           <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;align-items:center">
             <div><span class="name-font" style="font-size:1.2rem">${esc(m.name)}</span>
             <span class="muted"> (${esc(m.slug)}) · ${type === "school" ? "স্কুল" : "মাদ্রাসা"}
-              · শিক্ষার্থী: ${bnDigits(m.students ?? 0)}</span>
+              · শিক্ষার্থী: ${bnDigits(m.students ?? 0)}<br>
+              নির্দিষ্ট আইডি: <strong dir="ltr">${esc(m.public_code || "—")}</strong></span>
             ${m.is_active ? `<span class="badge">সাইট চালু</span>` : `<span class="badge off">সাইট বন্ধ</span>`}
             ${subExpired ? `<span class="badge off">সাবস্ক্রিপশনের মেয়াদ শেষ</span>`
               : `<span class="badge">সাবস্ক্রিপশন চালু</span>`}</div>
@@ -5163,6 +5798,7 @@
         <button class="btn plain" id="super-logout">লগআউট</button></span></div>
         ${sqlNote}<div id="super-msg"></div></section>
         ${createForm}
+        ${paymentSection}
         ${leadsSection}
         ${list.map(institutionCard).join("")}
         ${supersSection}
@@ -5241,6 +5877,91 @@
           pageSuper();
         } catch (e) { showMsg("error", e.message); }
       });
+
+      // ----- পেমেন্ট অনুমোদন / বাতিল -----
+      // পেজ আবার লোড হওয়ার পরও বার্তা দেখাতে প্রতিবার নতুন করে উপাদান খোঁজা হয়
+      const showPayMsg = (kind, text) => {
+        const el = document.getElementById("payment-msg");
+        if (!el) return;
+        el.innerHTML = alertBox(kind, text);
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+      };
+      document.querySelectorAll("[data-pay-decide]").forEach((b) => b.onclick = async () => {
+        const decision = b.dataset.payDecide;
+        const orderId = b.dataset.payOrder;
+        const noteEl = document.querySelector(`[data-pay-note="${orderId}"]`);
+        const note = noteEl ? noteEl.value.trim() : "";
+        const info = b.dataset.payInfo || "";
+        const ok = confirm(decision === "approve"
+          ? "এই পেমেন্ট অনুমোদন করবেন?\n" + info +
+            "\n\nঅনুমোদনের পর প্রতিষ্ঠান অ্যাকাউন্ট তৈরি করা বা সাবস্ক্রিপশনের " +
+            "মেয়াদ বাড়ানো এই পেজের প্রতিষ্ঠান অংশ থেকে হাতে করতে হবে।"
+          : "এই পেমেন্ট অর্ডার বাতিল করবেন?\n" + info);
+        if (!ok) return;
+        const btns = document.querySelectorAll(`[data-pay-order="${orderId}"]`);
+        btns.forEach((x) => { x.disabled = true; });
+        try {
+          await API.rpc("super_payment_decide", { p_token: tok,
+            p_order_id: orderId, p_decision: decision, p_note: note });
+          await pageSuper();
+          showPayMsg("ok", decision === "approve"
+            ? "পেমেন্ট অনুমোদন হয়েছে। এখন মনে রাখুন: প্রতিষ্ঠান অ্যাকাউন্ট তৈরি করা " +
+              "বা সাবস্ক্রিপশনের মেয়াদ বাড়ানো এই পেজের প্রতিষ্ঠান অংশ থেকে হাতে " +
+              "করতে হবে — অটো অ্যাকাউন্ট তৈরি হয়নি।"
+            : "পেমেন্ট অর্ডার বাতিল হয়েছে।");
+        } catch (e) {
+          btns.forEach((x) => { x.disabled = false; });
+          showPayMsg("error", e.message);
+        }
+      });
+
+      // ----- SMS ডিভাইস সিক্রেট (একবারই দেখানো হয়, পেজ রিলোড করা হয় না) -----
+      document.getElementById("pay-device-create").onclick = async (ev) => {
+        const btn = ev.currentTarget;
+        const nameIn = document.getElementById("pay-device-name");
+        const name = nameIn.value.trim();
+        if (!name) { showPayMsg("error", "ডিভাইসের নাম দিন।"); nameIn.focus(); return; }
+        btn.disabled = true; btn.textContent = "তৈরি হচ্ছে…";
+        try {
+          const r = await API.rpc("super_payment_device_create",
+            { p_token: tok, p_name: name });
+          const secret = r && (r.secret || r.device_secret);
+          const deviceId = r && (r.device_id || r.id);
+          if (!secret) throw new Error("সিক্রেট আসেনি। আবার চেষ্টা করুন।");
+          const box = document.getElementById("pay-device-secret");
+          box.innerHTML = `
+            <div class="alert info"><strong>সতর্কতা:</strong> সিক্রেটটি এখনই কপি করে
+              ফোনের অ্যাপে বসান। এই পেজ ছাড়লে বা রিফ্রেশ করলে সিক্রেট আবার দেখা
+              যাবে না। কারও সঙ্গে শেয়ার করবেন না।</div>
+            <div class="grid2">
+              <div><label>ডিভাইস আইডি</label>
+                <span class="super-inline">
+                  <input id="pay-secret-device" readonly dir="ltr" value="${esc(deviceId || "")}">
+                  <button class="btn plain small" data-copy-target="pay-secret-device">কপি</button>
+                </span></div>
+              <div><label>সিক্রেট (একবারই দেখানো হচ্ছে)</label>
+                <span class="super-inline">
+                  <input id="pay-secret-value" class="pay-secret" readonly dir="ltr" value="${esc(secret)}">
+                  <button class="btn plain small" data-copy-target="pay-secret-value">কপি</button>
+                </span></div>
+            </div>`;
+          box.querySelectorAll("[data-copy-target]").forEach((cb) => cb.onclick = async () => {
+            const input = document.getElementById(cb.dataset.copyTarget);
+            input.select();
+            let done = false;
+            try { await navigator.clipboard.writeText(input.value); done = true; }
+            catch (_) { try { done = document.execCommand("copy"); } catch (__) { /* হাতে কপি */ } }
+            cb.textContent = done ? "কপি হয়েছে" : "সিলেক্ট করে কপি করুন";
+            setTimeout(() => { cb.textContent = "কপি"; }, 2500);
+          });
+          box.scrollIntoView({ behavior: "smooth", block: "center" });
+          nameIn.value = "";
+        } catch (e) {
+          showPayMsg("error", e.message);
+        } finally {
+          btn.disabled = false; btn.textContent = "ডিভাইস সিক্রেট তৈরি করুন";
+        }
+      };
 
       // ----- টেমপ্লেট / সাইট চালু-বন্ধ / মডিউল -----
       document.querySelectorAll("[data-template]").forEach((sel) => {
@@ -5416,6 +6137,7 @@
     else if (h === "#/admin/reports") pageAdminReports();
     else if (h === "#/admin/backup") pageAdminBackup();
     else if (h === "#/admin/sms") pageAdminSms();
+    else if (h === "#/admin/subscription") pageAdminSubscription();
     else if (h === "#/admin/settings") pageAdminSettings();
     else pageHome();
   }
