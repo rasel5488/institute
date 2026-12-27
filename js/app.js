@@ -5436,7 +5436,8 @@
     payment_approve: "পেমেন্ট অনুমোদন", payment_reject: "পেমেন্ট বাতিল",
     payment_decide: "পেমেন্ট সিদ্ধান্ত",
     payment_device_create: "SMS ডিভাইস সিক্রেট তৈরি",
-    trial_start: "ফ্রি ট্রায়াল চালু" };
+    trial_start: "ফ্রি ট্রায়াল চালু",
+    do_not_call_set: "আর ফোন না করার চিহ্ন" };
 
   // ----- পেমেন্ট (SMS-ডিটেক্ট) -----
   // অবস্থা: created/submitted/matched/amount_mismatch/sender_mismatch/
@@ -5758,9 +5759,30 @@
           : `<p class="muted">রেকর্ড এখন আসছে না।</p>`}
       </section>`;
 
+      const trialDaysLeft = (m) => {
+        if (!m.is_trial || !m.subscription_until) return null;
+        const today = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Dhaka" }));
+        today.setHours(0, 0, 0, 0);
+        const until = new Date(m.subscription_until + "T00:00:00");
+        return Math.round((until - today) / 86400000);
+      };
+      const trialCallList = list.filter((m) => {
+        const d = trialDaysLeft(m);
+        return d !== null && d <= 2 && !m.do_not_call;
+      });
+      const trialSection = trialCallList.length ? `<section class="card">
+        <h2>ট্রায়াল ফলো-আপ — আজ ফোন করুন</h2>
+        <p class="muted">৫ দিন শেষ, ৬ষ্ঠ দিনে পৌঁছেছে বা ট্রায়াল শেষ। ফোন করে কেমন ব্যবহার করলেন জেনে বার্ষিক প্যাকেজের ছাড় বুঝিয়ে রাজি করান।</p>
+        ${trialCallList.map((m) => {
+          const d = trialDaysLeft(m);
+          return `<p><strong>${esc(m.name)}</strong> <span class="badge off">${d < 0 ? "ট্রায়াল শেষ" : "আজ ফোন করুন · আর " + bnDigits(d) + " দিন বাকি"}</span>
+            <button class="btn plain small" data-do-not-call="${m.id}">সার্ভিস নেবেন না — আর ফোন করবেন না</button></p>`;
+        }).join("")}
+      </section>` : "";
       const institutionCard = (m) => {
         const type = m.institution_type === "school" ? "school" : "madrasa";
         const subExpired = m.subscription_effective === "expired";
+        const tLeft = trialDaysLeft(m);
         return `<section class="card">
           <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;align-items:center">
             <div><span class="name-font" style="font-size:1.2rem">${esc(m.name)}</span>
@@ -5768,11 +5790,14 @@
               · শিক্ষার্থী: ${bnDigits(m.students ?? 0)}<br>
               নির্দিষ্ট আইডি: <strong dir="ltr">${esc(m.public_code || "—")}</strong></span>
             ${m.is_active ? `<span class="badge">সাইট চালু</span>` : `<span class="badge off">সাইট বন্ধ</span>`}
-            ${m.is_trial ? `<span class="badge warn">ফ্রি ট্রায়াল${m.subscription_until ? " · শেষ " + esc(m.subscription_until) : ""}</span>` : ""}
+            ${m.is_trial ? `<span class="badge warn">ফ্রি ট্রায়াল${m.subscription_until ? " · শেষ " + esc(m.subscription_until) : ""}${tLeft !== null ? (tLeft < 0 ? " · মেয়াদ শেষ" : " · আর " + bnDigits(tLeft) + " দিন বাকি") : ""}</span>${tLeft !== null && tLeft <= 2 && !m.do_not_call ? ` <span class="badge off">আজ ফোন করুন</span>` : ""}` : ""}${m.do_not_call ? ` <span class="badge off">আর ফোন করবেন না</span>` : ""}
             ${subExpired ? `<span class="badge off">সাবস্ক্রিপশনের মেয়াদ শেষ</span>`
               : `<span class="badge">সাবস্ক্রিপশন চালু</span>`}</div>
             <span>
               <button class="btn plain small" data-start-trial="${m.id}">৭ দিনের ফ্রি ট্রায়াল চালু করুন</button>
+              ${m.do_not_call
+                ? `<button class="btn plain small" data-allow-call="${m.id}">আবার ফোনের তালিকায় আনুন</button>`
+                : `<button class="btn plain small" data-do-not-call="${m.id}">আর ফোন করবেন না</button>`}
               <button class="btn plain small" data-toggle="${m.id}" data-on="${m.is_active}">${m.is_active ? "সাইট বন্ধ করুন" : "সাইট চালু করুন"}</button>
               <button class="btn plain small" data-admins="${m.id}">অ্যাডমিন অ্যাকাউন্ট</button>
             </span>
@@ -5832,6 +5857,7 @@
         ${createForm}
         ${paymentSection}
         ${leadsSection}
+        ${trialSection}
         ${list.map(institutionCard).join("")}
         ${supersSection}
         ${auditSection}`, null, true);
@@ -6057,6 +6083,24 @@
           await pageSuper();
           showMsg("ok", "ফ্রি ট্রায়াল চালু হয়েছে। মেয়াদ শেষ: " +
             (r.subscription_until || "") + "।");
+        } catch (e) { showMsg("error", e.message); }
+      });
+      document.querySelectorAll("[data-do-not-call]").forEach((b) => b.onclick = async () => {
+        if (!confirm("তিনি সার্ভিস নেবেন না বলেছেন? চিহ্ন দিলে ট্রায়াল ফলো-আপ তালিকা থেকে সরে যাবে, আর ফোন করা হবে না।")) return;
+        try {
+          await API.rpc("super_set_do_not_call",
+            { p_token: session.token, p_madrasa: b.dataset.doNotCall, p_on: true });
+          await pageSuper();
+          showMsg("ok", "চিহ্ন দেওয়া হয়েছে। আর ফোন করা হবে না।");
+        } catch (e) { showMsg("error", e.message); }
+      });
+      document.querySelectorAll("[data-allow-call]").forEach((b) => b.onclick = async () => {
+        if (!confirm("আবার ফোনের তালিকায় আনবেন?")) return;
+        try {
+          await API.rpc("super_set_do_not_call",
+            { p_token: session.token, p_madrasa: b.dataset.allowCall, p_on: false });
+          await pageSuper();
+          showMsg("ok", "আবার ফোনের তালিকায় আনা হয়েছে।");
         } catch (e) { showMsg("error", e.message); }
       });
 
