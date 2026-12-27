@@ -5362,3 +5362,39 @@ body.tpl-school-5 h1, body.tpl-school-5 h2, body.tpl-school-5 h3 {
   .sch5x-sec { padding-top: 48px; }
   .sch5x-sec-head h2 { font-size: 28px; }
 }
+
+/* ধাপ ২২: জামাতভাগ, শিক্ষক প্রোফাইল কার্ড, হিরো প্রিভিউ */
+tr.group-row td {
+  background: #e9f4ee; color: #04543f; font-weight: 700;
+  padding: 8px 10px; border-top: 2px solid #04543f;
+}
+.teacher-grid {
+  display: grid; gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+}
+.teacher-card {
+  border: 1px solid var(--line, #dde5df); border-radius: 14px;
+  padding: 16px; text-align: center; background: #fff;
+  box-shadow: 0 2px 10px rgba(4, 84, 63, .06);
+}
+.teacher-card-ava {
+  width: 84px; height: 84px; border-radius: 50%; object-fit: cover;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: #04543f; color: #fff; font-size: 2rem; font-weight: 700;
+  margin-bottom: 8px;
+}
+.teacher-card-rows {
+  display: grid; grid-template-columns: auto 1fr; gap: 4px 12px;
+  text-align: left; margin: 12px 0 4px; font-size: .92rem;
+}
+.teacher-card-rows span { color: #5c6a62; }
+.teacher-card-rows strong { text-align: right; }
+.hero-preview {
+  border-radius: 16px; padding: 28px 22px; margin: 6px 0 12px;
+  background: linear-gradient(135deg, #04543f, #03392b);
+  background-size: cover; background-position: center; color: #fff;
+}
+.hero-preview-title {
+  font-size: clamp(1.5rem, 4vw, 2.3rem); font-weight: 800; line-height: 1.25;
+}
+.hero-preview-text { margin: 8px 0 0; opacity: .92; }
