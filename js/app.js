@@ -67,6 +67,19 @@
     ["departments", "বিভাগ ও জামাত / শ্রেণি"], ["gallery", "ছবির গ্যালারি"],
     ["donation", "দান করুন"], ["contact", "যোগাযোগ"],
   ];
+  // কোন টেমপ্লেটে কোন অংশ আছে — সাজান পেজে শুধু ওই
+  // টেমপ্লেটের অংশগুলোই দেখাবে (রাসেল ভাই, ২০২৬-১২-২৭ রাত)।
+  const TEMPLATE_SECTIONS = {
+    "madrasa-1": ["notices", "about", "departments", "gallery", "donation", "contact"],
+    "school-1": ["notices", "about", "departments", "gallery", "contact"],
+  };
+  function templateSections() {
+    const t = siteTemplate();
+    if (TEMPLATE_SECTIONS[t]) return TEMPLATE_SECTIONS[t];
+    // বাকি টেমপ্লেটগুলোতে সব অংশ আছে; স্কুলে দান/যাকাত নেই
+    return SITE_SECTIONS.map(([k]) => k)
+      .filter((k) => !(isSchool() && k === "donation"));
+  }
   function secOn(key) {
     const secs = settings().site_sections || {};
     return secs[key] !== false;
@@ -2507,7 +2520,7 @@
         </div>
       </div></section>` : ""}`, publicNav("#/"));
     // ফর্মগুলো আসল কাজের: ভর্তি submit_admission-এ, লগইন
-    // login_guardian-এ, বার্তা WhatsApp/ইমেইলে (নকল সাফল্য নয়)
+    // এক ঘরে app_login-এ, বার্তা WhatsApp/ইমেইলে (নকল সাফল্য নয়)
     const validMobile = (v) => /^01[3-9][0-9]{8}$/.test(String(v || "").trim());
     const showMsg = (id, ok, text) => {
       const el = document.getElementById(id);
@@ -2560,9 +2573,9 @@
       const f = new FormData(loginForm);
       const mobile = String(f.get("mobile") || "");
       const pin = String(f.get("pin") || "").trim();
-      if (!validMobile(mobile)) {
+      if (!String(mobile).trim()) {
         showMsg("sch2x-login-msg", false,
-          "সঠিক ১১ সংখ্যার মোবাইল নম্বর দিন (01 দিয়ে শুরু)।"); return;
+          "ব্যবহারকারীর নাম অথবা মোবাইল নম্বর দিন।"); return;
       }
       if (!/^[0-9]{4,}$/.test(pin)) {
         showMsg("sch2x-login-msg", false, "পিন নম্বর দিন।"); return;
@@ -2570,10 +2583,7 @@
       const btn = loginForm.querySelector("button[type=submit]");
       btn.disabled = true; btn.textContent = "লগইন হচ্ছে…";
       try {
-        const r = await API.rpc("login_guardian",
-          { p_slug: API.slug, p_mobile: mobile.trim(), p_pin: pin });
-        store.guardian = { token: r.token };
-        location.hash = "#/guardian";
+        await templateFormLogin(mobile.trim(), pin);
       } catch (err) {
         showMsg("sch2x-login-msg", false, err.message || "লগইন হয়নি। আবার চেষ্টা করুন।");
       } finally { btn.disabled = false; btn.textContent = "লগইন করুন"; }
@@ -2880,7 +2890,7 @@
         </div>
       </div></section>` : ""}`, publicNav("#/"));
     // ফর্মগুলো আসল কাজের: ভর্তি submit_admission-এ, লগইন
-    // login_guardian-এ, বার্তা WhatsApp/ইমেইলে (নকল সাফল্য নয়)
+    // এক ঘরে app_login-এ, বার্তা WhatsApp/ইমেইলে (নকল সাফল্য নয়)
     const validMobile = (v) => /^01[3-9][0-9]{8}$/.test(String(v || "").trim());
     const showMsg = (id, ok, text) => {
       const el = document.getElementById(id);
@@ -2933,9 +2943,9 @@
       const f = new FormData(loginForm);
       const mobile = String(f.get("mobile") || "");
       const pin = String(f.get("pin") || "").trim();
-      if (!validMobile(mobile)) {
+      if (!String(mobile).trim()) {
         showMsg("sch3x-login-msg", false,
-          "সঠিক ১১ সংখ্যার মোবাইল নম্বর দিন (01 দিয়ে শুরু)।"); return;
+          "ব্যবহারকারীর নাম অথবা মোবাইল নম্বর দিন।"); return;
       }
       if (!/^[0-9]{4,}$/.test(pin)) {
         showMsg("sch3x-login-msg", false, "পিন নম্বর দিন।"); return;
@@ -2943,10 +2953,7 @@
       const btn = loginForm.querySelector("button[type=submit]");
       btn.disabled = true; btn.textContent = "লগইন হচ্ছে…";
       try {
-        const r = await API.rpc("login_guardian",
-          { p_slug: API.slug, p_mobile: mobile.trim(), p_pin: pin });
-        store.guardian = { token: r.token };
-        location.hash = "#/guardian";
+        await templateFormLogin(mobile.trim(), pin);
       } catch (err) {
         showMsg("sch3x-login-msg", false, err.message || "লগইন হয়নি। আবার চেষ্টা করুন।");
       } finally { btn.disabled = false; btn.textContent = "লগইন করুন"; }
@@ -2995,7 +3002,7 @@
   // site_sections সুইচ secOn() দিয়ে এখানেই মানা হয়। স্কুলের
   // লেবেলই শুধু (শ্রেণি/প্রধান শিক্ষক); জামাত/মুহতামিম/যাকাত/দান/
   // নামাজের কথা নেই। ভর্তি/লগইন মোডাল প্রিভিউর মতোই, তবে ফর্ম
-  // আসল কাজের: ভর্তি submit_admission-এ, লগইন login_guardian-এ।
+  // আসল কাজের: ভর্তি submit_admission-এ, লগইন এক ঘরে app_login-এ।
   const SCH4X_P = {
     mega: `<path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/>`,
     check: `<path d="M20 6 9 17l-5-5"/>`,
@@ -3272,23 +3279,18 @@
       const mobEl = document.getElementById("sch4x-login-mobile");
       const passEl = document.getElementById("sch4x-login-pass");
       let ok = true;
-      ok = setValid(mobEl, validMobile(mobEl.value)) && ok;
+      ok = setValid(mobEl, mobEl.value.trim().length >= 3) && ok;
       ok = setValid(passEl, passEl.value.length >= 4) && ok;
       if (!ok) {
-        sch4xToast("মোবাইল নম্বর ও পাসওয়ার্ড ঠিক করে দিন।");
+        sch4xToast("ব্যবহারকারীর নাম/মোবাইল নম্বর ও পাসওয়ার্ড ঠিক করে দিন।");
         return;
       }
       const btn = loginForm.querySelector("button[type=submit]");
       btn.disabled = true; btn.textContent = "লগইন হচ্ছে…";
       try {
-        const r = await API.rpc("login_guardian", {
-          p_slug: API.slug, p_mobile: toEn(mobEl.value),
-          p_pin: passEl.value.trim(),
-        });
-        store.guardian = { token: r.token };
         const ov = document.getElementById("sch4x-login-modal");
         if (ov) close(ov);
-        location.hash = "#/guardian";
+        await templateFormLogin(toEn(mobEl.value).trim(), passEl.value.trim());
       } catch (err) {
         sch4xToast(err.message || "লগইন হয়নি। আবার চেষ্টা করুন।");
       } finally {
@@ -3516,7 +3518,7 @@
   // না; সাজান পেজের site_sections সুইচ secOn() দিয়ে এখানেই
   // মানা হয়। স্কুলের লেবেলই শুধু (শ্রেণি/প্রধান শিক্ষক);
   // জামাত/মুহতামিম/যাকাত/দান/নামাজের কথা নেই। ফর্ম আসল
-  // কাজের: ভর্তি submit_admission-এ, লগইন login_guardian-এ,
+  // কাজের: ভর্তি submit_admission-এ, লগইন এক ঘরে app_login-এ,
   // বার্তা WhatsApp/ইমেইলে (নকল সাফল্য নয়)।
   function pageHomeSchool5() {
     const d = schoolHomeData(), s = d.s;
@@ -3765,7 +3767,7 @@
       </section>` : ""}
     </div>`, publicNav("#/"));
     // ফর্মগুলো আসল কাজের: ভর্তি submit_admission-এ, লগইন
-    // login_guardian-এ, বার্তা WhatsApp/ইমেইলে (নকল সাফল্য নয়)
+    // এক ঘরে app_login-এ, বার্তা WhatsApp/ইমেইলে (নকল সাফল্য নয়)
     const validMobile = (v) =>
       /^01[3-9][0-9]{8}$/.test(String(v || "").replace(/[\s-]/g, ""));
     const showMsg = (id, ok, text) => {
@@ -3819,9 +3821,9 @@
       const f = new FormData(loginForm);
       const mobile = String(f.get("mobile") || "").trim();
       const pin = String(f.get("pin") || "").trim();
-      if (!validMobile(mobile)) {
+      if (!String(mobile).trim()) {
         showMsg("sch5x-login-msg", false,
-          "সঠিক ১১ অঙ্কের মোবাইল নম্বর দিন (01 দিয়ে শুরু)।"); return;
+          "ব্যবহারকারীর নাম অথবা মোবাইল নম্বর দিন।"); return;
       }
       if (pin.length < 4) {
         showMsg("sch5x-login-msg", false, "পিন নম্বর কমপক্ষে ৪ অঙ্কের হতে হবে।"); return;
@@ -3829,10 +3831,7 @@
       const btn = loginForm.querySelector("button[type=submit]");
       btn.disabled = true; btn.textContent = "লগইন হচ্ছে…";
       try {
-        const r = await API.rpc("login_guardian",
-          { p_slug: API.slug, p_mobile: mobile.replace(/[\s-]/g, ""), p_pin: pin });
-        store.guardian = { token: r.token };
-        location.hash = "#/guardian";
+        await templateFormLogin(mobile.trim(), pin);
       } catch (err) {
         showMsg("sch5x-login-msg", false, err.message || "লগইন হয়নি। আবার চেষ্টা করুন।");
       } finally { btn.disabled = false; btn.textContent = "লগইন করুন"; }
@@ -4473,69 +4472,135 @@
   }
 
   // ---------- লগইন ----------
+  // ---------- এক ঘরে লগইন (ওয়েবেও app_login) ----------
+  // অ্যাডমিন/শিক্ষক/হিসাবরক্ষক/অভিভাবক/সুপার — সবাই একই ঘরে
+  // username অথবা মোবাইল + পিন; সিস্টেম ভূমিকা চিনে প্যানেল খুলবে।
+  async function oneBoxLogin(identifier, pin, choice) {
+    return API.rpc("app_login", {
+      p_identifier: String(identifier || "").trim(),
+      p_pin: String(pin || ""), p_choice: choice || null,
+    });
+  }
+  function finishOneBoxLogin(r) {
+    const role = r.role === "super" ? "super_admin" : r.role;
+    const slug = r.slug || (r.institution && r.institution.slug) || "";
+    let hash;
+    if (role === "guardian") {
+      store.guardian = { token: r.token };
+      hash = "#/guardian";
+    } else {
+      store.admin = { token: r.token, role,
+        display_name: r.display_name || (r.user && r.user.display_name) || "" };
+      hash = role === "super_admin" ? "#/super" : "#/admin";
+    }
+    if (slug && slug !== API.slug) {
+      const onPathangon = /(^|\.)pathangon\.com$/.test(location.hostname);
+      location.href = onPathangon
+        ? location.origin + "/" + slug + "/" + hash
+        : location.origin + location.pathname + "?site=" + slug + hash;
+      return;
+    }
+    site = null;
+    if ((location.hash || "") === hash) route();
+    else location.hash = hash;
+  }
+  async function templateFormLogin(identifier, pin) {
+    let r = await oneBoxLogin(identifier, pin);
+    if (r && r.code === "choose_institution") {
+      const mine = (r.choices || []).find((c) => c.slug === API.slug);
+      if (!mine) throw new Error(
+        "একাধিক প্রতিষ্ঠানে আপনার অ্যাকাউন্ট আছে। লগইন পেজ থেকে প্রতিষ্ঠান বেছে লগইন করুন।");
+      r = await oneBoxLogin(identifier, pin, mine.choice_id);
+    }
+    if (!r || r.ok !== true)
+      throw new Error((r && r.error) || "লগইন হয়নি। আবার চেষ্টা করুন।");
+    finishOneBoxLogin(r);
+  }
+
   function loginPage(kind) {
-    const titles = { admin: "অ্যাডমিন লগইন", guardian: "অভিভাবক লগইন", super: "সুপার অ্যাডমিন লগইন" };
     shell(`<section class="card" style="max-width:440px;margin:0 auto">
-      <h2>${titles[kind]}</h2><div id="login-msg"></div>
+      <h2>লগইন</h2><div id="login-msg"></div>
       <form id="login-form">
-        <label>${kind === "guardian" ? "অভিভাবকের মোবাইল নম্বর" : "ব্যবহারকারীর নাম অথবা মোবাইল নম্বর"}</label>
-        <input name="id" required ${kind === "guardian" ? 'inputmode="tel" placeholder="01XXXXXXXXX"' : ""} autocomplete="username">
+        <label>ব্যবহারকারীর নাম অথবা মোবাইল নম্বর</label>
+        <input name="id" required autocomplete="username"
+               placeholder="অভিভাবক হলে মোবাইল নম্বরটাই username">
+        <p class="muted" style="margin:4px 0 0">অ্যাডমিন, শিক্ষক, হিসাবরক্ষক,
+          অভিভাবক — সবাই এই এক ঘরেই লগইন করবেন।</p>
         <label>পিন</label>
         <input name="pin" type="password" required inputmode="numeric" autocomplete="current-password">
         <div class="btn-row"><button class="btn" type="submit" style="flex:1">লগইন করুন</button></div>
       </form>
-      ${kind === "super" ? "" : `<p class="muted" style="margin-top:14px">
-        <a href="#" id="forgot-pin">পাসওয়ার্ড ভুলে গেছেন?</a></p>`}
+      <p class="muted" style="margin-top:14px">
+        <a href="#" id="forgot-pin">পাসওয়ার্ড ভুলে গেছেন?</a></p>
       <p class="muted" style="margin-top:14px"><a href="#/">← ওয়েবসাইটে ফিরে যান</a></p>
       </section>`, publicNav(""));
     document.querySelector("main").classList.add("login-main");
     const form = document.getElementById("login-form");
     const msg = document.getElementById("login-msg");
+    const doLogin = async (choice) => {
+      const r = await oneBoxLogin(
+        form.querySelector("[name=id]").value,
+        form.querySelector("[name=pin]").value, choice);
+      if (r && r.code === "choose_institution") {
+        const mine = (r.choices || []).find((c) => c.slug === API.slug);
+        if (mine && !choice) return doLogin(mine.choice_id);
+        msg.innerHTML = `<div class="alert info">একাধিক প্রতিষ্ঠানে আপনার
+          অ্যাকাউন্ট আছে। কোনটায় ঢুকবেন বেছে নিন:</div>
+          <div class="btn-row" style="flex-direction:column;align-items:stretch">
+          ${(r.choices || []).map((c) => `<button type="button" class="btn plain"
+            data-login-choice="${esc(c.choice_id)}">${esc(c.institution_name || "সুপার অ্যাডমিন")}
+            (${{ muhtamim: "অ্যাডমিন", accountant: "হিসাবরক্ষক", teacher: "শিক্ষক",
+                 guardian: "অভিভাবক", super: "সুপার অ্যাডমিন" }[c.role] || esc(c.role)})</button>`).join("")}
+          </div>`;
+        msg.querySelectorAll("[data-login-choice]").forEach((b) =>
+          b.onclick = async () => {
+            msg.innerHTML = "";
+            try { await doLogin(b.dataset.loginChoice); }
+            catch (e) { msg.innerHTML = loginErrorBox(e.message); }
+          });
+        return;
+      }
+      if (!r || r.ok !== true) {
+        const err = new Error((r && r.error) || "লগইন হয়নি। আবার চেষ্টা করুন।");
+        if (!(r && r.code === "trial_expired" && r.show_payment_button === false))
+          err.paymentUrl = r && r.payment_url;
+        throw err;
+      }
+      finishOneBoxLogin(r);
+    };
     form.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const btn = form.querySelector("button");
       btn.disabled = true; btn.textContent = "লগইন হচ্ছে…"; msg.innerHTML = "";
-      try {
-        if (kind === "guardian") {
-          const r = await API.rpc("login_guardian", { p_slug: API.slug, p_mobile: form.id.value, p_pin: form.pin.value });
-          store.guardian = { token: r.token };
-          location.hash = "#/guardian";
-        } else {
-          const r = await API.rpc("login_admin", {
-            p_slug: kind === "super" ? "" : API.slug,
-            p_username: form.id.value, p_pin: form.pin.value,
-          });
-          store.admin = r;
-          location.hash = r.role === "super_admin" ? "#/super" : "#/admin";
-        }
-      } catch (e) { msg.innerHTML = loginErrorBox(e.message); }
+      try { await doLogin(null); }
+      catch (e) { msg.innerHTML = loginErrorBox(e.message, e.paymentUrl); }
       finally { btn.disabled = false; btn.textContent = "লগইন করুন"; }
     });
     const forgot = document.getElementById("forgot-pin");
     if (forgot) forgot.onclick = (ev) => {
       ev.preventDefault();
-      passwordResetBox(kind, msg);
+      passwordResetBox(msg);
     };
   }
 
   // ট্রায়াল শেষের বার্তায় প্যাকেজ কেনার লিংকও থাকবে
-  function loginErrorBox(message) {
+  function loginErrorBox(message, paymentUrl) {
     if (/ফ্রি ট্রায়ালের মেয়াদ পূর্ণ/.test(message || "")) {
       return `<div class="alert error">${esc(message)}
         <div class="btn-row" style="margin-top:10px">
-          <a class="btn" href="https://niche-campus.vercel.app/payment"
+          <a class="btn" href="${esc(paymentUrl || "https://pathangon.com/payment")}"
             target="_blank" rel="noopener">প্যাকেজ কিনুন</a></div></div>`;
     }
     return alertBox("error", message);
   }
 
   // পাসওয়ার্ড ভুলে গেলে: username/মোবাইল -> ঢাকা নম্বর -> কোড -> নতুন PIN
-  function passwordResetBox(kind, msg) {
+  function passwordResetBox(msg) {
     let resetId = null;
     msg.innerHTML = `<div class="card" style="margin:12px 0;padding:14px">
       <strong>পাসওয়ার্ড বদলানো</strong>
       <div id="pr-msg"></div>
-      <label>${kind === "guardian" ? "আপনার মোবাইল নম্বর" : "ব্যবহারকারীর নাম অথবা মোবাইল নম্বর"}</label>
+      <label>ব্যবহারকারীর নাম অথবা মোবাইল নম্বর</label>
       <input id="pr-id" autocomplete="username">
       <div class="btn-row"><button class="btn" id="pr-lookup" type="button">খুঁজুন</button></div>
       <div id="pr-step2" hidden>
@@ -4557,10 +4622,23 @@
     };
     const lookupBtn = document.getElementById("pr-lookup");
     lookupBtn.onclick = busy(lookupBtn, "খোঁজা হচ্ছে…", async () => {
-      const r = await API.rpc("password_reset_lookup", {
-        p_slug: API.slug, p_kind: kind,
-        p_identifier: document.getElementById("pr-id").value.trim(),
-      });
+      const ident = document.getElementById("pr-id").value.trim();
+      // মোবাইল নম্বর হলে অভিভাবক, নইলে অ্যাডমিন ধরে খোঁজা;
+      // না পেলে অন্য ধরনেও একবার খোঁজা হবে
+      const mobileLike = /^\+?8801[0-9]{9}$/.test(ident.replace(/[\s-]/g, ""))
+        || /^01[0-9]{9}$/.test(ident.replace(/[\s-]/g, ""));
+      let r;
+      try {
+        r = await API.rpc("password_reset_lookup", {
+          p_slug: API.slug, p_kind: mobileLike ? "guardian" : "admin",
+          p_identifier: ident,
+        });
+      } catch (e1) {
+        r = await API.rpc("password_reset_lookup", {
+          p_slug: API.slug, p_kind: mobileLike ? "admin" : "guardian",
+          p_identifier: ident,
+        });
+      }
       resetId = r.reset_id;
       document.getElementById("pr-masked").textContent =
         "কোড যাবে এই নম্বরে: " + r.masked_mobile;
@@ -4613,8 +4691,35 @@
           : `<p class="muted">কোনো ছাত্র পাওয়া যায়নি। মাদ্রাসায় যোগাযোগ করুন।</p>`}
         <div class="btn-row"><button class="btn plain" id="g-logout">লগআউট</button></div>
         </section>
+        <section class="card"><h2>পিন বদলান</h2>
+          <div id="g-pin-msg"></div>
+          <form id="g-pin-form"><div class="grid2">
+            <div><label>আগের পিন</label>
+              <input name="old_pin" type="password" inputmode="numeric" required autocomplete="current-password"></div>
+            <div><label>নতুন পিন (কমপক্ষে ৪ সংখ্যা)</label>
+              <input name="new_pin" type="password" inputmode="numeric" required autocomplete="new-password"></div>
+          </div>
+          <div class="btn-row"><button class="btn" type="submit">পিন বদলে দিন</button></div>
+          </form></section>
         <div id="g-extra"></div>`, null, true);
       document.getElementById("g-logout").onclick = () => logout("guardian");
+      document.getElementById("g-pin-form").onsubmit = async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target);
+        const btn = ev.target.querySelector("button[type=submit]");
+        btn.disabled = true; btn.textContent = "বদলানো হচ্ছে…";
+        try {
+          await API.rpc("guardian_change_pin", {
+            p_token: store.guardian.token,
+            p_old_pin: fd.get("old_pin"), p_new_pin: fd.get("new_pin") });
+          ev.target.reset();
+          document.getElementById("g-pin-msg").innerHTML =
+            alertBox("ok", "পিন বদলে গেছে। পরের বার নতুন পিন দিয়ে লগইন করবেন।");
+        } catch (e) {
+          document.getElementById("g-pin-msg").innerHTML =
+            alertBox("error", e.message);
+        } finally { btn.disabled = false; btn.textContent = "পিন বদলে দিন"; }
+      };
       for (const c of children) guardianChildSections(c);
       guardianExtraSections();
     } catch (e) {
@@ -4631,19 +4736,19 @@
     if (moduleOn("attendance")) {
       html += `<div class="sub-box"><h3>হাজিরা</h3>
         <label>মাস</label><input type="month" id="g-att-month-${c.id}" value="${monthStr()}">
-        <div id="g-att-${c.id}"><div class="spinner">লোড হচ্ছে…</div></div></div>`;
+        <div id="g-att-${c.id}"><button class="btn plain small" type="button" data-g-load="g-att">হাজিরা দেখুন</button></div></div>`;
     }
     if (moduleOn("fees")) {
       html += `<div class="sub-box"><h3>ফি ও বকেয়া</h3>
-        <div id="g-fees-${c.id}"><div class="spinner">লোড হচ্ছে…</div></div></div>`;
+        <div id="g-fees-${c.id}"><button class="btn plain small" type="button" data-g-load="g-fees">ফি ও বকেয়া দেখুন</button></div></div>`;
     }
     if (moduleOn("exams")) {
       html += `<div class="sub-box"><h3>পরীক্ষার ফলাফল</h3>
-        <div id="g-results-${c.id}"><div class="spinner">লোড হচ্ছে…</div></div></div>`;
+        <div id="g-results-${c.id}"><button class="btn plain small" type="button" data-g-load="g-results">ফলাফল দেখুন</button></div></div>`;
     }
     if (moduleOn("routine")) {
       html += `<div class="sub-box"><h3>ক্লাস রুটিন</h3>
-        <div id="g-routine-${c.id}"><div class="spinner">লোড হচ্ছে…</div></div></div>`;
+        <div id="g-routine-${c.id}"><button class="btn plain small" type="button" data-g-load="g-routine">রুটিন দেখুন</button></div></div>`;
     }
     if (moduleOn("bkash")) {
       const bk = settings().bkash_number;
@@ -4662,7 +4767,7 @@
           <div id="g-bk-shot-${c.id}"></div>
           <div class="btn-row"><button class="btn" type="submit">জমা দিন</button></div>
         </form>
-        <div id="g-bk-${c.id}" style="margin-top:12px"><div class="spinner">লোড হচ্ছে…</div></div></div>`;
+        <div id="g-bk-${c.id}" style="margin-top:12px"><button class="btn plain small" type="button" id="g-bk-load-${c.id}">আগের জমা দেখুন</button></div></div>`;
     }
     if (moduleOn("leave")) {
       html += `<div class="sub-box"><h3>ছুটির আবেদন</h3>
@@ -4676,7 +4781,7 @@
           <textarea name="reason" rows="2" required placeholder="যেমন: গ্রামের বাড়িতে যাব"></textarea>
           <div class="btn-row"><button class="btn" type="submit">আবেদন জমা দিন</button></div>
         </form>
-        <div id="g-leave-${c.id}" style="margin-top:12px"><div class="spinner">লোড হচ্ছে…</div></div></div>`;
+        <div id="g-leave-${c.id}" style="margin-top:12px"><button class="btn plain small" type="button" id="g-leave-load-${c.id}">আগের আবেদন দেখুন</button></div></div>`;
     }
     box.innerHTML = html;
     const loadAtt = async () => {
@@ -4699,9 +4804,12 @@
       } catch (e) { el.innerHTML = alertBox("error", e.message); }
     };
     if (moduleOn("attendance")) {
-      document.getElementById("g-att-month-" + c.id).onchange = loadAtt;
-      loadAtt();
+      document.getElementById("g-att-month-" + c.id).onchange = () => {
+        if (box.querySelector("[data-g-load='g-att']")) return;
+        loadAtt();
+      };
     }
+    const loadFees = async () => {
     if (moduleOn("fees")) {
       const el = document.getElementById("g-fees-" + c.id);
       try {
@@ -4723,6 +4831,8 @@
           </table></div>` : `<p class="muted">এখনো কোনো পরিশোধ হয়নি।</p>`}`;
       } catch (e) { el.innerHTML = alertBox("error", e.message); }
     }
+    };
+    const loadResults = async () => {
     if (moduleOn("exams")) {
       const el = document.getElementById("g-results-" + c.id);
       try {
@@ -4759,6 +4869,8 @@
         });
       } catch (e) { el.innerHTML = alertBox("error", e.message); }
     }
+    };
+    const loadRoutine = async () => {
     if (moduleOn("routine")) {
       const el = document.getElementById("g-routine-" + c.id);
       try {
@@ -4769,6 +4881,15 @@
             : `<p class="muted">রুটিন এখনো বানানো হয়নি।</p>`);
       } catch (e) { el.innerHTML = alertBox("error", e.message); }
     }
+    };
+    box.querySelectorAll("[data-g-load]").forEach((b) => b.onclick = () => {
+      const k = b.dataset.gLoad;
+      b.disabled = true; b.textContent = "লোড হচ্ছে…";
+      if (k === "g-att") loadAtt();
+      else if (k === "g-fees") loadFees();
+      else if (k === "g-results") loadResults();
+      else if (k === "g-routine") loadRoutine();
+    });
     if (moduleOn("bkash")) {
       const el = document.getElementById("g-bk-" + c.id);
       const msg = document.getElementById("g-bk-msg-" + c.id);
@@ -4816,7 +4937,7 @@
         } catch (e) { msg.innerHTML = alertBox("error", e.message); }
         finally { btn.disabled = false; btn.textContent = "জমা দিন"; }
       };
-      loadBkash();
+      document.getElementById("g-bk-load-" + c.id).onclick = loadBkash;
     }
     if (moduleOn("leave")) {
       const el = document.getElementById("g-leave-" + c.id);
@@ -4851,7 +4972,7 @@
         } catch (e) { msg.innerHTML = alertBox("error", e.message); }
         finally { btn.disabled = false; btn.textContent = "আবেদন জমা দিন"; }
       };
-      loadLeave();
+      document.getElementById("g-leave-load-" + c.id).onclick = loadLeave;
     }
   }
 
@@ -4862,14 +4983,14 @@
     let html = "";
     if (moduleOn("notices")) {
       html += `<section class="card"><h2>নোটিশ</h2>
-        <div id="g-notices"><div class="spinner">লোড হচ্ছে…</div></div></section>`;
+        <div id="g-notices"><button class="btn plain small" type="button" id="g-notices-load">নোটিশ দেখুন</button></div></section>`;
     }
     if (moduleOn("files")) {
       html += `<section class="card"><h2>ফাইল ও পিডিএফ</h2>
-        <div id="g-files"><div class="spinner">লোড হচ্ছে…</div></div></section>`;
+        <div id="g-files"><button class="btn plain small" type="button" id="g-files-load">ফাইল দেখুন</button></div></section>`;
     }
     box.innerHTML = html;
-    if (moduleOn("notices")) {
+    const loadNotices = async () => {
       const el = document.getElementById("g-notices");
       try {
         const list = await API.rpc("guardian_notices", { p_token: store.guardian.token });
@@ -4878,8 +4999,8 @@
           <p>${esc(n.body || "")}</p></div>`).join("")
           : `<p class="muted">এখন কোনো নোটিশ নেই।</p>`;
       } catch (e) { el.innerHTML = alertBox("error", e.message); }
-    }
-    if (moduleOn("files")) {
+    };
+    const loadFiles = async () => {
       const el = document.getElementById("g-files");
       try {
         const list = await API.rpc("guardian_files", { p_token: store.guardian.token });
@@ -4890,7 +5011,11 @@
           </div>`).join("")
           : `<p class="muted">এখন কোনো ফাইল নেই।</p>`;
       } catch (e) { el.innerHTML = alertBox("error", e.message); }
-    }
+    };
+    const nb = document.getElementById("g-notices-load");
+    if (nb) nb.onclick = () => { nb.disabled = true; nb.textContent = "লোড হচ্ছে…"; loadNotices(); };
+    const fb = document.getElementById("g-files-load");
+    if (fb) fb.onclick = () => { fb.disabled = true; fb.textContent = "লোড হচ্ছে…"; loadFiles(); };
   }
 
   // ---------- অ্যাডমিন ----------
@@ -4977,7 +5102,12 @@
   function subscriptionCardHtml(d, onPage) {
     const st = subState(d);
     const cls = st.expired ? " is-expired" : st.warn ? " is-warn" : "";
-    const badge = st.expired ? `<span class="badge off">মেয়াদ শেষ</span>`
+    const pkg = SUB_PACKAGES[d.package];
+    const hasPackage = d.has_package === true || !!pkg;
+    const badge = d.is_trial && !hasPackage
+      ? `<span class="badge warn">ফ্রি ট্রায়াল</span>`
+      : !hasPackage ? `<span class="badge off">প্যাকেজ নেওয়া হয়নি</span>`
+      : st.expired ? `<span class="badge off">মেয়াদ শেষ</span>`
       : st.warn ? `<span class="badge warn">মেয়াদ শেষের কাছাকাছি</span>`
       : `<span class="badge">সাবস্ক্রিপশন চালু</span>`;
     const alert = st.expired
@@ -5000,11 +5130,23 @@
           <strong>${st.exp ? esc(bnDate(st.exp)) : "এখনো বসানো হয়নি"}</strong></div>
         <div class="sub-stat"><span>বাকি সময়</span>
           <strong>${esc(subDaysText(st))}</strong></div>
+        <div class="sub-stat"><span>প্যাকেজ</span>
+          <strong>${hasPackage
+            ? esc((pkg ? pkg.name + " প্যাকেজ" : d.package)
+                + (d.billing === "yearly" ? " · বার্ষিক" : d.billing === "monthly" ? " · মাসিক" : "")
+                + (SUB_PRODUCTS[d.product] ? " · " + SUB_PRODUCTS[d.product] : ""))
+            : d.is_trial ? "ফ্রি ট্রায়াল — প্যাকেজ নেওয়া হয়নি" : "এখনো প্যাকেজ নেওয়া হয়নি"}</strong></div>
+        <div class="sub-stat"><span>পরিমাণ</span>
+          <strong>${hasPackage && d.amount != null
+            ? taka(d.amount) + (d.billing === "yearly" ? " / বছর" : d.billing === "monthly" ? " / মাস" : "")
+            : "—"}</strong></div>
       </div>
+      ${!hasPackage ? alertBox("info",
+        "এখনো কোনো প্যাকেজ নেওয়া হয়নি। নিচ থেকে প্যাকেজ বেছে এখান থেকেই নিতে পারবেন।") : ""}
       <div class="btn-row">
         ${onPage
-          ? `<a class="btn" href="#renew-box">রিনিউ করুন</a>`
-          : `<a class="btn" href="#/admin/subscription">রিনিউ করুন</a>`}
+          ? `<a class="btn" href="#renew-box">${hasPackage ? "রিনিউ করুন" : "প্যাকেজ নিন"}</a>`
+          : `<a class="btn" href="#/admin/subscription">${hasPackage ? "রিনিউ করুন" : "প্যাকেজ নিন"}</a>`}
       </div>
     </section>`;
   }
@@ -5090,7 +5232,8 @@
            <div class="btn-row"><button class="btn plain" id="sub-retry">আবার চেষ্টা করুন</button></div>
            </section>`}</div>
       <section class="card" id="renew-box">
-        <h2>সাবস্ক্রিপশন রিনিউ</h2>
+        <h2>${status && (status.has_package || SUB_PACKAGES[status.package])
+          ? "সাবস্ক্রিপশন রিনিউ" : "প্যাকেজ নিন"}</h2>
         <p class="muted">প্যাকেজ, মেয়াদ ও পণ্য বেছে অর্ডার তৈরি করুন, তারপর বিকাশে
           টাকা পাঠিয়ে ট্রানজেকশন আইডি জমা দিন। লগইন থাকায় আপনার প্রতিষ্ঠান
           নিজে থেকেই চেনা হবে — আলাদা আইডি বসাতে হবে না।</p>
@@ -5416,28 +5559,39 @@
           <tbody id="stu-body"></tbody></table></div>
         <div id="stu-msg"></div></section>`);
       const body = document.getElementById("stu-body");
-      const render = (list) => {
-        body.innerHTML = list.length ? list.map((st) => `<tr>
+      let current = students;
+      const canFee = moduleOn("fees")
+        && ["muhtamim", "accountant"].includes(store.admin.role);
+      const rowHtml = (st) => `<tr>
           <td>${st.photo_data ? `<img class="avatar" src="${esc(st.photo_data)}" alt="">` : `<div class="avatar"></div>`}</td>
           <td><span class="name-font">${esc(st.name)}</span><br><span class="muted">আইডি: ${esc(st.student_code)}${st.roll_no ? " · রোল: " + esc(st.roll_no) : ""}</span></td>
           <td>${esc(st.class_name || "—")}</td><td>${esc(st.guardian_mobile)}</td>
           <td>${st.has_pin ? `<span class="badge">আছে</span>` : `<span class="badge warn">নেই</span>`}</td>
-          <td style="white-space:nowrap">${moduleOn("id_card") ? `<button class="btn plain small" data-idcard="${st.id}">ID কার্ড</button>` : ""}
-          <button class="btn plain small" data-edit="${st.id}">সম্পাদনা</button>
-          ${store.admin.role === "muhtamim" ? `<button class="btn danger small" data-del="${st.id}">মুছুন</button>` : ""}</td></tr>`).join("")
-          : `<tr><td colspan="6" class="muted">কোনো ছাত্র নেই।</td></tr>`;
+          <td style="white-space:nowrap"><button class="btn plain small" data-idcard="${st.id}">আইডি</button>
+          ${canFee ? `<button class="btn plain small" data-fee="${st.id}">ফি ও রসিদ</button>` : ""}
+          <button class="btn plain small" data-edit="${st.id}">সম্পাদনা</button></td></tr>`;
+      const render = (list) => {
+        current = list;
+        if (!list.length) {
+          body.innerHTML = `<tr><td colspan="6" class="muted">কোনো ছাত্র নেই।</td></tr>`;
+          return;
+        }
+        const groups = new Map();
+        for (const st of list) {
+          const key = st.class_name || "জামাত বসানো হয়নি";
+          if (!groups.has(key)) groups.set(key, []);
+          groups.get(key).push(st);
+        }
+        body.innerHTML = [...groups.entries()].map(([name, rows]) =>
+          `<tr class="group-row"><td colspan="6"><strong>${esc(name)}</strong>
+             <span class="muted">(${bnNum(rows.length)} জন)</span></td></tr>`
+          + rows.map(rowHtml).join("")).join("");
         body.querySelectorAll("[data-edit]").forEach((b) => b.onclick = () =>
-          studentModal(students.find((x) => x.id === b.dataset.edit), classes));
+          studentModal(current.find((x) => x.id === b.dataset.edit), classes));
         body.querySelectorAll("[data-idcard]").forEach((b) => b.onclick = () =>
-          idCardModal(students.find((x) => x.id === b.dataset.idcard)));
-        body.querySelectorAll("[data-del]").forEach((b) => b.onclick = async () => {
-          const st = students.find((x) => x.id === b.dataset.del);
-          if (!confirm(`"${st.name}"-কে মুছে ফেলবেন? এটা ফেরত আনা যাবে না।`)) return;
-          try {
-            await API.rpc("admin_delete_student", { p_token: store.admin.token, p_id: st.id });
-            pageAdminStudents();
-          } catch (e) { document.getElementById("stu-msg").innerHTML = alertBox("error", e.message); }
-        });
+          idCardModal(current.find((x) => x.id === b.dataset.idcard)));
+        body.querySelectorAll("[data-fee]").forEach((b) => b.onclick = () =>
+          studentFeeModal(current.find((x) => x.id === b.dataset.fee)));
       };
       render(students);
       document.getElementById("add-student").onclick = () => studentModal(null, classes);
@@ -5476,12 +5630,15 @@
           ${["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"].map((b) => `<option ${b === st.blood_group ? "selected" : ""}>${b}</option>`).join("")}</select></div>
         <div><label>অভিভাবকের নাম</label><input name="guardian_name" value="${esc(st.guardian_name || "")}"></div>
         <div><label>অভিভাবকের মোবাইল *</label><input name="guardian_mobile" required inputmode="tel" value="${esc(st.guardian_mobile || "")}"></div>
-        <div><label>অভিভাবকের পিন ${isNew ? "" : "(বদলাতে চাইলে লিখুন)"}</label>
-          <input name="guardian_pin" inputmode="numeric" placeholder="${st.has_pin ? "পিন বসানো আছে" : "পিন বসান"}"></div>
+        <div><label>অভিভাবকের পিন ${isNew ? "*" : "(বদলাতে চাইলে লিখুন)"}</label>
+          <input name="guardian_pin" inputmode="numeric" ${isNew ? "required" : ""}
+                 placeholder="${st.has_pin ? "পিন বসানো আছে" : "আপনি বসিয়ে দিন"}">
+          <p class="muted" style="margin:4px 0 0">মোবাইল নম্বরটাই অভিভাবকের
+            username; এই পিন দিয়েই তিনি লগইন করবেন।</p></div>
         <div><label>কার্ডের মেয়াদ</label><input name="card_expiry" type="date" value="${esc(st.card_expiry || "")}"></div>
       </div>
       <label>ঠিকানা</label><textarea name="address" rows="2">${esc(st.address || "")}</textarea>
-      ${moduleOn("id_card") ? `<div class="sub-box"><h3>ID কার্ড প্রিভিউ</h3>
+      ${`<div class="sub-box"><h3>ID কার্ড প্রিভিউ</h3>
         <label>টেমপ্লেট</label>
         <select id="sm-idc-template" style="max-width:280px">
           ${window.IDCard.templates.map(([k, t]) =>
@@ -5489,9 +5646,11 @@
         </select>
         <div class="idc-preview-wrap" id="sm-idc-preview" style="margin-top:12px"></div>
         <p class="muted">তথ্য বদলালে কার্ডও বদলে যাবে। ছাপাতে ছাত্র তালিকা থেকে "ID কার্ড" বাটন ব্যবহার করুন।</p>
-      </div>` : ""}
+      </div>`}
       <div class="btn-row"><button class="btn" type="submit">সংরক্ষণ করুন</button>
-      <button class="btn plain" type="button" id="sm-cancel">বাতিল</button></div>
+      <button class="btn plain" type="button" id="sm-cancel">বাতিল</button>
+      ${!isNew && store.admin.role === "muhtamim"
+        ? `<button class="btn danger" type="button" id="sm-delete" style="margin-left:auto">মুছুন</button>` : ""}</div>
       </form></div>`;
     document.body.appendChild(back);
     let photoData = st.photo_data || "";
@@ -5503,7 +5662,20 @@
       } catch (err) { back.querySelector("#sm-msg").innerHTML = alertBox("error", err.message); }
     };
     back.querySelector("#sm-cancel").onclick = () => back.remove();
-    if (moduleOn("id_card")) {
+    const delBtn = back.querySelector("#sm-delete");
+    if (delBtn) delBtn.onclick = async () => {
+      if (!confirm(`"${st.name}"-কে মুছে ফেলবেন? এটা ফেরত আনা যাবে না।`)) return;
+      delBtn.disabled = true; delBtn.textContent = "মোছা হচ্ছে…";
+      try {
+        await API.rpc("admin_delete_student",
+          { p_token: store.admin.token, p_id: st.id });
+        back.remove(); pageAdminStudents();
+      } catch (e) {
+        back.querySelector("#sm-msg").innerHTML = alertBox("error", e.message);
+        delBtn.disabled = false; delBtn.textContent = "মুছুন";
+      }
+    };
+    {
       const formEl = back.querySelector("#sm-form");
       const renderCard = () => {
         const fd = new FormData(formEl);
@@ -5559,16 +5731,25 @@
             অভিভাবক: ${esc(a.guardian_name || "—")} · ${esc(a.guardian_mobile)} · ${bnDate(a.created_at)}</div>
           </div>
           <div class="btn-row" style="margin:0">
-            ${moduleOn("id_card") ? `<button class="btn plain small" data-app-idcard="${a.id}">ID কার্ড প্রিভিউ</button>` : ""}
+            <button class="btn plain small" data-app-idcard="${a.id}">আইডি</button>
             <button class="btn small" data-approve="${a.id}">অনুমোদন করুন</button>
             <button class="btn danger small" data-reject="${a.id}">বাতিল করুন</button>
           </div></div>`).join("") : `<p class="muted">অপেক্ষমাণ কোনো আবেদন নেই।</p>`}
         </section>`);
       const decide = async (id, approve) => {
+        let pin = null;
+        if (approve) {
+          pin = prompt("অভিভাবকের পিন বসিয়ে দিন (কমপক্ষে ৪ সংখ্যা)।\n" +
+            "মোবাইল নম্বরটাই অভিভাবকের username, এই পিন দিয়ে তিনি লগইন করবেন।\n" +
+            "একই মোবাইলের আরেক সন্তান থাকলে খালি রাখলেও আগের পিনই চলবে।");
+          if (pin === null) return;
+          pin = pin.trim() || null;
+        }
         try {
           const r = await API.rpc("admin_decide_application",
-            { p_token: store.admin.token, p_id: id, p_approve: approve });
-          if (approve) alert(`অনুমোদন হয়েছে। ছাত্রের আইডি নম্বর: ${r.student_code}\nঅভিভাবকের পিন ছাত্রের তথ্য থেকে বসিয়ে দিন।`);
+            { p_token: store.admin.token, p_id: id, p_approve: approve,
+              p_guardian_pin: pin });
+          if (approve) alert(`অনুমোদন হয়েছে। ছাত্রের আইডি নম্বর: ${r.student_code}\nঅভিভাবক মোবাইল নম্বর ও পিন দিয়ে লগইন করতে পারবেন।`);
           pageAdminApplications();
         } catch (e) { document.getElementById("app-msg").innerHTML = alertBox("error", e.message); }
       };
@@ -5709,7 +5890,7 @@
             ${r.students.length ? `<div class="table-scroll"><table class="list">
               <thead><tr><th>নাম</th><th>উপস্থিত</th><th>অনুপস্থিত</th><th>ছুটি</th></tr></thead>
               <tbody>${r.students.map((s) => `<tr>
-                <td><span class="name-font">${esc(s.name)}</span><br><span class="muted">আইডি: ${esc(s.student_code)}${s.roll_no ? " · রোল: " + esc(s.roll_no) : ""}</span></td>
+                <td><span style="display:flex;gap:10px;align-items:center">${s.photo_data ? `<img class="avatar" src="${esc(s.photo_data)}" alt="">` : `<div class="avatar"></div>`}<span><span class="name-font">${esc(s.name)}</span><br><span class="muted">আইডি: ${esc(s.student_code)}${s.roll_no ? " · রোল: " + esc(s.roll_no) : ""}</span></span></span></td>
                 <td>${s.present}</td><td>${s.absent}</td><td>${s.leave}</td></tr>`).join("")}</tbody>
             </table></div>` : `<p class="muted">এই জামাতে কোনো ছাত্র নেই।</p>`}`;
         } catch (e) { el.innerHTML = alertBox("error", e.message); }
@@ -5745,6 +5926,101 @@
     } catch (e) { adminError(e); }
   }
 
+  // ---------- ফি ও রসিদ: প্রত্যেক ছাত্রের ওখানেই ----------
+  async function studentFeeModal(st) {
+    if (!st) return;
+    const back = document.createElement("div");
+    back.className = "modal-back";
+    back.innerHTML = `<div class="modal" style="max-width:720px">
+      <div style="display:flex;gap:14px;align-items:center">
+        ${st.photo_data ? `<img class="avatar" src="${esc(st.photo_data)}" alt="">` : `<div class="avatar"></div>`}
+        <div><h2 style="margin:0">ফি ও রসিদ — ${esc(st.name)}</h2>
+        <div class="muted">আইডি: ${esc(st.student_code)}${st.class_name ? " · " + esc(st.class_name) : ""}</div></div>
+      </div>
+      <div id="sf-msg" style="margin-top:10px"></div>
+      <div id="sf-body"><div class="spinner">লোড হচ্ছে…</div></div>
+      <div class="btn-row"><button class="btn plain" type="button" id="sf-close">বন্ধ করুন</button></div>
+      </div>`;
+    document.body.appendChild(back);
+    back.querySelector("#sf-close").onclick = () => back.remove();
+    const body = back.querySelector("#sf-body");
+    const msg = back.querySelector("#sf-msg");
+    const load = async () => {
+      body.innerHTML = `<div class="spinner">লোড হচ্ছে…</div>`;
+      try {
+        const r = await API.rpc("admin_student_fees",
+          { p_token: store.admin.token, p_student_id: st.id });
+        body.innerHTML = `
+          <div class="stat-grid">
+            <div class="stat"><strong>${taka(r.total_due)}</strong><span>মোট নির্ধারিত</span></div>
+            <div class="stat"><strong>${taka(r.total_paid)}</strong><span>পরিশোধ হয়েছে</span></div>
+            <div class="stat"><strong>${taka(r.balance)}</strong><span>বকেয়া</span></div>
+          </div>
+          ${r.fee_items && r.fee_items.length ? `<p class="muted" style="margin:10px 0 4px">নির্ধারিত খাত:
+            ${r.fee_items.map((f) => `${esc(f.title)} ${taka(f.amount)}`).join(" · ")}</p>` : ""}
+          <form id="sf-pay-form" style="margin-top:12px">
+            <h3 style="margin:0 0 6px">টাকা গ্রহণ করুন</h3>
+            <div class="grid2">
+              <div><label>খাত *</label><input name="title" required placeholder="যেমন: মাসিক বেতন"
+                list="sf-titles"><datalist id="sf-titles">
+                ${(r.fee_items || []).map((f) => `<option value="${esc(f.title)}">`).join("")}
+                </datalist></div>
+              <div><label>পরিমাণ (টাকা) *</label><input name="amount" type="number" min="1" step="any" required inputmode="decimal"></div>
+              <div><label>তারিখ</label><input name="paid_on" type="date" value="${todayStr()}"></div>
+              <div><label>মাধ্যম</label><select name="method">
+                <option value="cash">নগদ</option><option value="bkash">বিকাশ</option><option value="bank">ব্যাংক</option>
+              </select></div>
+            </div>
+            <div class="btn-row"><button class="btn" type="submit">টাকা গ্রহণ করে রসিদ দিন</button></div>
+          </form>
+          <h3 style="margin:16px 0 6px">পরিশোধের ইতিহাস ও রসিদ</h3>
+          ${r.payments.length ? `<div class="table-scroll"><table class="list">
+            <thead><tr><th>তারিখ</th><th>খাত</th><th>পরিমাণ</th><th>রসিদ</th><th></th></tr></thead>
+            <tbody>${r.payments.map((pay) => `<tr><td>${bnDate(pay.paid_on)}</td>
+              <td>${esc(pay.title)}<br><span class="muted">${METHOD[pay.method] || pay.method}</span></td>
+              <td>${taka(pay.amount)}</td><td>${esc(pay.receipt_no || "—")}</td>
+              <td style="white-space:nowrap"><button class="btn plain small" data-sf-receipt="${pay.id}">রসিদ</button>
+              ${store.admin.role === "muhtamim" ? `<button class="btn danger small" data-sf-del="${pay.id}">মুছুন</button>` : ""}</td></tr>`).join("")}</tbody>
+          </table></div>` : `<p class="muted">এখনো কোনো পরিশোধ হয়নি।</p>`}`;
+        body.querySelector("#sf-pay-form").onsubmit = async (ev) => {
+          ev.preventDefault();
+          const fd = new FormData(ev.target);
+          const btn = ev.target.querySelector("button[type=submit]");
+          btn.disabled = true; btn.textContent = "গ্রহণ হচ্ছে…"; msg.innerHTML = "";
+          try {
+            const res = await API.rpc("admin_record_fee_payment",
+              { p_token: store.admin.token, p: {
+                student_id: st.id, title: fd.get("title"),
+                amount: fd.get("amount"), paid_on: fd.get("paid_on") || null,
+                method: fd.get("method") } });
+            msg.innerHTML = alertBox("ok",
+              `টাকা গ্রহণ হয়েছে। রসিদ নম্বর: ${res.receipt_no} · বকেয়া এখন ${taka(res.balance)}।`);
+            receiptModal(res);
+            load();
+          } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+          finally { btn.disabled = false; btn.textContent = "টাকা গ্রহণ করে রসিদ দিন"; }
+        };
+        body.querySelectorAll("[data-sf-receipt]").forEach((b) => b.onclick = () => {
+          const pay = r.payments.find((x) => x.id === b.dataset.sfReceipt);
+          receiptModal({ receipt_no: pay.receipt_no, paid_on: pay.paid_on,
+            student_name: st.name, student_code: st.student_code,
+            photo_data: st.photo_data, class_name: st.class_name,
+            title: pay.title, amount: pay.amount, method: pay.method,
+            total_due: r.total_due, total_paid: r.total_paid, balance: r.balance });
+        });
+        body.querySelectorAll("[data-sf-del]").forEach((b) => b.onclick = async () => {
+          if (!confirm("এই পরিশোধটা মুছে ফেলবেন? বকেয়া আবার বেড়ে যাবে।")) return;
+          try {
+            await API.rpc("admin_delete_fee_payment",
+              { p_token: store.admin.token, p_id: b.dataset.sfDel });
+            load();
+          } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+        });
+      } catch (e) { body.innerHTML = alertBox("error", e.message); }
+    };
+    load();
+  }
+
   // ---------- অ্যাডমিন: ফি ও রসিদ ----------
   function receiptModal(r) {
     const s = settings();
@@ -5755,6 +6031,7 @@
         <h2 style="text-align:center;margin:0">${esc(s.name || "মাদ্রাসা")}</h2>
         ${s.address ? `<p class="muted" style="text-align:center;margin:2px 0">${esc(s.address)}</p>` : ""}
         <h3 style="text-align:center;margin:10px 0">টাকা গ্রহণের রসিদ</h3>
+        ${r.photo_data ? `<div style="text-align:center"><img class="avatar" src="${esc(r.photo_data)}" alt=""></div>` : ""}
         <table class="list">
           <tr><td>রসিদ নম্বর</td><td><strong>${esc(r.receipt_no)}</strong></td></tr>
           <tr><td>তারিখ</td><td>${bnDate(r.paid_on)}</td></tr>
@@ -5800,7 +6077,7 @@
     try {
       const [classes, students] = await Promise.all([
         API.rpc("admin_list_classes", { p_token: store.admin.token }),
-        API.rpc("admin_list_students", { p_token: store.admin.token, p_search: "" }),
+        API.rpc("admin_list_students", { p_token: store.admin.token, p_search: "", p_light: true }),
       ]);
       const activeStudents = students.filter((s) => s.is_active !== false);
       const studentOptions = (sel) => `<option value="">— ছাত্র বেছে নিন —</option>` +
@@ -5920,7 +6197,7 @@
             ${due.length ? `<div class="table-scroll" style="margin-top:10px"><table class="list">
               <thead><tr><th>নাম</th><th>জামাত</th><th>নির্ধারিত</th><th>পরিশোধ</th><th>বকেয়া</th></tr></thead>
               <tbody>${due.map((r) => `<tr>
-                <td><span class="name-font">${esc(r.name)}</span><br><span class="muted">${esc(r.student_code)} · ${esc(r.guardian_mobile)}</span></td>
+                <td><span style="display:flex;gap:10px;align-items:center">${r.photo_data ? `<img class="avatar" src="${esc(r.photo_data)}" alt="">` : `<div class="avatar"></div>`}<span><span class="name-font">${esc(r.name)}</span><br><span class="muted">${esc(r.student_code)} · ${esc(r.guardian_mobile)}</span></span></span></td>
                 <td>${esc(r.class_name || "—")}</td><td>${taka(r.total_due)}</td>
                 <td>${taka(r.total_paid)}</td><td><strong>${taka(r.balance)}</strong></td></tr>`).join("")}</tbody>
             </table></div>` : `<p class="muted" style="margin-top:10px">কারো বকেয়া নেই। আলহামদুলিল্লাহ।</p>`}`;
@@ -7132,12 +7409,12 @@
         </div>
         <p class="muted">সিস্টেম চালুর আগে হাতে থাকা টাকা। আয়-ব্যয়ের ব্যালান্স এর সঙ্গে যোগ হয়ে হিসাব হবে। যাকাতের টাকা আলাদা রাখুন।</p>
         <label>ভর্তির তথ্য</label><textarea name="admission_info" rows="3">${esc(s.admission_info || "")}</textarea>
-        ${moduleOn("id_card") ? `<label>ID কার্ডের টেমপ্লেট (ডিফল্ট)</label>
+        ${`<label>ID কার্ডের টেমপ্লেট (ডিফল্ট)</label>
         <select name="id_card_template" style="max-width:320px">
           ${window.IDCard.templates.map(([k, t]) =>
             `<option value="${k}" ${k === (s.id_card_template || "green-wave") ? "selected" : ""}>${t}</option>`).join("")}
         </select>
-        <p class="muted">ছাত্রের ID কার্ড প্রিভিউতে এই টেমপ্লেটটাই প্রথমে আসবে; সেখান থেকে অন্য টেমপ্লেটও বেছে নেওয়া যাবে।</p>` : ""}
+        <p class="muted">ছাত্রের ID কার্ড প্রিভিউতে এই টেমপ্লেটটাই প্রথমে আসবে; সেখান থেকে অন্য টেমপ্লেটও বেছে নেওয়া যাবে।</p>`}
         <div class="btn-row"><button class="btn" type="submit">সংরক্ষণ করুন</button></div>
         </form></section>`);
       let logoData = s.logo_data || "";
@@ -7165,7 +7442,7 @@
             id_card_template: fd.get("id_card_template") || undefined,
           }});
           document.getElementById("set-msg").innerHTML = alertBox("ok", "সংরক্ষণ হয়েছে।");
-          await loadSite();
+          await loadSite(needsFullSite(location.hash || "#/"));
         } catch (e) { document.getElementById("set-msg").innerHTML = alertBox("error", e.message); }
         finally { btn.disabled = false; }
       };
@@ -7188,11 +7465,13 @@
     try {
       s = await API.rpc("admin_get_settings", { p_token: tok });
     } catch (e) { adminError(e); return; }
+    const tplSecs = templateSections();
+    const hasSec = (k) => tplSecs.includes(k);
     const [teachers0, notices0, gallery0, classes0] = await Promise.all([
-      moduleOn("teachers") ? tryRpc("admin_list_teachers", { p_token: tok }) : null,
-      moduleOn("notices") ? tryRpc("admin_list_notices", { p_token: tok }) : null,
-      moduleOn("gallery") ? tryRpc("admin_list_gallery", { p_token: tok }) : null,
-      tryRpc("admin_list_classes", { p_token: tok }),
+      hasSec("teachers") && moduleOn("teachers") ? tryRpc("admin_list_teachers", { p_token: tok }) : null,
+      hasSec("notices") && moduleOn("notices") ? tryRpc("admin_list_notices", { p_token: tok }) : null,
+      hasSec("gallery") && moduleOn("gallery") ? tryRpc("admin_list_gallery", { p_token: tok }) : null,
+      hasSec("departments") ? tryRpc("admin_list_classes", { p_token: tok }) : null,
     ]);
     let teachers = teachers0 || [], notices = notices0 || [],
         gallery = gallery0 || [], classes = classes0 || [];
@@ -7200,12 +7479,6 @@
     const classLabel = school ? "শ্রেণি" : "জামাত";
     const principalLabel = school ? "প্রধান শিক্ষক" : "মুহতামিম";
     const secs = s.site_sections || {};
-    const previewSlug = {
-      "madrasa-2": "preview-madrasa-al-noor", "madrasa-3": "preview-madrasa-darul-hikma",
-      "madrasa-4": "preview-madrasa-falah", "madrasa-5": "preview-madrasa-rahmania",
-      "school-2": "preview-school-nabajiban", "school-3": "preview-school-sabujchaya",
-      "school-4": "preview-school-biddyaniketan", "school-5": "preview-school-alokbartika",
-    };
     const imgField = (key, label, current, hint) => `
       <label>${label}</label>
       <input type="file" accept="image/*" data-sajan-img="${key}">
@@ -7222,22 +7495,10 @@
         <p class="muted">এখান থেকে নিজের হাতে ওয়েবসাইটের সব অংশ সাজান। প্রতিটা কার্ডে
         বদলে <strong>সংরক্ষণ করুন</strong> চাপলেই ডেটাবেসে save হয়ে ওয়েবসাইটে দেখাবে।
         <a href="#/" target="_blank" rel="noopener">ওয়েবসাইটটা খুলে দেখুন</a></p>
+        <p class="muted">আপনার টেমপ্লেট: <strong>${esc((SITE_TEMPLATES.find((t) => t.id === siteTemplate()) || {}).name || siteTemplate())}</strong>
+        — টেমপ্লেট বদলানো যাবে না, প্রথমে যেটা বেছে নেওয়া হয়েছে সেটাই থাকবে।
+        নিচে শুধু এই টেমপ্লেটের অংশগুলোই আছে।</p>
       </section>
-
-      <section class="card"><h2>টেমপ্লেট (ওয়েবসাইটের সাজ)</h2>
-        <div id="sajan-msg-template"></div>
-        <form class="sajan-form" data-msg="sajan-msg-template">
-          <label>টেমপ্লেট বেছে নিন</label>
-          <select name="site_template">
-            ${templatesFor(school ? "school" : "madrasa").map((t) =>
-              `<option value="${t.id}" ${t.id === siteTemplate() ? "selected" : ""}>${esc(t.name)}</option>`).join("")}
-          </select>
-          <p class="muted">প্রিভিউ দেখুন:
-            ${templatesFor(school ? "school" : "madrasa").filter((t) => previewSlug[t.id]).map((t) =>
-              `<a href="https://pathangon.com/${previewSlug[t.id]}" target="_blank" rel="noopener">${esc(t.name.split("—")[1].trim())}</a>`).join(" · ")}
-          </p>
-          ${saveBtn}
-        </form></section>
 
       <section class="card"><h2>নাম ও লোগো</h2>
         <div id="sajan-msg-name"></div>
@@ -7261,10 +7522,15 @@
             placeholder="খালি রাখলে ‘আমাদের সম্পর্কে’ লেখার শুরুটা দেখাবে">${esc(s.hero_text || "")}</textarea>
           ${imgField("hero_photo_data", "হিরোর ছবি", s.hero_photo_data,
                      "খালি রাখলে গ্যালারি/নিজস্ব ছবি দেখাবে।")}
+          <label>প্রিভিউ (লিখলেই বদলাবে)</label>
+          <div class="hero-preview" id="sajan-hero-preview">
+            <div class="hero-preview-title" id="sajan-hero-title"></div>
+            <p class="hero-preview-text" id="sajan-hero-text"></p>
+          </div>
           ${saveBtn}
         </form></section>
 
-      <section class="card"><h2>আমাদের সম্পর্কে</h2>
+      ${hasSec("about") ? `      <section class="card"><h2>আমাদের সম্পর্কে</h2>
         <div id="sajan-msg-about"></div>
         <form class="sajan-form" data-msg="sajan-msg-about">
           <label>সম্পর্কে লেখা</label>
@@ -7272,9 +7538,9 @@
           <label>ভর্তির তথ্য</label>
           <textarea name="admission_info" rows="3">${esc(s.admission_info || "")}</textarea>
           ${saveBtn}
-        </form></section>
+        </form></section>` : ""}}
 
-      <section class="card"><h2>${principalLabel}ের বার্তা</h2>
+      ${hasSec("principal") ? `      <section class="card"><h2>${principalLabel}ের বার্তা</h2>
         <div id="sajan-msg-principal"></div>
         <form class="sajan-form" data-msg="sajan-msg-principal">
           <div class="grid2">
@@ -7288,9 +7554,9 @@
             placeholder="বার্তা লিখলেই হোমপেজে এই অংশ দেখাবে">${esc(s.principal_message || "")}</textarea>
           ${imgField("principal_photo_data", "ছবি", s.principal_photo_data, "")}
           ${saveBtn}
-        </form></section>
+        </form></section>` : ""}}
 
-      <section class="card"><h2>শিক্ষক তালিকা</h2>
+      ${hasSec("teachers") ? `      <section class="card"><h2>শিক্ষক তালিকা</h2>
         <div id="sajan-msg-teachers"></div>
         ${moduleOn("teachers") ? `
         <p class="muted">এই তালিকাই ওয়েবসাইটে দেখায়। বেতন ও মোবাইলের কাজ
@@ -7307,9 +7573,9 @@
           <div class="btn-row"><button class="btn" type="submit" id="sajan-teacher-submit">শিক্ষক যোগ করুন</button>
           <button class="btn plain" type="button" id="sajan-teacher-cancel" style="display:none">সম্পাদনা বাতিল</button></div>
         </form>` : `<p class="muted">শিক্ষক মডিউল বন্ধ আছে, তাই শিক্ষক তালিকা এখানে সাজানো যাবে না।</p>`}
-      </section>
+      </section>` : ""}}
 
-      <section class="card"><h2>বিভাগ ও ${classLabel}</h2>
+      ${hasSec("departments") ? `      <section class="card"><h2>বিভাগ ও ${classLabel}</h2>
         <div id="sajan-msg-departments"></div>
         <form class="sajan-form" data-msg="sajan-msg-departments">
           <label>বিভাগসমূহ (প্রতি লাইনে একটি)</label>
@@ -7322,9 +7588,9 @@
           <div><label>শাখা (থাকলে)</label><input name="section" placeholder="যেমন: ক"></div>
         </div><div class="btn-row"><button class="btn" type="submit">${classLabel} যোগ করুন</button>
         <a class="btn plain" href="#/admin/classes">সম্পাদনা / মুছতে যান</a></div></form>
-      </section>
+      </section>` : ""}}
 
-      <section class="card"><h2>নোটিশ</h2>
+      ${hasSec("notices") ? `      <section class="card"><h2>নোটিশ</h2>
         <div id="sajan-msg-notices"></div>
         ${moduleOn("notices") ? `
         <form id="sajan-notice-form">
@@ -7340,9 +7606,9 @@
         </form>
         <div id="sajan-notice-list" style="margin-top:14px"></div>`
         : `<p class="muted">নোটিশ মডিউল বন্ধ আছে।</p>`}
-      </section>
+      </section>` : ""}}
 
-      <section class="card"><h2>ছবি গ্যালারি</h2>
+      ${hasSec("gallery") ? `      <section class="card"><h2>ছবি গ্যালারি</h2>
         <div id="sajan-msg-gallery"></div>
         ${moduleOn("gallery") ? `
         <form id="sajan-gallery-form"><div class="grid2">
@@ -7353,18 +7619,18 @@
         <a class="btn plain" href="#/admin/gallery">গ্যালারি পেজ</a></div></form>
         <div id="sajan-gallery-list" style="margin-top:14px"></div>`
         : `<p class="muted">গ্যালারি মডিউল বন্ধ আছে।</p>`}
-      </section>
+      </section>` : ""}}
 
-      <section class="card"><h2>দান / বিকাশ</h2>
+      ${hasSec("donation") ? `      <section class="card"><h2>দান / বিকাশ</h2>
         <div id="sajan-msg-donate"></div>
         <form class="sajan-form" data-msg="sajan-msg-donate">
           <label>বিকাশ নম্বর (দান পাঠানোর)</label>
           <input name="bkash_number" value="${esc(s.bkash_number || "")}" inputmode="tel"
                  placeholder="01XXXXXXXXX">
           ${saveBtn}
-        </form></section>
+        </form></section>` : ""}}
 
-      <section class="card"><h2>যোগাযোগ</h2>
+      ${hasSec("contact") ? `      <section class="card"><h2>যোগাযোগ</h2>
         <div id="sajan-msg-contact"></div>
         <form class="sajan-form" data-msg="sajan-msg-contact">
           <label>ঠিকানা</label><input name="address" value="${esc(s.address || "")}">
@@ -7380,12 +7646,12 @@
           <label>মানচিত্রের লিংক (Google Maps embed)</label>
           <input name="map_url" value="${esc(s.map_url || "")}">
           ${saveBtn}
-        </form></section>
+        </form></section>` : ""}}
 
       <section class="card"><h2>হোমপেজের অংশ দেখানো / লুকানো</h2>
         <div id="sajan-msg-sections"></div>
         <form id="sajan-sections-form">
-          ${SITE_SECTIONS.map(([k, label]) => `
+          ${SITE_SECTIONS.filter(([k]) => hasSec(k)).map(([k, label]) => `
             <label class="switch-line"><input type="checkbox" name="sec:${k}"
               ${secs[k] === false ? "" : "checked"}> ${esc(label)}</label>`).join("")}
           <p class="muted">টিক তুলে দিলে ওই অংশ হোমপেজে দেখাবে না। ডেটা মুছবে না।</p>
@@ -7423,6 +7689,30 @@
       };
     });
 
+    // ----- হিরো বড় শিরোনামের লাইভ প্রিভিউ -----
+    const heroTitleInput = document.querySelector('[name="hero_title"]');
+    const heroTextInput = document.querySelector('[name="hero_text"]');
+    const renderHeroPreview = () => {
+      const t = document.getElementById("sajan-hero-title");
+      const x = document.getElementById("sajan-hero-text");
+      if (!t || !x) return;
+      t.textContent = (heroTitleInput && heroTitleInput.value.trim())
+        || s.slogan || s.name || "";
+      x.textContent = (heroTextInput && heroTextInput.value.trim())
+        || (s.about || "").slice(0, 160);
+      const img = document.getElementById("sajan-img-hero_photo_data");
+      const box = document.getElementById("sajan-hero-preview");
+      if (box) box.style.backgroundImage =
+        img && img.src && img.style.display !== "none"
+          ? `linear-gradient(rgba(3,57,43,.72),rgba(3,57,43,.72)),url(${img.src})` : "";
+    };
+    if (heroTitleInput) heroTitleInput.addEventListener("input", renderHeroPreview);
+    if (heroTextInput) heroTextInput.addEventListener("input", renderHeroPreview);
+    const heroImgInput = document.querySelector('[data-sajan-img="hero_photo_data"]');
+    if (heroImgInput) heroImgInput.addEventListener("change",
+      () => setTimeout(renderHeroPreview, 350));
+    renderHeroPreview();
+
     // ----- সাধারণ সেটিংস কার্ডের save -----
     document.querySelectorAll(".sajan-form").forEach((form) => {
       form.onsubmit = async (ev) => {
@@ -7439,7 +7729,7 @@
         try {
           await API.rpc("admin_save_settings", { p_token: tok, p });
           msgEl.innerHTML = alertBox("ok", "সংরক্ষণ হয়েছে। ওয়েবসাইটে এখনই দেখাবে।");
-          await loadSite();
+          await loadSite(needsFullSite(location.hash || "#/"));
         } catch (e) { msgEl.innerHTML = alertBox("error", e.message); }
         finally { btn.disabled = false; btn.textContent = "সংরক্ষণ করুন"; }
       };
@@ -7450,8 +7740,8 @@
       ev.preventDefault();
       const form = ev.target, msgEl = document.getElementById("sajan-msg-sections");
       const btn = form.querySelector("button[type=submit]");
-      const siteSections = {};
-      SITE_SECTIONS.forEach(([k]) => {
+      const siteSections = Object.assign({}, secs);
+      SITE_SECTIONS.filter(([k]) => hasSec(k)).forEach(([k]) => {
         siteSections[k] = form.querySelector(`[name="sec:${k}"]`).checked;
       });
       btn.disabled = true; btn.textContent = "সংরক্ষণ হচ্ছে…";
@@ -7459,13 +7749,13 @@
         await API.rpc("admin_save_settings",
           { p_token: tok, p: { site_sections: siteSections } });
         msgEl.innerHTML = alertBox("ok", "সংরক্ষণ হয়েছে। হোমপেজে এখনই দেখাবে।");
-        await loadSite();
+        await loadSite(needsFullSite(location.hash || "#/"));
       } catch (e) { msgEl.innerHTML = alertBox("error", e.message); }
       finally { btn.disabled = false; btn.textContent = "সংরক্ষণ করুন"; }
     };
 
     // ----- শিক্ষক -----
-    if (moduleOn("teachers")) {
+    if (hasSec("teachers") && moduleOn("teachers")) {
       const listEl = document.getElementById("sajan-teacher-list");
       const form = document.getElementById("sajan-teacher-form");
       const msgEl = document.getElementById("sajan-msg-teachers");
@@ -7514,7 +7804,7 @@
           try {
             await API.rpc("admin_delete_teacher", { p_token: tok, p_id: t.id });
             teachers = teachers.filter((x) => x.id !== t.id);
-            renderTeachers(); await loadSite();
+            renderTeachers(); await loadSite(needsFullSite(location.hash || "#/"));
           } catch (e) { msgEl.innerHTML = alertBox("error", e.message); }
         });
         const move = async (idx, dir) => {
@@ -7528,7 +7818,7 @@
                 { p_token: tok, p: teacherPayload(next[i], { sort_order: (i + 1) * 10 }) });
               next[i] = Object.assign({}, next[i], { sort_order: (i + 1) * 10 });
             }
-            teachers = next; renderTeachers(); await loadSite();
+            teachers = next; renderTeachers(); await loadSite(needsFullSite(location.hash || "#/"));
           } catch (e) { msgEl.innerHTML = alertBox("error", e.message); }
         };
         listEl.querySelectorAll("[data-teach-up]").forEach((btn) => btn.onclick = () =>
@@ -7562,13 +7852,14 @@
           await API.rpc("admin_save_teacher", { p_token: tok, p });
           teachers = await API.rpc("admin_list_teachers", { p_token: tok });
           msgEl.innerHTML = alertBox("ok", "শিক্ষকের তথ্য সংরক্ষণ হয়েছে।");
-          resetTeacherForm(); renderTeachers(); await loadSite();
+          resetTeacherForm(); renderTeachers(); await loadSite(needsFullSite(location.hash || "#/"));
         } catch (e) { msgEl.innerHTML = alertBox("error", e.message); }
         finally { btn.disabled = false; }
       };
       renderTeachers();
     }
 
+    if (hasSec("departments")) {
     // ----- জামাত / শ্রেণি -----
     const classListEl = document.getElementById("sajan-class-list");
     const renderClasses = () => {
@@ -7589,13 +7880,15 @@
           { p_token: tok, p: { name: fd.get("name"), section: fd.get("section") } });
         classes = await API.rpc("admin_list_classes", { p_token: tok });
         msgEl.innerHTML = alertBox("ok", `${classLabel} যোগ হয়েছে।`);
-        ev.target.reset(); renderClasses(); await loadSite();
+        ev.target.reset(); renderClasses(); await loadSite(needsFullSite(location.hash || "#/"));
       } catch (e) { msgEl.innerHTML = alertBox("error", e.message); }
       finally { btn.disabled = false; btn.textContent = `${classLabel} যোগ করুন`; }
     };
 
+    }
+
     // ----- নোটিশ -----
-    if (moduleOn("notices")) {
+    if (hasSec("notices") && moduleOn("notices")) {
       const listEl = document.getElementById("sajan-notice-list");
       const msgEl = document.getElementById("sajan-msg-notices");
       const renderNotices = () => {
@@ -7613,7 +7906,7 @@
           try {
             await API.rpc("admin_delete_notice", { p_token: tok, p_id: btn.dataset.noticeDel });
             notices = notices.filter((x) => x.id !== btn.dataset.noticeDel);
-            renderNotices(); await loadSite();
+            renderNotices(); await loadSite(needsFullSite(location.hash || "#/"));
           } catch (e) { msgEl.innerHTML = alertBox("error", e.message); }
         });
       };
@@ -7633,14 +7926,14 @@
           ev.target.reset();
           ev.target.querySelector("[name=notice_date]").value = todayStr();
           ev.target.querySelector("[name=is_public]").checked = true;
-          renderNotices(); await loadSite();
+          renderNotices(); await loadSite(needsFullSite(location.hash || "#/"));
         } catch (e) { msgEl.innerHTML = alertBox("error", e.message); }
         finally { btn.disabled = false; btn.textContent = "নোটিশ দিন"; }
       };
     }
 
     // ----- গ্যালারি -----
-    if (moduleOn("gallery")) {
+    if (hasSec("gallery") && moduleOn("gallery")) {
       const listEl = document.getElementById("sajan-gallery-list");
       const msgEl = document.getElementById("sajan-msg-gallery");
       const form = document.getElementById("sajan-gallery-form");
@@ -7669,7 +7962,7 @@
           try {
             await API.rpc("admin_delete_gallery_photo", { p_token: tok, p_id: btn.dataset.galDel });
             gallery = gallery.filter((x) => x.id !== btn.dataset.galDel);
-            renderGallery(); await loadSite();
+            renderGallery(); await loadSite(needsFullSite(location.hash || "#/"));
           } catch (e) { msgEl.innerHTML = alertBox("error", e.message); }
         });
         const move = async (idx, dir) => {
@@ -7683,7 +7976,7 @@
                 p: { id: next[i].id, caption: next[i].caption, sort_order: (i + 1) * 10 } });
               next[i] = Object.assign({}, next[i], { sort_order: (i + 1) * 10 });
             }
-            gallery = next; renderGallery(); await loadSite();
+            gallery = next; renderGallery(); await loadSite(needsFullSite(location.hash || "#/"));
           } catch (e) { msgEl.innerHTML = alertBox("error", e.message); }
         };
         listEl.querySelectorAll("[data-gal-up]").forEach((btn) => btn.onclick = () =>
@@ -7704,7 +7997,7 @@
           msgEl.innerHTML = alertBox("ok", "ছবি যোগ হয়েছে।");
           photoData = ""; form.reset();
           document.getElementById("sajan-gallery-preview").innerHTML = "";
-          renderGallery(); await loadSite();
+          renderGallery(); await loadSite(needsFullSite(location.hash || "#/"));
         } catch (e) { msgEl.innerHTML = alertBox("error", e.message); }
         finally { btn.disabled = false; btn.textContent = "ছবি যোগ করুন"; }
       };
@@ -8227,7 +8520,7 @@
             <p>${esc(n.body || "")}</p>
             ${canWrite ? `<div class="btn-row" style="margin-top:6px">
               <button class="btn plain small" data-notice-edit="${n.id}">সম্পাদনা</button>
-              ${store.admin.role === "muhtamim" ? `<button class="btn danger small" data-notice-del="${n.id}">মুছুন</button>` : ""}
+              <button class="btn danger small" data-notice-del="${n.id}">মুছুন</button>
             </div>` : ""}</div>`).join("")
             : `<p class="muted">এখনো কোনো নোটিশ দেওয়া হয়নি।</p>`}
         </section>`);
@@ -8255,7 +8548,7 @@
               notice_date: fd.get("notice_date") || null,
               is_public: fld(form, "is_public").checked } });
             msg.innerHTML = alertBox("ok", "নোটিশ সংরক্ষণ হয়েছে।");
-            await loadSite();
+            await loadSite(needsFullSite(location.hash || "#/"));
             pageAdminNotices();
           } catch (e) { msg.innerHTML = alertBox("error", e.message); }
           finally { btn.disabled = false; }
@@ -8277,7 +8570,7 @@
         try {
           await API.rpc("admin_delete_notice",
             { p_token: store.admin.token, p_id: btn.dataset.noticeDel });
-          await loadSite();
+          await loadSite(needsFullSite(location.hash || "#/"));
           pageAdminNotices();
         } catch (e) { msg.innerHTML = alertBox("error", e.message); }
       });
@@ -8297,18 +8590,28 @@
       adminShell("teachers", `
         <section class="card"><h2>শিক্ষক তালিকা (${teachers.length})</h2>
           <div id="teach-msg"></div>
-          <div class="table-scroll"><table class="list">
-            <thead><tr><th>নাম</th><th>পদ</th><th>মোবাইল</th><th>যোগদান</th><th>মাসিক বেতন</th><th>শেষ বেতন</th><th></th></tr></thead>
-            <tbody>${teachers.length ? teachers.map((t) => `<tr>
-              <td class="name-font">${esc(t.name)}${t.is_active ? "" : ` <span class="badge off">বন্ধ</span>`}</td>
-              <td>${esc(t.designation || "—")}</td><td>${esc(t.mobile || "—")}</td>
-              <td>${t.joining_date ? bnDate(t.joining_date) : "—"}</td>
-              <td>${taka(t.monthly_salary)}</td>
-              <td>${t.last_paid_month ? esc(t.last_paid_month) : "—"}</td>
-              <td style="white-space:nowrap">${isMuhtamim ? `<button class="btn plain small" data-teach-edit="${t.id}">সম্পাদনা</button>
-                <button class="btn danger small" data-teach-del="${t.id}">মুছুন</button>` : ""}</td></tr>`).join("")
-              : `<tr><td colspan="7" class="muted">এখনো কোনো শিক্ষক যোগ হয়নি।</td></tr>`}</tbody>
-          </table></div>
+          <div class="stat-grid">
+            <div class="stat"><strong>${bnNum(teachers.length)}</strong><span>মোট শিক্ষক</span></div>
+            <div class="stat"><strong>${bnNum(teachers.filter((t) => t.is_active).length)}</strong><span>চালু আছেন</span></div>
+            <div class="stat"><strong>${taka(teachers.filter((t) => t.is_active).reduce((a, t) => a + Number(t.monthly_salary || 0), 0))}</strong><span>মাসিক বেতন মোট</span></div>
+          </div>
+          ${teachers.length ? `<div class="teacher-grid" style="margin-top:14px">
+            ${teachers.map((t) => `<div class="teacher-card">
+              ${teacherAva(t, "teacher-card-ava")}
+              <div class="name-font" style="font-size:1.1rem">${esc(t.name)}
+                ${t.is_active ? "" : `<span class="badge off">বন্ধ</span>`}</div>
+              <div class="muted">${esc(t.designation || "—")}</div>
+              <div class="teacher-card-rows">
+                <span>মোবাইল</span><strong>${esc(t.mobile || "—")}</strong>
+                <span>যোগদান</span><strong>${t.joining_date ? bnDate(t.joining_date) : "—"}</strong>
+                <span>মাসিক বেতন</span><strong>${taka(t.monthly_salary)}</strong>
+                <span>শেষ বেতন</span><strong>${t.last_paid_month ? esc(t.last_paid_month) : "—"}</strong>
+              </div>
+              ${isMuhtamim ? `<div class="btn-row" style="justify-content:center">
+                <button class="btn plain small" data-teach-edit="${t.id}">সম্পাদনা</button>
+                <button class="btn danger small" data-teach-del="${t.id}">মুছুন</button></div>` : ""}
+            </div>`).join("")}
+          </div>` : `<p class="muted" style="margin-top:12px">এখনো কোনো শিক্ষক যোগ হয়নি।</p>`}
           ${isMuhtamim ? `<form id="teach-form"><input type="hidden" name="id">
             <div class="grid2">
               <div><label>শিক্ষকের নাম *</label><input name="name" required></div>
@@ -8557,7 +8860,7 @@
         msg.innerHTML = alertBox("ok",
           `restore হয়েছে। ছাত্র ${bnNum(counts.students || 0)} জন, ফি পরিশোধ ${bnNum(counts.fee_payments || 0)}টি, ` +
           `শিক্ষক ${bnNum(counts.teachers || 0)} জন ফিরে এসেছে। অভিভাবকদের পিন আবার বসিয়ে দিন।`);
-        await loadSite();
+        await loadSite(needsFullSite(location.hash || "#/"));
       } catch (e) { msg.innerHTML = alertBox("error", e.message); }
       finally { btn.disabled = false; btn.textContent = "restore করুন"; }
     };
@@ -8734,18 +9037,7 @@
 
   // ---------- ID কার্ড প্রিভিউ (ছাত্র / ভর্তি আবেদন) ----------
   async function idCardModal(studentLike) {
-    // আইডি কার্ড মডিউল বন্ধ থাকলে সার্ভার থেকেই আটকাবে
-    if (store.admin && store.admin.role !== "super_admin") {
-      try {
-        await API.rpc("admin_check_module",
-          { p_token: store.admin.token, p_key: "id_card" });
-      } catch (e) {
-        if (!/admin_check_module|schema cache|Could not find/i.test(e.message)) {
-          alert(e.message);
-          return;
-        }
-      }
-    }
+    // আইডি কার্ড সবসময় দেখা যাবে (মডিউল বন্ধ থাকলেও)
     const s = settings();
     const back = document.createElement("div");
     back.className = "modal-back";
@@ -9676,14 +9968,28 @@
   }
 
   // ---------- রাউটিং ----------
-  async function loadSite() {
+  // যা চাওয়া হবে শুধু তাই fetch: পাবলিক পেজে পুরো public_site,
+  // অ্যাডমিন/লগইন/অভিভাবক পেজে হালকা site_core (গ্যালারি/
+  // নোটিশ/শিক্ষকের ছবি আসবে না)।
+  async function loadSite(full) {
     if (!API.configured()) { site = null; return; }
-    try { site = await API.rpc("public_site", { p_slug: API.slug }); }
-    catch (_) { site = null; }
+    try {
+      site = await API.rpc(full ? "public_site" : "site_core",
+        { p_slug: API.slug });
+      if (site) site._full = !!full;
+    } catch (_) { site = null; }
+  }
+  function needsFullSite(h) {
+    return !(/^#\/(admin|guardian|super)/.test(h)
+      || h === "#porichalona" || h === "#superadmin"
+      || h === "#/admin-login" || h === "#/guardian-login"
+      || h === "#/super-login");
   }
   async function route() {
     const h = location.hash || "#/";
-    if (site === null && API.configured()) await loadSite();
+    if (API.configured() && (site === null
+        || (needsFullSite(h) && !site._full)))
+      await loadSite(needsFullSite(h));
     if (h === "#/" || h === "") { pageHome(); applySectionVisibility(); }
     else if (h === "#/about") pageAbout();
     else if (h === "#/departments") pageDepartments();
