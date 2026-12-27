@@ -3934,3 +3934,2841 @@ end $$;
 
 -- ফাংশনগুলো anon কী দিয়ে ডাকা যাবে (ভিতরে সেশন যাচাই হয়)
 grant execute on all functions in schema public to anon, authenticated;
+
+-- ============================================================
+-- মাদ্রাসা ম্যানেজমেন্ট সিস্টেম — ধাপ ৬: ওয়েবসাইট টেমপ্লেট বাছাই
+-- লাইভ ডাটাবেসে শুধু এই ফাইলটা SQL Editor-এ বসিয়ে Run চাপলেই হবে।
+-- আবার চালালেও ক্ষতি নেই (idempotent)। setup.sql-এও এই অংশ আছে,
+-- তাই নতুন প্রজেক্টে আলাদা করে চালাতে হবে না।
+--
+-- টেমপ্লেট দুটো:
+--  * 'madrasa-1' = মাদ্রাসা টেমপ্লেট ১ — জামিয়া ধাঁচ (আগের সাজ, ডিফল্ট)
+--  * 'madrasa-2' = মাদ্রাসা টেমপ্লেট ২ — আল-নূর ধাঁচ (মিনিমাল সবুজ-সাদা)
+-- বাছাই থাকে institution_settings.site_template-এ; শুধু সুপার অ্যাডমিন
+-- বদলাতে পারেন (super_set_template / নতুন মাদ্রাসা বানানোর সময়)।
+-- প্রতিষ্ঠানের অ্যাডমিনের সেটিংস সেভে (admin_save_settings) এই কলাম
+-- ছোঁয়া হয় না, তাই তাদের সেভে টেমপ্লেট বদলাবে না।
+-- public_site এখন শিক্ষকদের নাম-পদবিও দেয় (মোবাইল/বেতন নয়),
+-- যাতে টেমপ্লেট ২-এর হোমপেজে শিক্ষকবৃন্দ আসল ডেটা থেকে আসে।
+-- ============================================================
+
+-- টেমপ্লেট বাছাইয়ের কলাম (আগের সব মাদ্রাসায় ডিফল্ট টেমপ্লেট ১)
+alter table institution_settings
+  add column if not exists site_template text not null default 'madrasa-1'
+  check (site_template in ('madrasa-1', 'madrasa-2'));
+
+-- ---------- সুপার অ্যাডমিন: টেমপ্লেট বাছাই সেভ ----------
+create or replace function super_set_template(p_token uuid, p_madrasa uuid, p_template text)
+returns void language plpgsql security definer set search_path = public as $$
+declare a admin_users;
+begin
+  a := require_admin(p_token, array['super_admin']);
+  if coalesce(p_template, '') not in ('madrasa-1', 'madrasa-2') then
+    raise exception 'টেমপ্লেট ঠিক বেছে নিন।';
+  end if;
+  insert into institution_settings (madrasa_id, site_template)
+  values (p_madrasa, p_template)
+  on conflict (madrasa_id) do update
+    set site_template = excluded.site_template, updated_at = now();
+end $$;
+
+-- ---------- সুপার অ্যাডমিন: তালিকায় টেমপ্লেটও দেখাবে ----------
+create or replace function super_list_madrasas(p_token uuid) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare a admin_users;
+begin
+  a := require_admin(p_token, array['super_admin']);
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'id', m.id, 'slug', m.slug, 'name', m.name, 'is_active', m.is_active,
+      'students', (select count(*) from students st where st.madrasa_id = m.id),
+      'site_template', coalesce((select site_template from institution_settings
+                                  where madrasa_id = m.id), 'madrasa-1'),
+      'modules', coalesce((select jsonb_object_agg(module_key, is_enabled)
+                            from madrasa_modules where madrasa_id = m.id), '{}'::jsonb))
+      order by m.created_at)
+    from madrasas m), '[]'::jsonb);
+end $$;
+
+-- ---------- নতুন মাদ্রাসা বানানোর সময়ই টেমপ্লেট বেছে দেওয়া যাবে ----------
+-- (আগের ফাংশনের হালনাগাদ; p-তে site_template না থাকলে ডিফল্ট টেমপ্লেট ১,
+--  পুরনো কল — যেমন সাইট চালু/বন্ধ — টেমপ্লেট ছোঁবে না)
+create or replace function super_save_madrasa(p_token uuid, p jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare a admin_users; v_id uuid; k text; v_tpl text;
+begin
+  a := require_admin(p_token, array['super_admin']);
+  v_tpl := case when p->>'site_template' in ('madrasa-1', 'madrasa-2')
+                then p->>'site_template' else 'madrasa-1' end;
+  if nullif(p->>'id','') is null then
+    insert into madrasas (slug, name) values (lower(trim(p->>'slug')), trim(p->>'name'))
+    returning id into v_id;
+    insert into institution_settings (madrasa_id, name, site_template)
+    values (v_id, trim(p->>'name'), v_tpl);
+    insert into sms_settings (madrasa_id) values (v_id);
+    foreach k in array array['attendance','fees','donors','accounts','files','notices','gallery',
+                             'exams','routine','leave','library','bkash','sms','reports','id_card',
+                             'teachers']
+    loop insert into madrasa_modules values (v_id, k, true); end loop;
+  else
+    v_id := (p->>'id')::uuid;
+    update madrasas set name = coalesce(nullif(trim(p->>'name'),''), name),
+           is_active = coalesce((p->>'is_active')::boolean, is_active)
+     where id = v_id;
+    if p ? 'site_template' then
+      insert into institution_settings (madrasa_id, site_template)
+      values (v_id, v_tpl)
+      on conflict (madrasa_id) do update
+        set site_template = excluded.site_template, updated_at = now();
+    end if;
+  end if;
+  return jsonb_build_object('id', v_id);
+exception when unique_violation then
+  raise exception 'এই slug আগেই আছে। অন্য slug দিন।';
+end $$;
+
+-- ---------- পাবলিক ওয়েবসাইট (হালনাগাদ: শিক্ষকদের নাম-পদবি যোগ) ----------
+-- settings-এর ভিতরে site_template এমনিতেই আসে (to_jsonb(s))।
+-- শিক্ষক: শুধু নাম ও পদবি, মোবাইল/বেতন কখনো নয়; 'teachers' মডিউল
+-- বন্ধ থাকলে তালিকা খালি যাবে।
+create or replace function public_site(p_slug text) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare m madrasas; s institution_settings;
+begin
+  m := madrasa_by_slug(p_slug);
+  if m.id is null then return jsonb_build_object('found', false); end if;
+  if not m.is_active then return jsonb_build_object('found', true, 'active', false, 'name', m.name); end if;
+  select * into s from institution_settings where madrasa_id = m.id;
+  return jsonb_build_object(
+    'found', true, 'active', true,
+    'settings', to_jsonb(s) - 'madrasa_id',
+    'modules', coalesce((select jsonb_object_agg(module_key, is_enabled)
+                          from madrasa_modules where madrasa_id = m.id), '{}'::jsonb),
+    'classes', coalesce((select jsonb_agg(jsonb_build_object('id', id, 'name', name, 'section', section)
+                                           order by sort_order, created_at)
+                          from classes where madrasa_id = m.id), '[]'::jsonb),
+    'teachers', case when module_enabled(m.id, 'teachers') then coalesce((
+      select jsonb_agg(jsonb_build_object('name', name, 'designation', designation)
+                       order by created_at)
+        from teachers where madrasa_id = m.id and is_active), '[]'::jsonb)
+      else '[]'::jsonb end,
+    'notices', case when module_enabled(m.id, 'notices') then coalesce((
+      select jsonb_agg(jsonb_build_object('title', title, 'body', body,
+                                          'notice_date', notice_date, 'created_at', created_at)
+                       order by notice_date desc, created_at desc)
+        from (select * from notices where madrasa_id = m.id and is_public
+              order by notice_date desc, created_at desc limit 20) n), '[]'::jsonb)
+      else '[]'::jsonb end,
+    'files', case when module_enabled(m.id, 'files') then coalesce((
+      select jsonb_agg(jsonb_build_object('title', title, 'file_url', file_url,
+                                          'file_name', file_name,
+                                          'category_name', coalesce(c.name,''))
+                       order by f.sort_order, f.created_at)
+        from files f left join categories c on c.id = f.category_id
+       where f.madrasa_id = m.id and f.is_public), '[]'::jsonb)
+      else '[]'::jsonb end,
+    'gallery', case when module_enabled(m.id, 'gallery') then coalesce((
+      select jsonb_agg(jsonb_build_object('photo_data', photo_data, 'caption', caption)
+                       order by sort_order, created_at)
+        from (select * from gallery_photos where madrasa_id = m.id
+              order by sort_order, created_at limit 60) g), '[]'::jsonb)
+      else '[]'::jsonb end
+  );
+end $$;
+
+-- ফাংশনগুলো anon কী দিয়ে ডাকা যাবে (ভিতরে সেশন যাচাই হয়)
+grant execute on all functions in schema public to anon, authenticated;
+
+-- ============================================================
+-- মাদ্রাসা ম্যানেজমেন্ট সিস্টেম — ধাপ ৭: তৃতীয় ওয়েবসাইট টেমপ্লেট
+-- লাইভ ডাটাবেসে শুধু এই ফাইলটা SQL Editor-এ বসিয়ে Run চাপলেই হবে।
+-- আবার চালালেও ক্ষতি নেই (idempotent)। setup.sql-এও এই অংশ আছে,
+-- তাই নতুন প্রজেক্টে আলাদা করে চালাতে হবে না। step6 আগে চালানো
+-- থাকতে হবে (site_template কলাম ও শিক্ষক তালিকা সেখান থেকে আসে)।
+--
+-- টেমপ্লেট তিনটা:
+--  * 'madrasa-1' = মাদ্রাসা টেমপ্লেট ১ — জামিয়া ধাঁচ (আগের সাজ, ডিফল্ট)
+--  * 'madrasa-2' = মাদ্রাসা টেমপ্লেট ২ — আল-নূর ধাঁচ (মিনিমাল সবুজ-সাদা)
+--  * 'madrasa-3' = মাদ্রাসা টেমপ্লেট ৩ — দারুল হিকমা ধাঁচ (টিল-নীল)
+-- বাছাই থাকে institution_settings.site_template-এ; শুধু সুপার অ্যাডমিন
+-- বদলাতে পারেন (super_set_template / নতুন মাদ্রাসা বানানোর সময়)।
+-- ============================================================
+
+-- site_template-এর পুরনো চেক (শুধু ১/২) সরিয়ে তিনটাই অনুমোদন
+alter table institution_settings
+  add column if not exists site_template text not null default 'madrasa-1';
+do $$
+declare c record;
+begin
+  for c in
+    select conname from pg_constraint
+     where conrelid = 'institution_settings'::regclass
+       and contype = 'c'
+       and pg_get_constraintdef(oid) like '%site_template%'
+  loop
+    execute format('alter table institution_settings drop constraint %I', c.conname);
+  end loop;
+end $$;
+alter table institution_settings
+  add constraint institution_settings_site_template_check
+  check (site_template in ('madrasa-1', 'madrasa-2', 'madrasa-3'));
+
+-- ---------- সুপার অ্যাডমিন: টেমপ্লেট বাছাই সেভ (তিনটাই) ----------
+create or replace function super_set_template(p_token uuid, p_madrasa uuid, p_template text)
+returns void language plpgsql security definer set search_path = public as $$
+declare a admin_users;
+begin
+  a := require_admin(p_token, array['super_admin']);
+  if coalesce(p_template, '') not in ('madrasa-1', 'madrasa-2', 'madrasa-3') then
+    raise exception 'টেমপ্লেট ঠিক বেছে নিন।';
+  end if;
+  insert into institution_settings (madrasa_id, site_template)
+  values (p_madrasa, p_template)
+  on conflict (madrasa_id) do update
+    set site_template = excluded.site_template, updated_at = now();
+end $$;
+
+-- ---------- নতুন মাদ্রাসা বানানোর সময়ই টেমপ্লেট ১/২/৩ বেছে দেওয়া যাবে ----------
+-- (আগের ফাংশনের হালনাগাদ; p-তে site_template না থাকলে ডিফল্ট টেমপ্লেট ১,
+--  পুরনো কল — যেমন সাইট চালু/বন্ধ — টেমপ্লেট ছোঁবে না)
+create or replace function super_save_madrasa(p_token uuid, p jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare a admin_users; v_id uuid; k text; v_tpl text;
+begin
+  a := require_admin(p_token, array['super_admin']);
+  v_tpl := case when p->>'site_template' in ('madrasa-1', 'madrasa-2', 'madrasa-3')
+                then p->>'site_template' else 'madrasa-1' end;
+  if nullif(p->>'id','') is null then
+    insert into madrasas (slug, name) values (lower(trim(p->>'slug')), trim(p->>'name'))
+    returning id into v_id;
+    insert into institution_settings (madrasa_id, name, site_template)
+    values (v_id, trim(p->>'name'), v_tpl);
+    insert into sms_settings (madrasa_id) values (v_id);
+    foreach k in array array['attendance','fees','donors','accounts','files','notices','gallery',
+                             'exams','routine','leave','library','bkash','sms','reports','id_card',
+                             'teachers']
+    loop insert into madrasa_modules values (v_id, k, true); end loop;
+  else
+    v_id := (p->>'id')::uuid;
+    update madrasas set name = coalesce(nullif(trim(p->>'name'),''), name),
+           is_active = coalesce((p->>'is_active')::boolean, is_active)
+     where id = v_id;
+    if p ? 'site_template' then
+      insert into institution_settings (madrasa_id, site_template)
+      values (v_id, v_tpl)
+      on conflict (madrasa_id) do update
+        set site_template = excluded.site_template, updated_at = now();
+    end if;
+  end if;
+  return jsonb_build_object('id', v_id);
+exception when unique_violation then
+  raise exception 'এই slug আগেই আছে। অন্য slug দিন।';
+end $$;
+
+-- ফাংশনগুলো anon কী দিয়ে ডাকা যাবে (ভিতরে সেশন যাচাই হয়)
+grant execute on all functions in schema public to anon, authenticated;
+
+-- ============================================================
+-- ধাপ ৮: চতুর্থ ও পঞ্চম ওয়েবসাইট টেমপ্লেট (step8.sql-এর অংশ)
+-- 'madrasa-4' = টেমপ্লেট ৪ — ফালাহ ধাঁচ, 'madrasa-5' = টেমপ্লেট ৫ — রহমানিয়া ধাঁচ
+-- ============================================================
+alter table institution_settings
+  add column if not exists site_template text not null default 'madrasa-1';
+do $$
+declare c record;
+begin
+  for c in
+    select conname from pg_constraint
+     where conrelid = 'institution_settings'::regclass
+       and contype = 'c'
+       and pg_get_constraintdef(oid) like '%site_template%'
+  loop
+    execute format('alter table institution_settings drop constraint %I', c.conname);
+  end loop;
+end $$;
+alter table institution_settings
+  add constraint institution_settings_site_template_check
+  check (site_template in ('madrasa-1', 'madrasa-2', 'madrasa-3', 'madrasa-4', 'madrasa-5'));
+
+create or replace function super_set_template(p_token uuid, p_madrasa uuid, p_template text)
+returns void language plpgsql security definer set search_path = public as $$
+declare a admin_users;
+begin
+  a := require_admin(p_token, array['super_admin']);
+  if coalesce(p_template, '') not in ('madrasa-1', 'madrasa-2', 'madrasa-3', 'madrasa-4', 'madrasa-5') then
+    raise exception 'টেমপ্লেট ঠিক বেছে নিন।';
+  end if;
+  insert into institution_settings (madrasa_id, site_template)
+  values (p_madrasa, p_template)
+  on conflict (madrasa_id) do update
+    set site_template = excluded.site_template, updated_at = now();
+end $$;
+
+create or replace function super_save_madrasa(p_token uuid, p jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare a admin_users; v_id uuid; k text; v_tpl text;
+begin
+  a := require_admin(p_token, array['super_admin']);
+  v_tpl := case when p->>'site_template' in ('madrasa-1', 'madrasa-2', 'madrasa-3', 'madrasa-4', 'madrasa-5')
+                then p->>'site_template' else 'madrasa-1' end;
+  if nullif(p->>'id','') is null then
+    insert into madrasas (slug, name) values (lower(trim(p->>'slug')), trim(p->>'name'))
+    returning id into v_id;
+    insert into institution_settings (madrasa_id, name, site_template)
+    values (v_id, trim(p->>'name'), v_tpl);
+    insert into sms_settings (madrasa_id) values (v_id);
+    foreach k in array array['attendance','fees','donors','accounts','files','notices','gallery',
+                             'exams','routine','leave','library','bkash','sms','reports','id_card',
+                             'teachers']
+    loop insert into madrasa_modules values (v_id, k, true); end loop;
+  else
+    v_id := (p->>'id')::uuid;
+    update madrasas set name = coalesce(nullif(trim(p->>'name'),''), name),
+           is_active = coalesce((p->>'is_active')::boolean, is_active)
+     where id = v_id;
+    if p ? 'site_template' then
+      insert into institution_settings (madrasa_id, site_template)
+      values (v_id, v_tpl)
+      on conflict (madrasa_id) do update
+        set site_template = excluded.site_template, updated_at = now();
+    end if;
+  end if;
+  return jsonb_build_object('id', v_id);
+exception when unique_violation then
+  raise exception 'এই slug আগেই আছে। অন্য slug দিন।';
+end $$;
+
+grant execute on all functions in schema public to anon, authenticated;
+
+-- ============================================================
+-- ধাপ ৯: সুপার অ্যাডমিনের কাজ ও পারমিশন (step9.sql-এর অংশ)
+-- ============================================================
+-- ============================================================
+-- পাঠাঙ্গন — ধাপ ৯: সুপার অ্যাডমিনের কাজ ও পারমিশন
+-- লাইভ ডাটাবেসে শুধু এই ফাইলটা SQL Editor-এ বসিয়ে Run চাপলেই হবে।
+-- আবার চালালেও ক্ষতি নেই (idempotent)। setup.sql-এও এই অংশ আছে,
+-- তাই নতুন প্রজেক্টে আলাদা করে চালাতে হবে না। step6–8 আগে চালানো
+-- থাকতে হবে (site_template কলাম সেখান থেকে আসে)।
+--
+-- যা যা যোগ হলো:
+--  * প্রতিষ্ঠানের ধরন (school/madrasa) ও সাবস্ক্রিপশনের মেয়াদ/অবস্থা
+--  * স্কুল টেমপ্লেট school-1 … school-5 টেমপ্লেট চেকে
+--  * এক ফর্মে প্রতিষ্ঠান + অ্যাডমিন অ্যাকাউন্ট + মডিউল বাছাই তৈরি
+--    (super_create_institution)
+--  * অ্যাডমিন অ্যাকাউন্টের তালিকা, PIN রিসেট, বন্ধ/চালু;
+--    আলাদা সুপার অ্যাডমিন অ্যাকাউন্ট তৈরির ফাংশন
+--  * লিডের তালিকা, নতুন লিডের সংখ্যা, দেখা হয়েছে চিহ্ন
+--  * সাইট বন্ধ করলে ওই প্রতিষ্ঠানের চলতি সেশনও বন্ধ
+--  * সুপার অ্যাডমিনের গুরুত্বপূর্ণ কাজের রেকর্ড (super_audit_log)
+--  * আইডি কার্ড মডিউলের সার্ভার-পাশের বন্ধ-যাচাই
+-- সব নতুন ফাংশনে সার্ভার পাশে super_admin যাচাই আছে।
+-- ============================================================
+
+create extension if not exists pgcrypto;
+
+-- ---------- প্রতিষ্ঠানের ধরন ও সাবস্ক্রিপশন ----------
+alter table madrasas
+  add column if not exists institution_type text not null default 'madrasa';
+alter table madrasas
+  add column if not exists subscription_until date;
+alter table madrasas
+  add column if not exists subscription_status text not null default 'active';
+
+do $$
+declare c record;
+begin
+  for c in
+    select conname from pg_constraint
+     where conrelid = 'madrasas'::regclass and contype = 'c'
+       and (pg_get_constraintdef(oid) like '%institution_type%'
+            or pg_get_constraintdef(oid) like '%subscription_status%')
+  loop
+    execute format('alter table madrasas drop constraint %I', c.conname);
+  end loop;
+end $$;
+alter table madrasas
+  add constraint madrasas_institution_type_check
+  check (institution_type in ('school', 'madrasa'));
+alter table madrasas
+  add constraint madrasas_subscription_status_check
+  check (subscription_status in ('active', 'expired'));
+
+-- ---------- টেমপ্লেট চেকে স্কুল টেমপ্লেট ১–৫ ----------
+alter table institution_settings
+  add column if not exists site_template text not null default 'madrasa-1';
+do $$
+declare c record;
+begin
+  for c in
+    select conname from pg_constraint
+     where conrelid = 'institution_settings'::regclass
+       and contype = 'c'
+       and pg_get_constraintdef(oid) like '%site_template%'
+  loop
+    execute format('alter table institution_settings drop constraint %I', c.conname);
+  end loop;
+end $$;
+alter table institution_settings
+  add constraint institution_settings_site_template_check
+  check (site_template in ('madrasa-1', 'madrasa-2', 'madrasa-3', 'madrasa-4', 'madrasa-5',
+                           'school-1', 'school-2', 'school-3', 'school-4', 'school-5'));
+
+-- ---------- লিড (দোকানের যোগাযোগ ফর্ম থেকে আসে; লাইভে টেবিল আগেই আছে) ----------
+create table if not exists pathangon_leads (
+  id uuid primary key default gen_random_uuid(),
+  name text not null default '',
+  institution text not null default '',
+  phone text not null check (phone ~ '^01[0-9]{9}$'),
+  type text not null default '',
+  template text not null default '',
+  created_at timestamptz not null default now()
+);
+alter table pathangon_leads add column if not exists seen_at timestamptz;
+alter table pathangon_leads
+  add column if not exists seen_by uuid references admin_users(id) on delete set null;
+alter table pathangon_leads enable row level security;
+-- ওয়েবসাইট শুধু লিড জমা দিতে পারবে, পড়তে/বদলাতে পারবে না
+grant insert on public.pathangon_leads to anon;
+do $$
+begin
+  if not exists (select 1 from pg_policies
+                  where schemaname = 'public' and tablename = 'pathangon_leads'
+                    and policyname = 'website can insert lead') then
+    create policy "website can insert lead" on public.pathangon_leads
+      for insert to anon with check (true);
+  end if;
+end $$;
+
+-- ---------- সুপার অ্যাডমিনের কাজের রেকর্ড ----------
+create table if not exists super_audit_log (
+  id uuid primary key default gen_random_uuid(),
+  admin_user_id uuid references admin_users(id) on delete set null,
+  admin_username text not null default '',
+  action text not null,
+  details jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+alter table super_audit_log enable row level security;
+revoke all on super_audit_log from anon, authenticated;
+
+-- ---------- সাহায্যকারী ----------
+create or replace function super_audit(p_admin admin_users, p_action text,
+                                       p_details jsonb default '{}'::jsonb)
+returns void language sql security definer set search_path = public as $$
+  insert into super_audit_log (admin_user_id, admin_username, action, details)
+  values (p_admin.id, p_admin.username, p_action, coalesce(p_details, '{}'::jsonb))
+$$;
+
+create or replace function valid_site_template(p_type text, p_template text)
+returns boolean language sql immutable as $$
+  select case
+    when p_type = 'school' then
+      coalesce(p_template, '') in ('school-1','school-2','school-3','school-4','school-5')
+    when p_type = 'madrasa' then
+      coalesce(p_template, '') in ('madrasa-1','madrasa-2','madrasa-3','madrasa-4','madrasa-5')
+    else false end
+$$;
+
+create or replace function all_module_keys() returns text[]
+language sql immutable as $$
+  select array['attendance','fees','donors','accounts','files','notices','gallery',
+               'exams','routine','leave','library','bkash','sms','reports','id_card',
+               'teachers']
+$$;
+
+-- সাইট বন্ধ থাকলে প্রতিষ্ঠানের অ্যাডমিনের চলতি সেশনও কাজ করবে না
+-- (সুপার অ্যাডমিনের madrasa_id null, তাদের সেশন আগের মতোই)
+create or replace function session_admin(p_token uuid)
+returns admin_users language sql stable security definer set search_path = public as $$
+  select a.* from sessions s
+    join admin_users a on a.id = s.admin_user_id
+    left join madrasas m on m.id = a.madrasa_id
+   where s.token = p_token and s.kind = 'admin' and s.expires_at > now() and a.is_active
+     and (a.madrasa_id is null or m.is_active)
+$$;
+
+-- অভিভাবকের সেশনও সাইট বন্ধ হলে কাজ করবে না
+create or replace function require_guardian(p_token uuid) returns sessions
+language plpgsql stable security definer set search_path = public as $$
+declare v_s sessions;
+begin
+  select s.* into v_s from sessions s
+    join madrasas m on m.id = s.madrasa_id
+   where s.token = p_token and s.kind = 'guardian' and s.expires_at > now() and m.is_active;
+  if v_s.token is null then raise exception 'লগইন মেয়াদ শেষ। আবার লগইন করুন।'; end if;
+  return v_s;
+end $$;
+
+create or replace function guardian_children(p_token uuid) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare s sessions;
+begin
+  s := require_guardian(p_token);
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'id', st.id, 'name', st.name, 'student_code', st.student_code,
+      'father_name', st.father_name, 'blood_group', st.blood_group,
+      'photo_data', st.photo_data,
+      'class_name', coalesce(c.name,'') || case when coalesce(c.section,'')<>'' then ' ('||c.section||')' else '' end)
+      order by st.created_at)
+    from students st left join classes c on c.id = st.class_id
+    where st.madrasa_id = s.madrasa_id and st.is_active
+      and right(normalize_mobile(st.guardian_mobile), 11) = s.guardian_mobile
+  ), '[]'::jsonb);
+end $$;
+
+-- ---------- পাবলিক ওয়েবসাইট: ধরন ও slug-ও যাবে ----------
+create or replace function public_site(p_slug text) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare m madrasas; s institution_settings;
+begin
+  m := madrasa_by_slug(lower(trim(coalesce(p_slug, ''))));
+  if m.id is null then return jsonb_build_object('found', false); end if;
+  if not m.is_active then
+    return jsonb_build_object('found', true, 'active', false, 'name', m.name,
+                              'slug', m.slug, 'institution_type', m.institution_type);
+  end if;
+  select * into s from institution_settings where madrasa_id = m.id;
+  return jsonb_build_object(
+    'found', true, 'active', true,
+    'slug', m.slug, 'institution_type', m.institution_type,
+    'settings', to_jsonb(s) - 'madrasa_id',
+    'modules', coalesce((select jsonb_object_agg(module_key, is_enabled)
+                          from madrasa_modules where madrasa_id = m.id), '{}'::jsonb),
+    'classes', coalesce((select jsonb_agg(jsonb_build_object('id', id, 'name', name, 'section', section)
+                                           order by sort_order, created_at)
+                          from classes where madrasa_id = m.id), '[]'::jsonb),
+    'teachers', case when module_enabled(m.id, 'teachers') then coalesce((
+      select jsonb_agg(jsonb_build_object('name', name, 'designation', designation)
+                       order by created_at)
+        from teachers where madrasa_id = m.id and is_active), '[]'::jsonb)
+      else '[]'::jsonb end,
+    'notices', case when module_enabled(m.id, 'notices') then coalesce((
+      select jsonb_agg(jsonb_build_object('title', title, 'body', body,
+                                          'notice_date', notice_date, 'created_at', created_at)
+                       order by notice_date desc, created_at desc)
+        from (select * from notices where madrasa_id = m.id and is_public
+              order by notice_date desc, created_at desc limit 20) n), '[]'::jsonb)
+      else '[]'::jsonb end,
+    'files', case when module_enabled(m.id, 'files') then coalesce((
+      select jsonb_agg(jsonb_build_object('title', title, 'file_url', file_url,
+                                          'file_name', file_name,
+                                          'category_name', coalesce(c.name,''))
+                       order by f.sort_order, f.created_at)
+        from files f left join categories c on c.id = f.category_id
+       where f.madrasa_id = m.id and f.is_public), '[]'::jsonb)
+      else '[]'::jsonb end,
+    'gallery', case when module_enabled(m.id, 'gallery') then coalesce((
+      select jsonb_agg(jsonb_build_object('photo_data', photo_data, 'caption', caption)
+                       order by sort_order, created_at)
+        from (select * from gallery_photos where madrasa_id = m.id
+              order by sort_order, created_at limit 60) g), '[]'::jsonb)
+      else '[]'::jsonb end
+  );
+end $$;
+
+-- ---------- আইডি কার্ড মডিউলের সার্ভার-পাশের যাচাই ----------
+-- আইডি কার্ড ব্রাউজারেই বানানো হয়; খোলার আগে এই ফাংশন দিয়ে
+-- সার্ভার থেকে যাচাই হবে মডিউল চালু আছে কিনা।
+create or replace function admin_check_module(p_token uuid, p_key text)
+returns boolean language plpgsql stable security definer set search_path = public as $$
+declare a admin_users;
+begin
+  a := require_admin(p_token, array['muhtamim','accountant','teacher']);
+  if coalesce(p_key, '') <> all(all_module_keys()) then
+    raise exception 'মডিউল ঠিক বেছে নিন।';
+  end if;
+  perform require_module(a.madrasa_id, p_key);
+  return true;
+end $$;
+
+-- সেটিংসে আইডি কার্ডের টেমপ্লেট বদলাতে গেলেও মডিউল চালু থাকতে হবে
+create or replace function admin_save_settings(p_token uuid, p jsonb) returns void
+language plpgsql security definer set search_path = public as $$
+declare a admin_users;
+begin
+  a := require_admin(p_token, array['muhtamim']);
+  if nullif(p->>'id_card_template','') is not null then
+    perform require_module(a.madrasa_id, 'id_card');
+  end if;
+  if coalesce(nullif(p->>'opening_balance','')::numeric, 0) < 0
+     or coalesce(nullif(p->>'opening_zakat_balance','')::numeric, 0) < 0 then
+    raise exception 'শুরুর ব্যালান্স ঋণাত্মক হতে পারে না।';
+  end if;
+  update institution_settings set
+    name = coalesce(nullif(trim(p->>'name'),''), name),
+    slogan = coalesce(p->>'slogan', slogan),
+    logo_data = case when p ? 'logo_data' then nullif(p->>'logo_data','') else logo_data end,
+    address = coalesce(p->>'address', address), phone = coalesce(p->>'phone', phone),
+    email = coalesce(p->>'email', email), website = coalesce(p->>'website', website),
+    about = coalesce(p->>'about', about), departments = coalesce(p->>'departments', departments),
+    admission_info = coalesce(p->>'admission_info', admission_info),
+    bkash_number = coalesce(p->>'bkash_number', bkash_number),
+    id_card_template = coalesce(nullif(p->>'id_card_template',''), id_card_template),
+    opening_balance = coalesce(nullif(p->>'opening_balance','')::numeric, opening_balance),
+    opening_zakat_balance = coalesce(nullif(p->>'opening_zakat_balance','')::numeric,
+                                     opening_zakat_balance),
+    updated_at = now()
+  where madrasa_id = a.madrasa_id;
+  update madrasas set name = coalesce(nullif(trim(p->>'name'),''), name) where id = a.madrasa_id;
+end $$;
+
+-- ---------- সুপার অ্যাডমিন: প্রতিষ্ঠানের তালিকা ----------
+create or replace function super_list_madrasas(p_token uuid) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare a admin_users;
+begin
+  a := require_admin(p_token, array['super_admin']);
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'id', m.id, 'slug', m.slug, 'name', m.name, 'is_active', m.is_active,
+      'institution_type', m.institution_type,
+      'subscription_until', m.subscription_until,
+      'subscription_status', m.subscription_status,
+      'subscription_effective', case
+        when m.subscription_status = 'expired'
+             or (m.subscription_until is not null and m.subscription_until < current_date)
+        then 'expired' else 'active' end,
+      'students', (select count(*) from students st where st.madrasa_id = m.id),
+      'admins', (select count(*) from admin_users au where au.madrasa_id = m.id),
+      'site_template', coalesce((select site_template from institution_settings
+                                  where madrasa_id = m.id),
+                                 case when m.institution_type = 'school'
+                                      then 'school-1' else 'madrasa-1' end),
+      'modules', coalesce((select jsonb_object_agg(module_key, is_enabled)
+                            from madrasa_modules where madrasa_id = m.id), '{}'::jsonb))
+      order by m.created_at)
+    from madrasas m), '[]'::jsonb);
+end $$;
+
+-- ---------- সুপার অ্যাডমিন: এক ফর্মে প্রতিষ্ঠান তৈরি ----------
+-- p: {institution_type, name, slug, site_template,
+--     admin_username, admin_display_name, admin_pin,
+--     modules: {attendance: true, fees: true, ...}}
+-- modules-এ না থাকলে মূল অংশ (হাজিরা/ফি/নোটিশ/শিক্ষক) চালু, বাকি বন্ধ।
+create or replace function super_create_institution(p_token uuid, p jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  a admin_users; v_id uuid; k text;
+  v_type text := coalesce(nullif(p->>'institution_type',''), 'madrasa');
+  v_name text := trim(coalesce(p->>'name',''));
+  v_slug text := lower(trim(coalesce(p->>'slug','')));
+  v_tpl text := coalesce(nullif(p->>'site_template',''),
+                         case when v_type = 'school' then 'school-1' else 'madrasa-1' end);
+  v_user text := lower(trim(coalesce(p->>'admin_username','')));
+  v_pin text := normalize_pin(coalesce(p->>'admin_pin',''));
+begin
+  a := require_admin(p_token, array['super_admin']);
+  if v_type not in ('school', 'madrasa') then
+    raise exception 'প্রতিষ্ঠানের ধরন ঠিক বেছে নিন (স্কুল/মাদ্রাসা)।';
+  end if;
+  if v_name = '' then raise exception 'প্রতিষ্ঠানের নাম দিন।'; end if;
+  if v_slug !~ '^[a-z0-9]+(-[a-z0-9]+)*$' then
+    raise exception 'slug ইংরেজি ছোট হাতের অক্ষর, সংখ্যা আর হাইফেন দিয়ে দিন (যেমন: darul-ulum)।';
+  end if;
+  if not valid_site_template(v_type, v_tpl) then
+    raise exception 'এই ধরনের প্রতিষ্ঠানের জন্য টেমপ্লেট ঠিক বেছে নিন।';
+  end if;
+  if v_user !~ '^[a-z0-9._-]{3,}$' then
+    raise exception 'অ্যাডমিনের ব্যবহারকারীর নাম ইংরেজিতে কমপক্ষে ৩ অক্ষরের দিন।';
+  end if;
+  if v_pin !~ '^[0-9]{4,}$' then
+    raise exception 'অ্যাডমিনের PIN কমপক্ষে ৪ সংখ্যার দিন।';
+  end if;
+  insert into madrasas (slug, name, institution_type,
+                        subscription_until, subscription_status)
+  values (v_slug, v_name, v_type,
+          nullif(p->>'subscription_until','')::date,
+          case when p->>'subscription_status' in ('active','expired')
+               then p->>'subscription_status' else 'active' end)
+  returning id into v_id;
+  insert into institution_settings (madrasa_id, name, site_template)
+  values (v_id, v_name, v_tpl);
+  insert into sms_settings (madrasa_id) values (v_id)
+  on conflict (madrasa_id) do nothing;
+  foreach k in array all_module_keys() loop
+    insert into madrasa_modules values (
+      v_id, k,
+      case when (p->'modules') ? k then coalesce((p->'modules'->>k)::boolean, false)
+           else k in ('attendance','fees','notices','teachers') end);
+  end loop;
+  insert into admin_users (madrasa_id, username, display_name, role, pin_hash)
+  values (v_id, v_user, coalesce(nullif(trim(p->>'admin_display_name'),''), v_name),
+          'muhtamim', crypt(v_pin, gen_salt('bf')));
+  perform super_audit(a, 'institution_create', jsonb_build_object(
+    'madrasa_id', v_id, 'slug', v_slug, 'name', v_name,
+    'institution_type', v_type, 'site_template', v_tpl, 'admin_username', v_user));
+  return jsonb_build_object('id', v_id, 'slug', v_slug);
+exception when unique_violation then
+  raise exception 'এই slug বা ব্যবহারকারীর নাম আগেই আছে। অন্য slug/নাম দিন।';
+end $$;
+
+-- ---------- সুপার অ্যাডমিন: প্রতিষ্ঠানের তথ্য বদল / সাইট চালু-বন্ধ ----------
+-- পুরনো কলও চলবে: {id, is_active} বা {id, name}।
+-- নতুন: institution_type, subscription_until, subscription_status।
+-- সাইট বন্ধ করলে ওই প্রতিষ্ঠানের সব চলতি সেশন মুছে যাবে।
+create or replace function super_save_madrasa(p_token uuid, p jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  a admin_users; v_id uuid; k text; v_type text; v_tpl text; m madrasas;
+begin
+  a := require_admin(p_token, array['super_admin']);
+  if nullif(p->>'id','') is null then
+    -- পুরনো পথে তৈরি: মূল অংশ চালু, বাকি বন্ধ
+    v_type := coalesce(nullif(p->>'institution_type',''), 'madrasa');
+    if v_type not in ('school', 'madrasa') then
+      raise exception 'প্রতিষ্ঠানের ধরন ঠিক বেছে নিন (স্কুল/মাদ্রাসা)।';
+    end if;
+    v_tpl := coalesce(nullif(p->>'site_template',''),
+                      case when v_type = 'school' then 'school-1' else 'madrasa-1' end);
+    if not valid_site_template(v_type, v_tpl) then
+      raise exception 'এই ধরনের প্রতিষ্ঠানের জন্য টেমপ্লেট ঠিক বেছে নিন।';
+    end if;
+    if trim(coalesce(p->>'name','')) = '' then raise exception 'প্রতিষ্ঠানের নাম দিন।'; end if;
+    if lower(trim(coalesce(p->>'slug',''))) !~ '^[a-z0-9]+(-[a-z0-9]+)*$' then
+      raise exception 'slug ইংরেজি ছোট হাতের অক্ষর, সংখ্যা আর হাইফেন দিয়ে দিন।';
+    end if;
+    insert into madrasas (slug, name, institution_type)
+    values (lower(trim(p->>'slug')), trim(p->>'name'), v_type)
+    returning id into v_id;
+    insert into institution_settings (madrasa_id, name, site_template)
+    values (v_id, trim(p->>'name'), v_tpl);
+    insert into sms_settings (madrasa_id) values (v_id)
+    on conflict (madrasa_id) do nothing;
+    foreach k in array all_module_keys() loop
+      insert into madrasa_modules values (v_id, k, k in ('attendance','fees','notices','teachers'));
+    end loop;
+    perform super_audit(a, 'institution_create', jsonb_build_object(
+      'madrasa_id', v_id, 'slug', lower(trim(p->>'slug')),
+      'name', trim(p->>'name'), 'institution_type', v_type, 'site_template', v_tpl));
+  else
+    v_id := (p->>'id')::uuid;
+    select * into m from madrasas where id = v_id;
+    if m.id is null then raise exception 'প্রতিষ্ঠান পাওয়া যায়নি।'; end if;
+    if (p ? 'institution_type') and coalesce(p->>'institution_type','') not in ('school','madrasa') then
+      raise exception 'প্রতিষ্ঠানের ধরন ঠিক বেছে নিন (স্কুল/মাদ্রাসা)।';
+    end if;
+    if (p ? 'subscription_status')
+       and coalesce(p->>'subscription_status','') not in ('active','expired') then
+      raise exception 'সাবস্ক্রিপশনের অবস্থা ঠিক বেছে নিন।';
+    end if;
+    update madrasas set
+      name = coalesce(nullif(trim(p->>'name'),''), name),
+      is_active = coalesce((p->>'is_active')::boolean, is_active),
+      institution_type = coalesce(nullif(p->>'institution_type',''), institution_type),
+      subscription_until = case when p ? 'subscription_until'
+                                then nullif(p->>'subscription_until','')::date
+                                else subscription_until end,
+      subscription_status = coalesce(nullif(p->>'subscription_status',''), subscription_status)
+     where id = v_id
+     returning * into m;
+    if nullif(trim(p->>'name'),'') is not null then
+      update institution_settings set name = trim(p->>'name'), updated_at = now()
+       where madrasa_id = v_id;
+    end if;
+    if p ? 'site_template' then
+      if not valid_site_template(m.institution_type, p->>'site_template') then
+        raise exception 'এই ধরনের প্রতিষ্ঠানের জন্য টেমপ্লেট ঠিক বেছে নিন।';
+      end if;
+      insert into institution_settings (madrasa_id, site_template)
+      values (v_id, p->>'site_template')
+      on conflict (madrasa_id) do update
+        set site_template = excluded.site_template, updated_at = now();
+    elsif (p ? 'institution_type') then
+      -- ধরন বদলালে আগের টেমপ্লেট না মিললে ওই ধরনের টেমপ্লেট ১ বসবে
+      update institution_settings
+         set site_template = case when m.institution_type = 'school'
+                                  then 'school-1' else 'madrasa-1' end,
+             updated_at = now()
+       where madrasa_id = v_id
+         and not valid_site_template(m.institution_type, site_template);
+    end if;
+    if not m.is_active then
+      delete from sessions where madrasa_id = v_id;
+    end if;
+    perform super_audit(a, 'institution_update', jsonb_build_object(
+      'madrasa_id', v_id, 'slug', m.slug, 'name', m.name,
+      'institution_type', m.institution_type, 'is_active', m.is_active,
+      'subscription_until', m.subscription_until,
+      'subscription_status', m.subscription_status));
+  end if;
+  return jsonb_build_object('id', v_id);
+exception when unique_violation then
+  raise exception 'এই slug আগেই আছে। অন্য slug দিন।';
+end $$;
+
+-- ---------- সুপার অ্যাডমিন: টেমপ্লেট বাছাই ----------
+create or replace function super_set_template(p_token uuid, p_madrasa uuid, p_template text)
+returns void language plpgsql security definer set search_path = public as $$
+declare a admin_users; m madrasas;
+begin
+  a := require_admin(p_token, array['super_admin']);
+  select * into m from madrasas where id = p_madrasa;
+  if m.id is null then raise exception 'প্রতিষ্ঠান পাওয়া যায়নি।'; end if;
+  if not valid_site_template(m.institution_type, p_template) then
+    raise exception 'এই ধরনের প্রতিষ্ঠানের জন্য টেমপ্লেট ঠিক বেছে নিন।';
+  end if;
+  insert into institution_settings (madrasa_id, site_template)
+  values (p_madrasa, p_template)
+  on conflict (madrasa_id) do update
+    set site_template = excluded.site_template, updated_at = now();
+  perform super_audit(a, 'template_set', jsonb_build_object(
+    'madrasa_id', p_madrasa, 'slug', m.slug, 'site_template', p_template));
+end $$;
+
+-- ---------- সুপার অ্যাডমিন: মডিউল চালু/বন্ধ ----------
+create or replace function super_set_module(p_token uuid, p_madrasa uuid, p_key text, p_on boolean)
+returns void language plpgsql security definer set search_path = public as $$
+declare a admin_users; m madrasas;
+begin
+  a := require_admin(p_token, array['super_admin']);
+  if coalesce(p_key, '') <> all(all_module_keys()) then
+    raise exception 'মডিউল ঠিক বেছে নিন।';
+  end if;
+  select * into m from madrasas where id = p_madrasa;
+  if m.id is null then raise exception 'প্রতিষ্ঠান পাওয়া যায়নি।'; end if;
+  insert into madrasa_modules values (p_madrasa, p_key, p_on)
+  on conflict (madrasa_id, module_key) do update set is_enabled = excluded.is_enabled;
+  perform super_audit(a, 'module_set', jsonb_build_object(
+    'madrasa_id', p_madrasa, 'slug', m.slug, 'module', p_key, 'is_enabled', p_on));
+end $$;
+
+-- ---------- সুপার অ্যাডমিন: প্রতিষ্ঠানের অ্যাডমিন অ্যাকাউন্ট ----------
+-- এখান থেকে সুপার অ্যাডমিন ভূমিকা দেওয়া যাবে না; তার জন্য আলাদা ফাংশন।
+create or replace function super_create_admin(p_token uuid, p jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  a admin_users; v_id uuid; m madrasas;
+  v_role text := coalesce(nullif(p->>'role',''), 'muhtamim');
+  v_user text := lower(trim(coalesce(p->>'username','')));
+  v_pin text := normalize_pin(coalesce(p->>'pin',''));
+begin
+  a := require_admin(p_token, array['super_admin']);
+  if v_role not in ('muhtamim','accountant','teacher') then
+    raise exception 'ভূমিকা ঠিক বেছে নিন। সুপার অ্যাডমিন অ্যাকাউন্ট আলাদা অংশ থেকে বানাতে হবে।';
+  end if;
+  select * into m from madrasas where id = nullif(p->>'madrasa_id','')::uuid;
+  if m.id is null then raise exception 'প্রতিষ্ঠান পাওয়া যায়নি।'; end if;
+  if v_user !~ '^[a-z0-9._-]{3,}$' then
+    raise exception 'ব্যবহারকারীর নাম ইংরেজিতে কমপক্ষে ৩ অক্ষরের দিন।';
+  end if;
+  if v_pin !~ '^[0-9]{4,}$' then raise exception 'PIN কমপক্ষে ৪ সংখ্যার দিন।'; end if;
+  insert into admin_users (madrasa_id, username, display_name, role, pin_hash)
+  values (m.id, v_user, coalesce(p->>'display_name',''), v_role,
+          crypt(v_pin, gen_salt('bf')))
+  returning id into v_id;
+  perform super_audit(a, 'admin_create', jsonb_build_object(
+    'madrasa_id', m.id, 'slug', m.slug, 'admin_id', v_id,
+    'username', v_user, 'role', v_role));
+  return jsonb_build_object('id', v_id);
+exception when unique_violation then
+  raise exception 'এই ব্যবহারকারীর নাম আগেই আছে।';
+end $$;
+
+-- ---------- সুপার অ্যাডমিন: আলাদা সুপার অ্যাডমিন অ্যাকাউন্ট ----------
+create or replace function super_create_super_admin(p_token uuid, p jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  a admin_users; v_id uuid;
+  v_user text := lower(trim(coalesce(p->>'username','')));
+  v_pin text := normalize_pin(coalesce(p->>'pin',''));
+begin
+  a := require_admin(p_token, array['super_admin']);
+  if v_user !~ '^[a-z0-9._-]{3,}$' then
+    raise exception 'ব্যবহারকারীর নাম ইংরেজিতে কমপক্ষে ৩ অক্ষরের দিন।';
+  end if;
+  if v_pin !~ '^[0-9]{4,}$' then raise exception 'PIN কমপক্ষে ৪ সংখ্যার দিন।'; end if;
+  insert into admin_users (madrasa_id, username, display_name, role, pin_hash)
+  values (null, v_user, coalesce(p->>'display_name',''), 'super_admin',
+          crypt(v_pin, gen_salt('bf')))
+  returning id into v_id;
+  perform super_audit(a, 'super_admin_create', jsonb_build_object(
+    'admin_id', v_id, 'username', v_user));
+  return jsonb_build_object('id', v_id);
+exception when unique_violation then
+  raise exception 'এই ব্যবহারকারীর নাম আগেই আছে।';
+end $$;
+
+-- অ্যাকাউন্টের তালিকা: p_madrasa দিলে ওই প্রতিষ্ঠানের, না দিলে সুপার অ্যাডমিনদের।
+-- PIN বা তার হ্যাশ কখনো ফেরত যাবে না।
+create or replace function super_list_admins(p_token uuid, p_madrasa uuid default null)
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare a admin_users;
+begin
+  a := require_admin(p_token, array['super_admin']);
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'id', au.id, 'madrasa_id', au.madrasa_id, 'username', au.username,
+      'display_name', au.display_name, 'role', au.role,
+      'is_active', au.is_active, 'created_at', au.created_at)
+      order by au.created_at)
+    from admin_users au
+    where (p_madrasa is null and au.madrasa_id is null)
+       or au.madrasa_id = p_madrasa), '[]'::jsonb);
+end $$;
+
+create or replace function super_reset_admin_pin(p_token uuid, p_admin uuid, p_pin text)
+returns void language plpgsql security definer set search_path = public as $$
+declare a admin_users; t admin_users; v_pin text := normalize_pin(coalesce(p_pin,''));
+begin
+  a := require_admin(p_token, array['super_admin']);
+  if v_pin !~ '^[0-9]{4,}$' then raise exception 'PIN কমপক্ষে ৪ সংখ্যার দিন।'; end if;
+  select * into t from admin_users where id = p_admin;
+  if t.id is null then raise exception 'অ্যাকাউন্ট পাওয়া যায়নি।'; end if;
+  update admin_users set pin_hash = crypt(v_pin, gen_salt('bf')) where id = p_admin;
+  delete from sessions where admin_user_id = p_admin;
+  perform super_audit(a, 'admin_pin_reset', jsonb_build_object(
+    'admin_id', p_admin, 'username', t.username, 'role', t.role,
+    'madrasa_id', t.madrasa_id));
+end $$;
+
+create or replace function super_set_admin_active(p_token uuid, p_admin uuid, p_on boolean)
+returns void language plpgsql security definer set search_path = public as $$
+declare a admin_users; t admin_users;
+begin
+  a := require_admin(p_token, array['super_admin']);
+  if p_admin = a.id and not p_on then
+    raise exception 'নিজের অ্যাকাউন্ট বন্ধ করা যাবে না।';
+  end if;
+  select * into t from admin_users where id = p_admin;
+  if t.id is null then raise exception 'অ্যাকাউন্ট পাওয়া যায়নি।'; end if;
+  if t.role = 'super_admin' and not p_on
+     and (select count(*) from admin_users
+           where role = 'super_admin' and is_active and id <> p_admin) = 0 then
+    raise exception 'শেষ সুপার অ্যাডমিন অ্যাকাউন্ট বন্ধ করা যাবে না।';
+  end if;
+  update admin_users set is_active = p_on where id = p_admin;
+  if not p_on then delete from sessions where admin_user_id = p_admin; end if;
+  perform super_audit(a, 'admin_set_active', jsonb_build_object(
+    'admin_id', p_admin, 'username', t.username, 'role', t.role,
+    'madrasa_id', t.madrasa_id, 'is_active', p_on));
+end $$;
+
+-- ---------- সুপার অ্যাডমিন: লিড ----------
+create or replace function super_list_leads(p_token uuid, p_limit int default 100)
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare a admin_users;
+begin
+  a := require_admin(p_token, array['super_admin']);
+  return jsonb_build_object(
+    'new_count', (select count(*) from pathangon_leads where seen_at is null),
+    'leads', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', l.id, 'name', l.name, 'institution', l.institution,
+        'phone', l.phone, 'type', l.type, 'template', l.template,
+        'created_at', l.created_at, 'seen_at', l.seen_at,
+        'seen', l.seen_at is not null)
+        order by l.created_at desc)
+      from (select * from pathangon_leads
+             order by created_at desc
+             limit greatest(1, least(coalesce(p_limit, 100), 500))) l),
+      '[]'::jsonb));
+end $$;
+
+create or replace function super_mark_lead_seen(p_token uuid, p_lead uuid,
+                                                p_seen boolean default true)
+returns void language plpgsql security definer set search_path = public as $$
+declare a admin_users; l pathangon_leads;
+begin
+  a := require_admin(p_token, array['super_admin']);
+  update pathangon_leads
+     set seen_at = case when p_seen then now() else null end,
+         seen_by = case when p_seen then a.id else null end
+   where id = p_lead
+   returning * into l;
+  if l.id is null then raise exception 'লিড পাওয়া যায়নি।'; end if;
+  perform super_audit(a, 'lead_mark_seen', jsonb_build_object(
+    'lead_id', p_lead, 'phone', l.phone, 'seen', p_seen));
+end $$;
+
+-- ---------- সুপার অ্যাডমিন: কাজের রেকর্ডের তালিকা ----------
+create or replace function super_list_audit(p_token uuid, p_limit int default 100)
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare a admin_users;
+begin
+  a := require_admin(p_token, array['super_admin']);
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'id', x.id, 'admin_username', x.admin_username, 'action', x.action,
+      'details', x.details, 'created_at', x.created_at)
+      order by x.created_at desc)
+    from (select * from super_audit_log
+           order by created_at desc
+           limit greatest(1, least(coalesce(p_limit, 100), 500))) x),
+    '[]'::jsonb);
+end $$;
+
+-- ফাংশনগুলো anon কী দিয়ে ডাকা যাবে (ভিতরে সেশন যাচাই হয়)
+grant execute on all functions in schema public to anon, authenticated;
+-- সাহায্যকারী ফাংশন বাইরে থেকে ডাকা যাবে না
+revoke execute on function super_audit(admin_users, text, jsonb) from anon, authenticated;
+revoke execute on function valid_site_template(text, text) from anon, authenticated;
+revoke execute on function all_module_keys() from anon, authenticated;
+
+-- ============================================================
+-- পাঠাঙ্গন — ধাপ ১০: SMS-ডিটেক্ট পেমেন্ট (বিকাশ/নগদ)
+-- লাইভ ডাটাবেসে শুধু এই ফাইলটা SQL Editor-এ বসিয়ে Run চাপলেই হবে।
+-- আবার চালালেও ক্ষতি নেই (idempotent)। setup.sql-এও এই অংশ আছে,
+-- তাই নতুন প্রজেক্টে আলাদা করে চালাতে হবে না। step9 আগে চালানো
+-- থাকতে হবে (require_admin, super_audit_log সেখান থেকে আসে)।
+--
+-- যা যা যোগ হলো:
+--  * পেমেন্ট অর্ডার (pathangon_payment_orders) — দাম সার্ভারেই হিসাব,
+--    ক্লায়েন্টের পাঠানো amount বিশ্বাস করা হয় না
+--  * মালিকের ফোন থেকে ফরোয়ার্ড হওয়া পেমেন্ট SMS
+--    (pathangon_payment_sms) — শুধু অফিসিয়াল sender (bKash/16247/
+--    Nagad/16167) হলেই অর্ডারের সঙ্গে মেলানো হয়
+--  * SMS ফরোয়ার্ড করা ডিভাইস (pathangon_payment_devices) —
+--    সিক্রেট শুধু hash (sha256) আকারে থাকে, একবারই দেখানো হয়
+--  * মেলানো হয় তিনটা জিনিস একসঙ্গে: যে নম্বর থেকে টাকা পাঠানো
+--    হয়েছে (কাস্টমার TrxID-এর সঙ্গে দেয়) + TrxID + পরিমাণ;
+--    অন্যের TrxID বসালে নম্বর মিলবে না বলে আটকে যাবে
+--  * anon RPC: payment_create_order, payment_submit_trx,
+--    payment_order_status, payment_ingest_sms (ডিভাইস সিক্রেট লাগে)
+--  * সুপার অ্যাডমিন RPC: super_payment_list, super_payment_decide,
+--    super_payment_device_create (ভিতরে super_admin যাচাই হয়)
+--  * প্রত্যেক প্রতিষ্ঠানের নির্দিষ্ট আইডি madrasas.public_code
+--    (PA-1001 ধাঁচ; পুরনোগুলোতে backfill, নতুনে trigger-এ অটো)
+--  * অর্ডারে product (website/app/both) ও order_type (new/renewal);
+--    কোড দিয়ে renewal অর্ডার, matched/approve হলে সাবস্ক্রিপশনের
+--    মেয়াদ একবারই অটো বাড়ে (monthly ১ মাস / yearly ১ বছর)
+--  * anon RPC payment_lookup_institution (কোড দিয়ে নাম/ধরন),
+--    প্রতিষ্ঠান অ্যাডমিনের admin_subscription_status ও
+--    admin_payment_create_order (শুধু muhtamim, অর্থাৎ প্রতিষ্ঠান অ্যাডমিন)
+-- টেবিলে anon/authenticated-এর সরাসরি অ্যাক্সেস নেই (RLS চালু,
+-- কোনো policy নেই) — সব কাজ security definer RPC দিয়ে।
+-- ============================================================
+
+create extension if not exists pgcrypto;
+
+-- ---------- প্রতিষ্ঠানের নির্দিষ্ট আইডি (public_code, PA-1001 ধাঁচ) ----------
+alter table madrasas add column if not exists public_code text;
+create sequence if not exists pathangon_institution_code_seq start with 1001;
+
+-- নতুন প্রতিষ্ঠান তৈরিতে (super_create_institution হোক বা অন্য পথ)
+-- public_code খালি থাকলে trigger অটো বসিয়ে দেয়
+create or replace function institution_public_code_assign()
+returns trigger language plpgsql security definer
+set search_path = public, extensions as $$
+declare v_code text;
+begin
+  if new.public_code is null or trim(new.public_code) = '' then
+    loop
+      v_code := 'PA-' || nextval('pathangon_institution_code_seq');
+      exit when not exists (select 1 from madrasas
+                             where public_code = v_code and id <> new.id);
+    end loop;
+    new.public_code := v_code;
+  else
+    new.public_code := upper(trim(new.public_code));
+  end if;
+  return new;
+end $$;
+drop trigger if exists madrasas_public_code_trigger on madrasas;
+create trigger madrasas_public_code_trigger
+  before insert or update of public_code on madrasas
+  for each row execute function institution_public_code_assign();
+
+-- পুরনো প্রতিষ্ঠানগুলোতে backfill (তৈরির ক্রমে PA-1001 থেকে);
+-- sequence-কে বিদ্যমান সর্বোচ্চ কোডের পরে বসানো হয়, যাতে
+-- নতুন কোড পুরনোর সঙ্গে না মেলে। আবার চালালে কিছু বদলায় না।
+do $$
+declare
+  r record;
+  v_base int;
+  v_seq_last bigint;
+  v_seq_called boolean;
+begin
+  select coalesce(max(substring(public_code from 4)::int), 1000)
+    into v_base from madrasas where public_code ~ '^PA-[0-9]+$';
+  select last_value, is_called into v_seq_last, v_seq_called
+    from pathangon_institution_code_seq;
+  perform setval('pathangon_institution_code_seq',
+                 greatest(v_base,
+                          case when v_seq_called then v_seq_last
+                               else v_seq_last - 1 end),
+                 true);
+  for r in select id from madrasas
+            where public_code is null or trim(public_code) = ''
+            order by created_at, id
+  loop
+    update madrasas
+       set public_code = 'PA-' || nextval('pathangon_institution_code_seq')
+     where id = r.id;
+  end loop;
+end $$;
+create unique index if not exists madrasas_public_code_key
+  on madrasas (public_code);
+do $$
+declare c record;
+begin
+  for c in
+    select conname from pg_constraint
+     where conrelid = 'madrasas'::regclass and contype = 'c'
+       and conname = 'madrasas_public_code_check'
+  loop
+    execute format('alter table madrasas drop constraint %I', c.conname);
+  end loop;
+end $$;
+alter table madrasas
+  add constraint madrasas_public_code_check
+  check (public_code ~ '^PA-[0-9]+$');
+alter table madrasas alter column public_code set not null;
+revoke all on sequence pathangon_institution_code_seq
+  from public, anon, authenticated;
+
+-- ---------- টেবিল: ডিভাইস ----------
+create table if not exists pathangon_payment_devices (
+  id uuid primary key default gen_random_uuid(),
+  name text not null default '',
+  secret_hash text not null,
+  active boolean not null default true,
+  created_at timestamptz not null default now(),
+  last_seen_at timestamptz
+);
+alter table pathangon_payment_devices
+  add column if not exists name text not null default '';
+alter table pathangon_payment_devices
+  add column if not exists secret_hash text;
+alter table pathangon_payment_devices
+  add column if not exists active boolean not null default true;
+alter table pathangon_payment_devices
+  add column if not exists created_at timestamptz not null default now();
+alter table pathangon_payment_devices
+  add column if not exists last_seen_at timestamptz;
+create unique index if not exists pathangon_payment_devices_secret_hash_key
+  on pathangon_payment_devices (secret_hash);
+
+-- ---------- টেবিল: SMS ----------
+-- matched_order_id-র foreign key অর্ডার টেবিল তৈরির পর যোগ হয় (নিচে),
+-- কারণ দুই টেবিল একে অপরকে নির্দেশ করে।
+create table if not exists pathangon_payment_sms (
+  id uuid primary key default gen_random_uuid(),
+  sender text not null default '',
+  body text not null default '',
+  parsed_amount int,
+  parsed_trx_id text,
+  parsed_sender_number text,
+  is_official boolean not null default false,
+  received_at timestamptz not null default now(),
+  created_at timestamptz not null default now(),
+  matched_order_id uuid
+);
+alter table pathangon_payment_sms
+  add column if not exists sender text not null default '';
+alter table pathangon_payment_sms
+  add column if not exists body text not null default '';
+alter table pathangon_payment_sms add column if not exists parsed_amount int;
+alter table pathangon_payment_sms add column if not exists parsed_trx_id text;
+alter table pathangon_payment_sms
+  add column if not exists parsed_sender_number text;
+alter table pathangon_payment_sms
+  add column if not exists is_official boolean not null default false;
+alter table pathangon_payment_sms
+  add column if not exists received_at timestamptz not null default now();
+alter table pathangon_payment_sms
+  add column if not exists created_at timestamptz not null default now();
+alter table pathangon_payment_sms add column if not exists matched_order_id uuid;
+
+-- একই TrxID-র অফিসিয়াল SMS দুইবার নয় (ডুপ্লিকেট ফরোয়ার্ড আটকায়)।
+-- ব্যক্তিগত নম্বর থেকে আসা ভুয়া SMS এই index-এর বাইরে রাখা হয়েছে,
+-- যাতে ভুয়া SMS আগে এসে আসল অফিসিয়াল SMS-কে আটকে দিতে না পারে।
+create unique index if not exists pathangon_payment_sms_official_trx_key
+  on pathangon_payment_sms (parsed_trx_id)
+  where parsed_trx_id is not null and is_official;
+create index if not exists pathangon_payment_sms_trx_idx
+  on pathangon_payment_sms (parsed_trx_id)
+  where parsed_trx_id is not null;
+create index if not exists pathangon_payment_sms_received_idx
+  on pathangon_payment_sms (received_at desc);
+
+-- ---------- টেবিল: অর্ডার ----------
+create table if not exists pathangon_payment_orders (
+  id uuid primary key default gen_random_uuid(),
+  order_code text not null unique,
+  institution_id uuid
+    constraint pathangon_payment_orders_institution_fk
+    references madrasas(id) on delete set null,
+  institution_name text not null default '',
+  contact_name text not null default '',
+  -- লগইন করা অ্যাডমিনের renewal অর্ডারে ফোন নাও থাকতে পারে (null)
+  phone text check (phone is null or phone ~ '^01[0-9]{9}$'),
+  product text not null default 'both'
+    check (product in ('website', 'app', 'both')),
+  order_type text not null default 'new'
+    check (order_type in ('new', 'renewal')),
+  package text not null check (package in ('small', 'medium', 'large')),
+  billing text not null check (billing in ('monthly', 'yearly')),
+  amount int not null check (amount > 0),
+  trx_id text,
+  -- যে নম্বর থেকে টাকা পাঠানো হয়েছে (কাস্টমার TrxID-এর সঙ্গে দেয়)
+  sender_number text
+    check (sender_number is null or sender_number ~ '^01[0-9]{9}$'),
+  status text not null default 'created'
+    check (status in ('created', 'submitted', 'matched',
+                      'amount_mismatch', 'sender_mismatch',
+                      'rejected', 'approved')),
+  matched_sms_id uuid
+    constraint pathangon_payment_orders_matched_sms_fk
+    references pathangon_payment_sms(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  decided_by uuid
+    constraint pathangon_payment_orders_decided_by_fk
+    references admin_users(id) on delete set null,
+  decided_at timestamptz,
+  note text,
+  subscription_applied_at timestamptz,
+  subscription_extended_until date
+);
+alter table pathangon_payment_orders
+  add column if not exists order_code text;
+alter table pathangon_payment_orders
+  add column if not exists institution_name text not null default '';
+alter table pathangon_payment_orders
+  add column if not exists contact_name text not null default '';
+alter table pathangon_payment_orders add column if not exists phone text;
+alter table pathangon_payment_orders add column if not exists package text;
+alter table pathangon_payment_orders add column if not exists billing text;
+alter table pathangon_payment_orders add column if not exists amount int;
+alter table pathangon_payment_orders add column if not exists trx_id text;
+alter table pathangon_payment_orders
+  add column if not exists sender_number text;
+alter table pathangon_payment_orders
+  add column if not exists status text not null default 'created';
+alter table pathangon_payment_orders add column if not exists matched_sms_id uuid;
+alter table pathangon_payment_orders
+  add column if not exists created_at timestamptz not null default now();
+alter table pathangon_payment_orders
+  add column if not exists updated_at timestamptz not null default now();
+alter table pathangon_payment_orders add column if not exists decided_by uuid;
+alter table pathangon_payment_orders add column if not exists decided_at timestamptz;
+alter table pathangon_payment_orders add column if not exists note text;
+alter table pathangon_payment_orders add column if not exists institution_id uuid;
+alter table pathangon_payment_orders
+  add column if not exists product text not null default 'both';
+alter table pathangon_payment_orders
+  add column if not exists order_type text not null default 'new';
+alter table pathangon_payment_orders
+  add column if not exists subscription_applied_at timestamptz;
+alter table pathangon_payment_orders
+  add column if not exists subscription_extended_until date;
+alter table pathangon_payment_orders alter column phone drop not null;
+
+create unique index if not exists pathangon_payment_orders_order_code_key
+  on pathangon_payment_orders (order_code);
+create index if not exists pathangon_payment_orders_trx_idx
+  on pathangon_payment_orders (trx_id) where trx_id is not null;
+create index if not exists pathangon_payment_orders_status_idx
+  on pathangon_payment_orders (status, created_at desc);
+create index if not exists pathangon_payment_orders_phone_idx
+  on pathangon_payment_orders (phone, created_at desc);
+create index if not exists pathangon_payment_orders_institution_idx
+  on pathangon_payment_orders (institution_id)
+  where institution_id is not null;
+
+-- চেকগুলো নাম ধরে আবার বসানো (আগের আংশিক চালানো থাকলেও ঠিক থাকে)
+do $$
+declare c record;
+begin
+  for c in
+    select conname from pg_constraint
+     where conrelid = 'pathangon_payment_orders'::regclass and contype = 'c'
+       and conname in ('pathangon_payment_orders_phone_check',
+                       'pathangon_payment_orders_package_check',
+                       'pathangon_payment_orders_billing_check',
+                       'pathangon_payment_orders_amount_check',
+                       'pathangon_payment_orders_status_check',
+                       'pathangon_payment_orders_sender_number_check',
+                       'pathangon_payment_orders_product_check',
+                       'pathangon_payment_orders_order_type_check')
+  loop
+    execute format('alter table pathangon_payment_orders drop constraint %I',
+                   c.conname);
+  end loop;
+end $$;
+alter table pathangon_payment_orders
+  add constraint pathangon_payment_orders_phone_check
+  check (phone is null or phone ~ '^01[0-9]{9}$');
+alter table pathangon_payment_orders
+  add constraint pathangon_payment_orders_product_check
+  check (product in ('website', 'app', 'both'));
+alter table pathangon_payment_orders
+  add constraint pathangon_payment_orders_order_type_check
+  check (order_type in ('new', 'renewal'));
+alter table pathangon_payment_orders
+  add constraint pathangon_payment_orders_package_check
+  check (package in ('small', 'medium', 'large'));
+alter table pathangon_payment_orders
+  add constraint pathangon_payment_orders_billing_check
+  check (billing in ('monthly', 'yearly'));
+alter table pathangon_payment_orders
+  add constraint pathangon_payment_orders_amount_check
+  check (amount > 0);
+alter table pathangon_payment_orders
+  add constraint pathangon_payment_orders_sender_number_check
+  check (sender_number is null or sender_number ~ '^01[0-9]{9}$');
+alter table pathangon_payment_orders
+  add constraint pathangon_payment_orders_status_check
+  check (status in ('created', 'submitted', 'matched',
+                    'amount_mismatch', 'sender_mismatch',
+                    'rejected', 'approved'));
+
+-- দুই টেবিলের পারস্পরিক foreign key (না থাকলে যোগ)
+do $$
+begin
+  if not exists (select 1 from pg_constraint
+                  where conname = 'pathangon_payment_orders_matched_sms_fk'
+                    and conrelid = 'pathangon_payment_orders'::regclass) then
+    alter table pathangon_payment_orders
+      add constraint pathangon_payment_orders_matched_sms_fk
+      foreign key (matched_sms_id)
+      references pathangon_payment_sms(id) on delete set null;
+  end if;
+  if not exists (select 1 from pg_constraint
+                  where conname = 'pathangon_payment_sms_matched_order_fk'
+                    and conrelid = 'pathangon_payment_sms'::regclass) then
+    alter table pathangon_payment_sms
+      add constraint pathangon_payment_sms_matched_order_fk
+      foreign key (matched_order_id)
+      references pathangon_payment_orders(id) on delete set null;
+  end if;
+  if not exists (select 1 from pg_constraint
+                  where conname = 'pathangon_payment_orders_institution_fk'
+                    and conrelid = 'pathangon_payment_orders'::regclass) then
+    alter table pathangon_payment_orders
+      add constraint pathangon_payment_orders_institution_fk
+      foreign key (institution_id)
+      references madrasas(id) on delete set null;
+  end if;
+  if not exists (select 1 from pg_constraint
+                  where conname = 'pathangon_payment_orders_decided_by_fk'
+                    and conrelid = 'pathangon_payment_orders'::regclass) then
+    alter table pathangon_payment_orders
+      add constraint pathangon_payment_orders_decided_by_fk
+      foreign key (decided_by)
+      references admin_users(id) on delete set null;
+  end if;
+end $$;
+
+-- ---------- RLS: সরাসরি টেবিল অ্যাক্সেস কারো নয় ----------
+alter table pathangon_payment_orders enable row level security;
+alter table pathangon_payment_sms enable row level security;
+alter table pathangon_payment_devices enable row level security;
+revoke all on pathangon_payment_orders from public, anon, authenticated;
+revoke all on pathangon_payment_sms from public, anon, authenticated;
+revoke all on pathangon_payment_devices from public, anon, authenticated;
+
+-- ---------- সাহায্যকারী (বাইরে থেকে ডাকা যাবে না) ----------
+
+-- মোবাইল নম্বর স্বাভাবিক করা: +8801… / 8801… / ফাঁক-ড্যাশসহ এলে
+-- 01… আকারে; ঠিক আকার না হলে null
+create or replace function payment_normalize_number(p_number text)
+returns text language plpgsql immutable as $$
+declare
+  v text := regexp_replace(coalesce(p_number, ''), '[^0-9+]', '', 'g');
+begin
+  if v like '+880%' then
+    v := '0' || substr(v, 5);
+  elsif v like '8801%' and length(v) = 13 then
+    v := '0' || substr(v, 4);
+  end if;
+  return case when v ~ '^01[0-9]{9}$' then v end;
+end $$;
+
+-- দাম সার্ভারেই ঠিক হয়; package/billing ভুল হলে null
+create or replace function payment_package_amount(p_package text, p_billing text)
+returns int language sql immutable as $$
+  select case
+    when p_package = 'small'  and p_billing = 'monthly' then 590
+    when p_package = 'small'  and p_billing = 'yearly'  then 5000
+    when p_package = 'medium' and p_billing = 'monthly' then 890
+    when p_package = 'medium' and p_billing = 'yearly'  then 8000
+    when p_package = 'large'  and p_billing = 'monthly' then 1390
+    when p_package = 'large'  and p_billing = 'yearly'  then 13000
+  end
+$$;
+
+create or replace function payment_status_message(p_status text)
+returns text language sql immutable as $$
+  select case p_status
+    when 'created' then
+      'অর্ডার তৈরি হয়েছে। টাকা পাঠিয়ে পাঠানো নম্বর ও TrxID দিন।'
+    when 'submitted' then
+      'নম্বর ও TrxID পাওয়া গেছে। পেমেন্টের SMS এলে যাচাই সম্পন্ন হবে, একটু অপেক্ষা করুন।'
+    when 'matched' then
+      'পেমেন্ট যাচাই সম্পন্ন হয়েছে। ধন্যবাদ!'
+    when 'amount_mismatch' then
+      'পাঠানো টাকার পরিমাণ অর্ডারের পরিমাণের সঙ্গে মেলেনি। আমাদের সঙ্গে যোগাযোগ করুন।'
+    when 'sender_mismatch' then
+      'যে নম্বর থেকে টাকা পাঠানো হয়েছে, সেই নম্বরটি মেলেনি। সঠিক নম্বর ও TrxID দিয়ে আবার জমা দিন, অথবা আমাদের সঙ্গে যোগাযোগ করুন।'
+    when 'rejected' then
+      'এই অর্ডারটি বাতিল করা হয়েছে। আমাদের সঙ্গে যোগাযোগ করুন।'
+    when 'approved' then
+      'পেমেন্ট অনুমোদন করা হয়েছে। ধন্যবাদ!'
+    else 'অর্ডারের অবস্থা জানা যায়নি।'
+  end
+$$;
+
+-- renewal অর্ডার matched/approved হলে প্রতিষ্ঠানের সাবস্ক্রিপশনের
+-- মেয়াদ একবারই বাড়ে: max(আজ, বর্তমান মেয়াদ) থেকে monthly ১ মাস,
+-- yearly ১ বছর (ঢাকার তারিখ অনুযায়ী)। subscription_applied_at
+-- পতাকা দুইবার বাড়া আটকায় (matched-এর পর approve হলেও নয়)।
+create or replace function payment_apply_subscription(p_order_id uuid)
+returns void language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  o pathangon_payment_orders;
+  v_today date := (now() at time zone 'Asia/Dhaka')::date;
+  v_until date;
+begin
+  select * into o from pathangon_payment_orders
+   where id = p_order_id for update;
+  if o.id is null or o.order_type <> 'renewal'
+     or o.institution_id is null
+     or o.subscription_applied_at is not null
+     or o.status not in ('matched', 'approved') then
+    return;
+  end if;
+  update madrasas
+     set subscription_until =
+           (greatest(v_today, coalesce(subscription_until, v_today))
+            + case when o.billing = 'yearly'
+                   then interval '1 year' else interval '1 month' end)::date,
+         subscription_status = 'active'
+   where id = o.institution_id
+   returning subscription_until into v_until;
+  if v_until is null then
+    return;
+  end if;
+  update pathangon_payment_orders
+     set subscription_applied_at = now(),
+         subscription_extended_until = v_until,
+         updated_at = now()
+   where id = o.id;
+end $$;
+
+-- অর্ডার বসানোর সাধারণ অংশ (পাবলিক ও অ্যাডমিন দুই পথেই);
+-- দাম এখানেই সার্ভারে হিসাব হয়, অর্ডার কোডও এখানে তৈরি হয়
+create or replace function payment_insert_order(
+  p_institution_id uuid, p_institution_name text, p_contact text,
+  p_phone text, p_package text, p_billing text, p_product text,
+  p_order_type text, p_public_code text)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  v_amount int := payment_package_amount(p_package, p_billing);
+  v_code text;
+  v_id uuid;
+  v_alphabet text := 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  i int;
+begin
+  if v_amount is null then
+    raise exception 'প্যাকেজ ও মেয়াদ ঠিক বেছে নিন।';
+  end if;
+  for attempt in 1..20 loop
+    v_code := 'PA-';
+    for i in 1..6 loop
+      v_code := v_code || substr(v_alphabet,
+        1 + (get_byte(gen_random_bytes(1), 0) % length(v_alphabet)), 1);
+    end loop;
+    begin
+      insert into pathangon_payment_orders
+        (order_code, institution_id, institution_name, contact_name,
+         phone, package, billing, product, order_type, amount)
+      values (v_code, p_institution_id, p_institution_name, p_contact,
+              p_phone, p_package, p_billing, p_product, p_order_type,
+              v_amount)
+      returning id into v_id;
+      exit;
+    exception when unique_violation then
+      v_id := null;
+    end;
+  end loop;
+  if v_id is null then
+    raise exception 'অর্ডার তৈরি করা যায়নি। আবার চেষ্টা করুন।';
+  end if;
+  return jsonb_build_object(
+    'order_id', v_id,
+    'order_code', v_code,
+    'amount', v_amount,
+    'package', p_package,
+    'billing', p_billing,
+    'product', p_product,
+    'order_type', p_order_type,
+    'institution_id', p_institution_id,
+    'public_code', p_public_code,
+    'status', 'created',
+    'message_bn', payment_status_message('created'));
+end $$;
+
+-- অর্ডারের trx_id দিয়ে অফিসিয়াল SMS খুঁজে মেলানোর চেষ্টা।
+-- তিনটা জিনিস একসঙ্গে মিলতে হবে: পাঠানো নম্বর (অর্ডারের
+-- sender_number = SMS-এর parsed_sender_number) + TrxID + পরিমাণ।
+-- SMS না থাকলে 'submitted' (অপেক্ষা), নম্বর না মিললে
+-- 'sender_mismatch' (SMS এই অর্ডারে বাঁধা হয় না, যাতে অন্যের
+-- TrxID বসিয়ে আসল মালিককে আটকানো না যায়), পরিমাণ না মিললে
+-- 'amount_mismatch', তিনটাই মিললে 'matched'।
+-- অর্ডারের নতুন status ফেরত দেয়।
+create or replace function payment_try_match(p_order_id uuid)
+returns text language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  o pathangon_payment_orders;
+  s pathangon_payment_sms;
+  v_status text;
+begin
+  select * into o from pathangon_payment_orders
+   where id = p_order_id for update;
+  if o.id is null or o.trx_id is null then
+    return o.status;
+  end if;
+  if o.status in ('matched', 'approved', 'rejected') then
+    return o.status;
+  end if;
+
+  select * into s from pathangon_payment_sms
+   where is_official and parsed_trx_id = o.trx_id
+   for update;
+  if s.id is null then
+    v_status := 'submitted';
+    update pathangon_payment_orders
+       set status = v_status, matched_sms_id = null, updated_at = now()
+     where id = o.id;
+    return v_status;
+  end if;
+
+  -- এই SMS ইতিমধ্যে অন্য অর্ডারে ব্যবহৃত হলে আর মেলানো যাবে না
+  if s.matched_order_id is not null and s.matched_order_id <> o.id then
+    raise exception 'এই TrxID ইতিমধ্যে অন্য অর্ডারে ব্যবহৃত হয়েছে।';
+  end if;
+
+  if o.sender_number is null or s.parsed_sender_number is null
+     or s.parsed_sender_number <> o.sender_number then
+    -- নম্বর মেলেনি: SMS বাঁধা হয় না, matched_sms_id-ও বসে না
+    v_status := 'sender_mismatch';
+    update pathangon_payment_orders
+       set status = v_status, matched_sms_id = null, updated_at = now()
+     where id = o.id;
+    return v_status;
+  end if;
+
+  if s.parsed_amount is not null and s.parsed_amount = o.amount then
+    v_status := 'matched';
+  else
+    v_status := 'amount_mismatch';
+  end if;
+  update pathangon_payment_sms set matched_order_id = o.id where id = s.id;
+  update pathangon_payment_orders
+     set status = v_status, matched_sms_id = s.id, updated_at = now()
+   where id = o.id;
+  if v_status = 'matched' then
+    perform payment_apply_subscription(o.id);
+  end if;
+  return v_status;
+end $$;
+
+-- সুপার অ্যাডমিনের কাজের রেকর্ড (super_audit থাকলেই লেখা হয়)
+create or replace function payment_audit(p_admin admin_users, p_action text,
+                                         p_details jsonb)
+returns void language plpgsql security definer
+set search_path = public, extensions as $$
+begin
+  if to_regprocedure('super_audit(admin_users,text,jsonb)') is not null then
+    execute 'select super_audit($1, $2, $3)'
+      using p_admin, p_action, coalesce(p_details, '{}'::jsonb);
+  end if;
+end $$;
+
+-- ---------- পাবলিক RPC: অর্ডার তৈরি ----------
+-- p_product: website/app/both (default both)।
+-- p_institution_code দিলে renewal অর্ডার: প্রতিষ্ঠান মিলিয়ে
+-- institution_id ও প্রতিষ্ঠানের আসল নাম বসে; কোড ভুল হলে এরর।
+-- পুরনো ৫-প্যারামিটার ডাকও চলবে (বাকি দুটোর default আছে)।
+drop function if exists
+  payment_create_order(text, text, text, text, text);
+create or replace function payment_create_order(
+  p_institution text, p_contact text, p_phone text,
+  p_package text, p_billing text,
+  p_product text default 'both',
+  p_institution_code text default null)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  v_institution text := trim(coalesce(p_institution, ''));
+  v_contact text := trim(coalesce(p_contact, ''));
+  v_phone text := payment_normalize_number(p_phone);
+  v_package text := lower(trim(coalesce(p_package, '')));
+  v_billing text := lower(trim(coalesce(p_billing, '')));
+  v_product text := lower(trim(coalesce(nullif(p_product, ''), 'both')));
+  v_code text := upper(trim(coalesce(p_institution_code, '')));
+  m madrasas;
+begin
+  if v_code <> '' then
+    select * into m from madrasas where public_code = v_code;
+    if m.id is null then
+      raise exception 'প্রতিষ্ঠানের আইডি ঠিক নয়। আইডি যাচাই করে আবার দিন।';
+    end if;
+    v_institution := m.name;
+  end if;
+  if v_institution = '' or length(v_institution) > 200 then
+    raise exception 'প্রতিষ্ঠানের নাম দিন।';
+  end if;
+  if v_contact = '' or length(v_contact) > 200 then
+    raise exception 'যোগাযোগের ব্যক্তির নাম দিন।';
+  end if;
+  if v_phone is null then
+    raise exception 'সঠিক মোবাইল নম্বর দিন (01 দিয়ে শুরু, ১১ সংখ্যা)।';
+  end if;
+  if payment_package_amount(v_package, v_billing) is null then
+    raise exception 'প্যাকেজ ও মেয়াদ ঠিক বেছে নিন।';
+  end if;
+  if v_product not in ('website', 'app', 'both') then
+    raise exception 'পণ্য ঠিক বেছে নিন (website/app/both)।';
+  end if;
+  return payment_insert_order(
+    m.id, v_institution, v_contact, v_phone, v_package, v_billing,
+    v_product,
+    case when m.id is not null then 'renewal' else 'new' end,
+    m.public_code);
+end $$;
+
+-- ---------- পাবলিক RPC: কোড দিয়ে প্রতিষ্ঠান খোঁজা ----------
+-- শুধু নাম/ধরন/কোড; ফোন বা অন্য তথ্য নয়। ভুল কোডে found=false।
+create or replace function payment_lookup_institution(p_code text)
+returns jsonb language plpgsql stable security definer
+set search_path = public, extensions as $$
+declare
+  v_code text := upper(trim(coalesce(p_code, '')));
+  m madrasas;
+begin
+  if v_code !~ '^PA-[0-9]+$' then
+    return jsonb_build_object('found', false, 'institution_name', null,
+                              'institution_type', null, 'public_code', null);
+  end if;
+  select * into m from madrasas where public_code = v_code;
+  if m.id is null then
+    return jsonb_build_object('found', false, 'institution_name', null,
+                              'institution_type', null, 'public_code', null);
+  end if;
+  return jsonb_build_object(
+    'found', true,
+    'institution_name', m.name,
+    'institution_type', m.institution_type,
+    'public_code', m.public_code);
+end $$;
+
+-- ---------- প্রতিষ্ঠান অ্যাডমিন: সাবস্ক্রিপশনের অবস্থা ----------
+-- শুধু muhtamim (প্রতিষ্ঠান অ্যাডমিন); accountant, teacher,
+-- guardian ও super_admin আটকাবে
+-- (require_admin সেশন ও ভূমিকা দুটোই যাচাই করে)
+create or replace function admin_subscription_status(p_token uuid)
+returns jsonb language plpgsql stable security definer
+set search_path = public, extensions as $$
+declare
+  a admin_users;
+  m madrasas;
+  v_today date := (now() at time zone 'Asia/Dhaka')::date;
+  v_status text;
+begin
+  a := require_admin(p_token, array['muhtamim']);
+  if a.madrasa_id is null then
+    raise exception 'এই কাজের অনুমতি আপনার নেই।';
+  end if;
+  select * into m from madrasas where id = a.madrasa_id;
+  if m.id is null then
+    raise exception 'প্রতিষ্ঠান পাওয়া যায়নি।';
+  end if;
+  v_status := case
+    when m.subscription_status = 'expired'
+         or (m.subscription_until is not null
+             and m.subscription_until < v_today)
+    then 'expired' else 'active' end;
+  return jsonb_build_object(
+    'institution_name', m.name,
+    'institution_type', m.institution_type,
+    'public_code', m.public_code,
+    'subscription_expires_at', m.subscription_until,
+    'days_left', case when m.subscription_until is null then null
+                      else m.subscription_until - v_today end,
+    'status', v_status,
+    'message_bn', case when v_status = 'expired'
+                       then 'সাবস্ক্রিপশনের মেয়াদ শেষ। নবায়ন করুন।'
+                       else 'সাবস্ক্রিপশন চালু আছে।' end);
+end $$;
+
+-- ---------- প্রতিষ্ঠান অ্যাডমিন: renewal অর্ডার ----------
+create or replace function admin_payment_create_order(
+  p_token uuid, p_package text, p_billing text,
+  p_product text default 'both')
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  a admin_users;
+  m madrasas;
+  v_package text := lower(trim(coalesce(p_package, '')));
+  v_billing text := lower(trim(coalesce(p_billing, '')));
+  v_product text := lower(trim(coalesce(nullif(p_product, ''), 'both')));
+  v_phone text;
+begin
+  a := require_admin(p_token, array['muhtamim']);
+  if a.madrasa_id is null then
+    raise exception 'এই কাজের অনুমতি আপনার নেই।';
+  end if;
+  select * into m from madrasas where id = a.madrasa_id;
+  if m.id is null then
+    raise exception 'প্রতিষ্ঠান পাওয়া যায়নি।';
+  end if;
+  if payment_package_amount(v_package, v_billing) is null then
+    raise exception 'প্যাকেজ ও মেয়াদ ঠিক বেছে নিন।';
+  end if;
+  if v_product not in ('website', 'app', 'both') then
+    raise exception 'পণ্য ঠিক বেছে নিন (website/app/both)।';
+  end if;
+  -- প্রতিষ্ঠানের সেটিংসে ঠিক ফোন থাকলে অর্ডারে যাবে, না হলে null
+  select payment_normalize_number(phone) into v_phone
+    from institution_settings where madrasa_id = m.id;
+  return payment_insert_order(
+    m.id, m.name,
+    coalesce(nullif(trim(a.display_name), ''), a.username),
+    v_phone, v_package, v_billing, v_product, 'renewal', m.public_code);
+end $$;
+
+-- ---------- পাবলিক RPC: পাঠানো নম্বর + TrxID জমা ও মেলানো ----------
+-- কাস্টমার যে নম্বর থেকে টাকা পাঠিয়েছে সেই নম্বর আর TrxID দুটোই
+-- দেয়; SMS-এর সঙ্গে নম্বর + TrxID + পরিমাণ তিনটাই মিললেই matched।
+-- পুরনো ২-প্যারামিটার রূপ ফেলে দেওয়া হয়, যাতে নম্বর ছাড়া ডাক
+-- কোনোভাবেই মেলাতে না পারে।
+drop function if exists payment_submit_trx(uuid, text);
+create or replace function payment_submit_trx(
+  p_order_id uuid, p_trx_id text, p_sender_number text default null)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  o pathangon_payment_orders;
+  v_trx text := upper(regexp_replace(coalesce(p_trx_id, ''),
+                                     '[^A-Za-z0-9]', '', 'g'));
+  v_sender text := payment_normalize_number(p_sender_number);
+  v_status text;
+begin
+  if v_trx !~ '^[A-Z0-9]{6,20}$' then
+    raise exception 'সঠিক TrxID দিন।';
+  end if;
+  if v_sender is null then
+    raise exception
+      'যে নম্বর থেকে টাকা পাঠিয়েছেন সেই সঠিক মোবাইল নম্বর দিন (01 দিয়ে শুরু, ১১ সংখ্যা)।';
+  end if;
+  select * into o from pathangon_payment_orders
+   where id = p_order_id for update;
+  if o.id is null then
+    raise exception 'অর্ডার পাওয়া যায়নি।';
+  end if;
+
+  -- একই নম্বর + একই TrxID আবার দিলে আগের অবস্থাই ফেরত
+  -- (নতুন করে কিছু হয় না); নম্বর বদলে আবার জমা দেওয়া যায়
+  if o.trx_id = v_trx and o.sender_number = v_sender
+     and o.status in ('matched', 'approved',
+                      'amount_mismatch', 'sender_mismatch') then
+    return jsonb_build_object(
+      'order_id', o.id, 'status', o.status, 'amount', o.amount,
+      'sender_number', o.sender_number,
+      'message_bn', payment_status_message(o.status));
+  end if;
+  if o.status in ('matched', 'approved') then
+    raise exception 'এই অর্ডারের পেমেন্ট ইতিমধ্যে যাচাই হয়ে গেছে।';
+  end if;
+  if o.status = 'rejected' then
+    raise exception 'এই অর্ডারটি বাতিল করা হয়েছে। নতুন অর্ডার করুন।';
+  end if;
+
+  -- একই TrxID অন্য অর্ডারে চলমান/মিলে যাওয়া/অনুমোদিত থাকলে নয়।
+  -- sender_mismatch অর্ডার এই তালিকায় নেই: অন্যের TrxID ভুল নম্বরে
+  -- বসানো অর্ডার আসল মালিকের জমা আটকাতে পারবে না।
+  if exists (select 1 from pathangon_payment_orders
+              where trx_id = v_trx and id <> o.id
+                and status in ('submitted', 'matched',
+                               'amount_mismatch', 'approved')) then
+    raise exception 'এই TrxID ইতিমধ্যে অন্য অর্ডারে ব্যবহৃত হয়েছে।';
+  end if;
+  -- অফিসিয়াল SMS-টা অন্য অর্ডারে বাঁধা থাকলেও নয়
+  if exists (select 1 from pathangon_payment_sms
+              where is_official and parsed_trx_id = v_trx
+                and matched_order_id is not null
+                and matched_order_id <> o.id) then
+    raise exception 'এই TrxID ইতিমধ্যে অন্য অর্ডারে ব্যবহৃত হয়েছে।';
+  end if;
+
+  -- আগের ভুল TrxID বদলে নতুনটা বসানো যায় (submitted/amount_mismatch
+  -- অবস্থায়); আগের SMS-এর বাঁধন ছাড়িয়ে দেওয়া হয়
+  if o.matched_sms_id is not null then
+    update pathangon_payment_sms set matched_order_id = null
+     where id = o.matched_sms_id and matched_order_id = o.id;
+  end if;
+  update pathangon_payment_orders
+     set trx_id = v_trx, sender_number = v_sender,
+         status = 'submitted', matched_sms_id = null,
+         updated_at = now()
+   where id = o.id;
+
+  v_status := payment_try_match(o.id);
+  select subscription_extended_until into o.subscription_extended_until
+    from pathangon_payment_orders where id = o.id;
+  return jsonb_build_object(
+    'order_id', o.id, 'status', v_status, 'amount', o.amount,
+    'sender_number', v_sender,
+    'subscription_extended_until', o.subscription_extended_until,
+    'message_bn', payment_status_message(v_status));
+end $$;
+
+-- ---------- পাবলিক RPC: অর্ডারের অবস্থা (ব্যক্তিগত তথ্য নয়) ----------
+create or replace function payment_order_status(p_order_id uuid)
+returns jsonb language plpgsql stable security definer
+set search_path = public, extensions as $$
+declare o pathangon_payment_orders;
+begin
+  select * into o from pathangon_payment_orders where id = p_order_id;
+  if o.id is null then
+    raise exception 'অর্ডার পাওয়া যায়নি।';
+  end if;
+  return jsonb_build_object(
+    'order_id', o.id,
+    'order_code', o.order_code,
+    'status', o.status,
+    'amount', o.amount,
+    'package', o.package,
+    'billing', o.billing,
+    'product', o.product,
+    'order_type', o.order_type,
+    'subscription_extended_until', o.subscription_extended_until,
+    'message_bn', payment_status_message(o.status));
+end $$;
+
+-- ---------- ডিভাইস RPC: SMS জমা ও মেলানো ----------
+-- বিকাশ: "You have received Tk 590.00 from 01XXXXXXXXX. Fee Tk 0.00.
+--         Balance Tk ... TrxID ABC123XYZ at ..."
+-- নগদ:  "Money Received. Amount: Tk 590.00 Sender: 01... TxnID: ..."
+create or replace function payment_ingest_sms(
+  p_secret text, p_sender text, p_body text,
+  p_received_at timestamptz default null)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  d pathangon_payment_devices;
+  v_sender text := trim(coalesce(p_sender, ''));
+  v_body text := coalesce(p_body, '');
+  v_official boolean;
+  v_amount_text text;
+  v_amount numeric;
+  v_parsed_amount int;
+  v_trx text;
+  v_sender_number text;
+  v_sms_id uuid;
+  o pathangon_payment_orders;
+  v_status text;
+  v_matched boolean := false;
+  v_is_received boolean;
+begin
+  -- ডিভাইস সিক্রেট যাচাই (hash মিলিয়ে; active ডিভাইসই শুধু)
+  if coalesce(p_secret, '') = '' then
+    raise exception 'ডিভাইস যাচাই ব্যর্থ।';
+  end if;
+  select * into d from pathangon_payment_devices
+   where secret_hash = encode(digest(p_secret, 'sha256'), 'hex')
+     and active;
+  if d.id is null then
+    raise exception 'ডিভাইস যাচাই ব্যর্থ।';
+  end if;
+  update pathangon_payment_devices set last_seen_at = now() where id = d.id;
+
+  if v_sender = '' or trim(v_body) = '' or length(v_body) > 4000 then
+    raise exception 'SMS ঠিকমতো পাওয়া যায়নি।';
+  end if;
+
+  -- অফিসিয়াল sender whitelist; ব্যক্তিগত নম্বর অফিসিয়াল নয়
+  v_official := lower(regexp_replace(v_sender, '[^a-zA-Z0-9]', '', 'g'))
+                in ('bkash', '16247', '88016247',
+                    'nagad', '16167', '88016167');
+
+  -- পরিমাণ parse (আগে নির্দিষ্ট ধাঁচ, শেষে প্রথম Tk পরিমাণ)
+  v_amount_text := coalesce(
+    substring(v_body from
+      '(?i)received[[:space:]]+Tk\.?[[:space:]]*([0-9,]+(?:\.[0-9]{1,2})?)'),
+    substring(v_body from
+      '(?i)amount[[:space:]]*[:\-]?[[:space:]]*Tk\.?[[:space:]]*([0-9,]+(?:\.[0-9]{1,2})?)'),
+    substring(v_body from
+      '(?i)amount[[:space:]]*[:\-]?[[:space:]]*([0-9,]+(?:\.[0-9]{1,2})?)[[:space:]]*Tk'),
+    substring(v_body from
+      '(?i)Tk\.?[[:space:]]*([0-9,]+(?:\.[0-9]{1,2})?)'));
+  if v_amount_text is not null then
+    v_amount := replace(v_amount_text, ',', '')::numeric;
+    -- পয়সাসহ পরিমাণ পুরো টাকায় না মিললে -1, যাতে ভুল করে matched না হয়
+    v_parsed_amount := case when v_amount = trunc(v_amount)
+                            then v_amount::int else -1 end;
+  end if;
+
+  -- TrxID / TxnID parse
+  v_trx := upper(coalesce(
+    substring(v_body from
+      '(?i)TrxID[[:space:]]*[:\-]?[[:space:]]*([A-Za-z0-9]{6,20})'),
+    substring(v_body from
+      '(?i)TxnID[[:space:]]*[:\-]?[[:space:]]*([A-Za-z0-9]{6,20})'),
+    substring(v_body from
+      '(?i)Transaction[[:space:]]*ID[[:space:]]*[:\-]?[[:space:]]*([A-Za-z0-9]{6,20})'),
+    substring(v_body from
+      '(?i)Trx[[:space:]]*ID[[:space:]]*[:\-]?[[:space:]]*([A-Za-z0-9]{6,20})')));
+
+  -- পাঠানো নম্বর parse
+  v_sender_number := coalesce(
+    substring(v_body from
+      '(?i)from[[:space:]]*(\+?8801[0-9]{9}|01[0-9]{9})'),
+    substring(v_body from
+      '(?i)sender[[:space:]]*[:\-]?[[:space:]]*(\+?8801[0-9]{9}|01[0-9]{9})'),
+    substring(v_body from '(01[0-9]{9})'));
+  v_sender_number := payment_normalize_number(v_sender_number);
+
+  -- SMS জমা; একই TrxID-র অফিসিয়াল SMS আবার এলে ডুপ্লিকেট,
+  -- নতুন করে মেলানো হবে না
+  insert into pathangon_payment_sms
+    (sender, body, parsed_amount, parsed_trx_id, parsed_sender_number,
+     is_official, received_at)
+  values (v_sender, v_body, v_parsed_amount, v_trx, v_sender_number,
+          v_official, coalesce(p_received_at, now()))
+  on conflict (parsed_trx_id)
+    where parsed_trx_id is not null and is_official
+    do nothing
+  returning id into v_sms_id;
+
+  if v_sms_id is null then
+    select id into v_sms_id from pathangon_payment_sms
+     where is_official and parsed_trx_id = v_trx;
+    return jsonb_build_object(
+      'ok', true, 'duplicate', true, 'sms_id', v_sms_id,
+      'is_official', v_official, 'parsed_amount', v_parsed_amount,
+      'parsed_trx_id', v_trx, 'parsed_sender_number', v_sender_number,
+      'matched', false, 'order_id', null, 'status', null,
+      'message_bn', 'এই SMS আগেই জমা হয়েছে।');
+  end if;
+
+  -- শুধু অফিসিয়াল ও টাকা-পাওয়ার (received / cash in) SMS-ই মেলে;
+  -- মালিকের নিজের পাঠানো টাকার (send money/payment) SMS দিয়ে
+  -- যাতে কেউ পেমেন্ট দেখাতে না পারে
+  v_is_received := v_body ~* '(received|cash[[:space:]]*in)';
+  if v_official and v_is_received and v_trx is not null then
+    select * into o from pathangon_payment_orders
+     where trx_id = v_trx and status = 'submitted'
+     order by created_at
+     limit 1
+     for update;
+    if o.id is not null then
+      v_status := payment_try_match(o.id);
+      v_matched := v_status = 'matched';
+    end if;
+  end if;
+
+  return jsonb_build_object(
+    'ok', true, 'duplicate', false, 'sms_id', v_sms_id,
+    'is_official', v_official, 'parsed_amount', v_parsed_amount,
+    'parsed_trx_id', v_trx, 'parsed_sender_number', v_sender_number,
+    'matched', v_matched,
+    'order_id', o.id,
+    'status', v_status,
+    'message_bn', case
+      when not v_official then 'অফিসিয়াল নম্বর থেকে আসেনি, মেলানো হয়নি।'
+      when not v_is_received then 'টাকা পাওয়ার SMS নয়, মেলানো হয়নি।'
+      when v_status is not null then payment_status_message(v_status)
+      else 'SMS জমা হয়েছে।' end);
+end $$;
+
+-- ---------- সুপার অ্যাডমিন: অর্ডার + SMS + ডিভাইস তালিকা ----------
+create or replace function super_payment_list(p_token uuid)
+returns jsonb language plpgsql stable security definer
+set search_path = public, extensions as $$
+declare a admin_users;
+begin
+  a := require_admin(p_token, array['super_admin']);
+  return jsonb_build_object(
+    'orders', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', x.id, 'order_code', x.order_code,
+        'institution_name', x.institution_name,
+        'contact_name', x.contact_name, 'phone', x.phone,
+        'package', x.package, 'billing', x.billing,
+        'product', x.product, 'order_type', x.order_type,
+        'institution_id', x.institution_id,
+        'institution_public_code', pm.public_code,
+        'amount', x.amount, 'trx_id', x.trx_id,
+        'sender_number', x.sender_number, 'status', x.status,
+        'subscription_applied_at', x.subscription_applied_at,
+        'subscription_extended_until', x.subscription_extended_until,
+        'matched_sms_id', x.matched_sms_id,
+        'matched_sms_amount', s.parsed_amount,
+        'matched_sms_sender_number', s.parsed_sender_number,
+        'created_at', x.created_at, 'updated_at', x.updated_at,
+        'decided_by', x.decided_by,
+        'decided_by_username', au.username,
+        'decided_at', x.decided_at, 'note', x.note)
+        order by x.created_at desc)
+      from (select * from pathangon_payment_orders
+             order by created_at desc limit 200) x
+      left join pathangon_payment_sms s on s.id = x.matched_sms_id
+      left join madrasas pm on pm.id = x.institution_id
+      left join admin_users au on au.id = x.decided_by),
+      '[]'::jsonb),
+    'sms', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', x.id, 'sender', x.sender, 'body', x.body,
+        'parsed_amount', x.parsed_amount,
+        'parsed_trx_id', x.parsed_trx_id,
+        'parsed_sender_number', x.parsed_sender_number,
+        'is_official', x.is_official,
+        'received_at', x.received_at, 'created_at', x.created_at,
+        'matched_order_id', x.matched_order_id)
+        order by x.received_at desc)
+      from (select * from pathangon_payment_sms
+             order by received_at desc limit 200) x),
+      '[]'::jsonb),
+    'devices', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', x.id, 'name', x.name, 'active', x.active,
+        'created_at', x.created_at, 'last_seen_at', x.last_seen_at)
+        order by x.created_at desc)
+      from pathangon_payment_devices x),
+      '[]'::jsonb));
+end $$;
+
+-- ---------- সুপার অ্যাডমিন: হাতে অনুমোদন / বাতিল ----------
+create or replace function super_payment_decide(
+  p_token uuid, p_order_id uuid, p_decision text,
+  p_note text default null)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  a admin_users;
+  o pathangon_payment_orders;
+  v_decision text := lower(trim(coalesce(p_decision, '')));
+  v_status text;
+begin
+  a := require_admin(p_token, array['super_admin']);
+  if v_decision not in ('approve', 'reject') then
+    raise exception 'সিদ্ধান্ত ঠিক বেছে নিন (approve/reject)।';
+  end if;
+  select * into o from pathangon_payment_orders
+   where id = p_order_id for update;
+  if o.id is null then
+    raise exception 'অর্ডার পাওয়া যায়নি।';
+  end if;
+
+  v_status := case when v_decision = 'approve'
+                   then 'approved' else 'rejected' end;
+
+  if v_decision = 'reject' then
+    -- বাতিল হলে SMS-এর বাঁধন ছাড়িয়ে দেওয়া হয়, যাতে আসল
+    -- ক্রেতা একই TrxID দিয়ে নতুন অর্ডারে মেলাতে পারেন;
+    -- রেকর্ড audit log-এ থাকে
+    if o.matched_sms_id is not null then
+      update pathangon_payment_sms set matched_order_id = null
+       where id = o.matched_sms_id and matched_order_id = o.id;
+    end if;
+    update pathangon_payment_orders
+       set status = v_status, matched_sms_id = null,
+           decided_by = a.id, decided_at = now(),
+           note = coalesce(nullif(trim(coalesce(p_note, '')), ''), note),
+           updated_at = now()
+     where id = o.id;
+  else
+    update pathangon_payment_orders
+       set status = v_status,
+           decided_by = a.id, decided_at = now(),
+           note = coalesce(nullif(trim(coalesce(p_note, '')), ''), note),
+           updated_at = now()
+     where id = o.id;
+    -- অফিসিয়াল SMS থাকলে অনুমোদনের সঙ্গে বেঁধে দেওয়া হয়
+    if o.trx_id is not null and o.matched_sms_id is null then
+      update pathangon_payment_sms s
+         set matched_order_id = o.id
+       where s.is_official and s.parsed_trx_id = o.trx_id
+         and s.matched_order_id is null;
+      update pathangon_payment_orders x
+         set matched_sms_id = s.id
+        from pathangon_payment_sms s
+       where x.id = o.id and s.is_official
+         and s.parsed_trx_id = o.trx_id and s.matched_order_id = o.id;
+    end if;
+    -- renewal হলে মেয়াদ বাড়বে (আগে matched-এ বেড়ে থাকলে আর নয়)
+    perform payment_apply_subscription(o.id);
+  end if;
+
+  perform payment_audit(a,
+    case when v_decision = 'approve'
+         then 'payment_approve' else 'payment_reject' end,
+    jsonb_build_object(
+      'order_id', o.id, 'order_code', o.order_code,
+      'institution_name', o.institution_name, 'phone', o.phone,
+      'package', o.package, 'billing', o.billing,
+      'product', o.product, 'order_type', o.order_type,
+      'institution_id', o.institution_id,
+      'amount', o.amount, 'trx_id', o.trx_id,
+      'sender_number', o.sender_number,
+      'from_status', o.status, 'to_status', v_status,
+      'matched_sms_id', o.matched_sms_id,
+      'note', nullif(trim(coalesce(p_note, '')), '')));
+
+  return jsonb_build_object(
+    'ok', true, 'order_id', o.id, 'status', v_status,
+    'message_bn', payment_status_message(v_status));
+end $$;
+
+-- ---------- সুপার অ্যাডমিন: ডিভাইস তৈরি (সিক্রেট একবারই) ----------
+create or replace function super_payment_device_create(
+  p_token uuid, p_name text)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  a admin_users;
+  v_name text := trim(coalesce(p_name, ''));
+  v_secret text;
+  v_id uuid;
+begin
+  a := require_admin(p_token, array['super_admin']);
+  if v_name = '' or length(v_name) > 200 then
+    raise exception 'ডিভাইসের নাম দিন।';
+  end if;
+  v_secret := 'pa_' || encode(gen_random_bytes(32), 'hex');
+  insert into pathangon_payment_devices (name, secret_hash)
+  values (v_name, encode(digest(v_secret, 'sha256'), 'hex'))
+  returning id into v_id;
+
+  perform payment_audit(a, 'payment_device_create',
+    jsonb_build_object('device_id', v_id, 'name', v_name));
+
+  return jsonb_build_object(
+    'device_id', v_id, 'name', v_name, 'secret', v_secret,
+    'message_bn',
+      'সিক্রেটটি এখনই কপি করে রাখুন, পরে আর দেখা যাবে না।');
+end $$;
+
+-- ---------- সুপার অ্যাডমিন: প্রতিষ্ঠানের তালিকায় public_code ----------
+-- step9-এর super_list_madrasas হুবহু, শুধু public_code যোগ
+create or replace function super_list_madrasas(p_token uuid) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare a admin_users;
+begin
+  a := require_admin(p_token, array['super_admin']);
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'id', m.id, 'slug', m.slug, 'name', m.name, 'is_active', m.is_active,
+      'public_code', m.public_code,
+      'institution_type', m.institution_type,
+      'subscription_until', m.subscription_until,
+      'subscription_status', m.subscription_status,
+      'subscription_effective', case
+        when m.subscription_status = 'expired'
+             or (m.subscription_until is not null and m.subscription_until < current_date)
+        then 'expired' else 'active' end,
+      'students', (select count(*) from students st where st.madrasa_id = m.id),
+      'admins', (select count(*) from admin_users au where au.madrasa_id = m.id),
+      'site_template', coalesce((select site_template from institution_settings
+                                  where madrasa_id = m.id),
+                                 case when m.institution_type = 'school'
+                                      then 'school-1' else 'madrasa-1' end),
+      'modules', coalesce((select jsonb_object_agg(module_key, is_enabled)
+                            from madrasa_modules where madrasa_id = m.id), '{}'::jsonb))
+      order by m.created_at)
+    from madrasas m), '[]'::jsonb);
+end $$;
+
+-- ---------- অনুমতি: শুধু RPC execute, সাহায্যকারী নয় ----------
+revoke execute on function payment_normalize_number(text)
+  from public, anon, authenticated;
+revoke execute on function payment_package_amount(text, text)
+  from public, anon, authenticated;
+revoke execute on function payment_status_message(text)
+  from public, anon, authenticated;
+revoke execute on function payment_try_match(uuid)
+  from public, anon, authenticated;
+revoke execute on function payment_audit(admin_users, text, jsonb)
+  from public, anon, authenticated;
+revoke execute on function payment_apply_subscription(uuid)
+  from public, anon, authenticated;
+revoke execute on function payment_insert_order(
+  uuid, text, text, text, text, text, text, text, text)
+  from public, anon, authenticated;
+revoke execute on function institution_public_code_assign()
+  from public, anon, authenticated;
+
+revoke execute on function
+  payment_create_order(text, text, text, text, text, text, text)
+  from public;
+revoke execute on function payment_lookup_institution(text) from public;
+revoke execute on function admin_subscription_status(uuid) from public;
+revoke execute on function
+  admin_payment_create_order(uuid, text, text, text) from public;
+revoke execute on function super_list_madrasas(uuid) from public;
+revoke execute on function
+  payment_submit_trx(uuid, text, text) from public;
+revoke execute on function payment_order_status(uuid) from public;
+revoke execute on function
+  payment_ingest_sms(text, text, text, timestamptz) from public;
+revoke execute on function super_payment_list(uuid) from public;
+revoke execute on function
+  super_payment_decide(uuid, uuid, text, text) from public;
+revoke execute on function
+  super_payment_device_create(uuid, text) from public;
+
+grant execute on function
+  payment_create_order(text, text, text, text, text, text, text)
+  to anon, authenticated;
+grant execute on function payment_lookup_institution(text)
+  to anon, authenticated;
+grant execute on function admin_subscription_status(uuid)
+  to anon, authenticated;
+grant execute on function
+  admin_payment_create_order(uuid, text, text, text)
+  to anon, authenticated;
+grant execute on function super_list_madrasas(uuid)
+  to anon, authenticated;
+grant execute on function payment_submit_trx(uuid, text, text)
+  to anon, authenticated;
+grant execute on function payment_order_status(uuid)
+  to anon, authenticated;
+grant execute on function
+  payment_ingest_sms(text, text, text, timestamptz)
+  to anon, authenticated;
+grant execute on function super_payment_list(uuid)
+  to anon, authenticated;
+grant execute on function
+  super_payment_decide(uuid, uuid, text, text)
+  to anon, authenticated;
+grant execute on function
+  super_payment_device_create(uuid, text)
+  to anon, authenticated;
+
+-- ============================================================
+-- পাঠাঙ্গন — ধাপ ১১: পেমেন্ট টেস্ট লেনদেন (APK থেকে)
+-- step10.sql-এর পর চালাতে হবে। idempotent: আবার চালালেও ক্ষতি নেই।
+--
+-- কী হয়:
+--  * APK-র টেস্ট অংশ থেকে পাঠানো নম্বর + পরিমাণ দিলে সার্ভার
+--    আসল বিকাশ SMS-এর ধাঁচে একটা টেস্ট SMS তৈরি করে জমা রাখে
+--    এবং একটা TrxID ফেরত দেয়। পেমেন্ট পেজে সেই নম্বর + TrxID
+--    বসালে অর্ডারের পরিমাণ মিললেই matched — ঠিক আসলের মতো।
+--    নম্বর বা পরিমাণ এদিক-সেদিক হলে মিলবে না।
+--  * নিরাপত্তা: টেস্ট লেনদেন শুধু ডিভাইস সিক্রেট দিয়ে তৈরি হয়
+--    (সিক্রেট শুধু মালিকের ফোনে)। টেস্ট SMS ও টেস্টে মেলা
+--    অর্ডারে is_test = true চিহ্ন থাকে, সুপার অ্যাডমিন তালিকায়
+--    "টেস্ট" দেখা যায়। আসল SMS কখনো টেস্ট বলে চিহ্নিত হয় না,
+--    কারণ চিহ্নটা শুধু এই RPC-ই বসায়।
+-- ============================================================
+
+-- ---------- টেস্ট চিহ্নের কলাম ----------
+alter table pathangon_payment_sms
+  add column if not exists is_test boolean not null default false;
+alter table pathangon_payment_orders
+  add column if not exists is_test boolean not null default false;
+
+-- ---------- মেলানো: টেস্ট SMS-এ মিললে অর্ডারেও টেস্ট চিহ্ন ----------
+-- step10-এর payment_try_match হুবহু, শুধু is_test বসানো যোগ।
+create or replace function payment_try_match(p_order_id uuid)
+returns text language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  o pathangon_payment_orders;
+  s pathangon_payment_sms;
+  v_status text;
+begin
+  select * into o from pathangon_payment_orders
+   where id = p_order_id for update;
+  if o.id is null or o.trx_id is null then
+    return o.status;
+  end if;
+  if o.status in ('matched', 'approved', 'rejected') then
+    return o.status;
+  end if;
+
+  select * into s from pathangon_payment_sms
+   where is_official and parsed_trx_id = o.trx_id
+   for update;
+  if s.id is null then
+    v_status := 'submitted';
+    update pathangon_payment_orders
+       set status = v_status, matched_sms_id = null,
+           is_test = false, updated_at = now()
+     where id = o.id;
+    return v_status;
+  end if;
+
+  -- এই SMS ইতিমধ্যে অন্য অর্ডারে ব্যবহৃত হলে আর মেলানো যাবে না
+  if s.matched_order_id is not null and s.matched_order_id <> o.id then
+    raise exception 'এই TrxID ইতিমধ্যে অন্য অর্ডারে ব্যবহৃত হয়েছে।';
+  end if;
+
+  if o.sender_number is null or s.parsed_sender_number is null
+     or s.parsed_sender_number <> o.sender_number then
+    -- নম্বর মেলেনি: SMS বাঁধা হয় না, matched_sms_id-ও বসে না
+    v_status := 'sender_mismatch';
+    update pathangon_payment_orders
+       set status = v_status, matched_sms_id = null,
+           is_test = false, updated_at = now()
+     where id = o.id;
+    return v_status;
+  end if;
+
+  if s.parsed_amount is not null and s.parsed_amount = o.amount then
+    v_status := 'matched';
+  else
+    v_status := 'amount_mismatch';
+  end if;
+  update pathangon_payment_sms set matched_order_id = o.id where id = s.id;
+  update pathangon_payment_orders
+     set status = v_status, matched_sms_id = s.id,
+         is_test = s.is_test, updated_at = now()
+   where id = o.id;
+  if v_status = 'matched' then
+    perform payment_apply_subscription(o.id);
+  end if;
+  return v_status;
+end $$;
+
+-- ---------- ডিভাইস RPC: টেস্ট লেনদেন তৈরি ----------
+-- APK-র টেস্ট অংশ ডাকে। ডিভাইস সিক্রেট যাচাই ছাড়া কিছুই হয় না।
+-- সার্ভার নিজে TrxID বানায় (TEST দিয়ে শুরু, যাতে চেনা যায়) এবং
+-- আসল বিকাশ SMS-এর ধাঁচে body লিখে is_test চিহ্নসহ জমা রাখে।
+-- অর্ডার আগে জমা থাকলে (submitted) সঙ্গে সঙ্গে মেলানোর চেষ্টা হয়।
+create or replace function payment_create_test_transaction(
+  p_secret text, p_sender_number text, p_amount int)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  d pathangon_payment_devices;
+  v_number text := payment_normalize_number(p_sender_number);
+  v_trx text;
+  v_body text;
+  v_sms_id uuid;
+  o pathangon_payment_orders;
+  v_status text;
+  v_try int := 0;
+begin
+  if coalesce(p_secret, '') = '' then
+    raise exception 'ডিভাইস যাচাই ব্যর্থ।';
+  end if;
+  select * into d from pathangon_payment_devices
+   where secret_hash = encode(digest(p_secret, 'sha256'), 'hex')
+     and active;
+  if d.id is null then
+    raise exception 'ডিভাইস যাচাই ব্যর্থ।';
+  end if;
+  update pathangon_payment_devices set last_seen_at = now() where id = d.id;
+
+  if v_number is null then
+    raise exception
+      'যে নম্বর থেকে টাকা পাঠানো হবে সেই সঠিক মোবাইল নম্বর দিন (01 দিয়ে শুরু, ১১ সংখ্যা)।';
+  end if;
+  if p_amount is null or p_amount <= 0 or p_amount > 1000000 then
+    raise exception 'সঠিক পরিমাণ দিন (টাকায়, ১ থেকে ১০,০০,০০০)।';
+  end if;
+
+  -- অনন্য TrxID: TEST + ৮টি অক্ষর/সংখ্যা (মোট ১২, আসল ধাঁচের মতো)
+  loop
+    v_try := v_try + 1;
+    v_trx := 'TEST' || upper(substr(
+      encode(gen_random_bytes(8), 'hex'), 1, 8));
+    exit when not exists (select 1 from pathangon_payment_sms
+                           where is_official and parsed_trx_id = v_trx)
+          and not exists (select 1 from pathangon_payment_orders
+                           where trx_id = v_trx);
+    if v_try >= 20 then
+      raise exception 'টেস্ট লেনদেন তৈরি করা যায়নি, আবার চেষ্টা করুন।';
+    end if;
+  end loop;
+
+  v_body := '[TEST] You have received Tk '
+    || to_char(p_amount, 'FM999,999,990') || '.00 from ' || v_number
+    || '. Fee Tk 0.00. Balance Tk '
+    || to_char(p_amount, 'FM999,999,990') || '.00. TrxID ' || v_trx
+    || ' at ' || to_char(now() at time zone 'Asia/Dhaka',
+                         'DD/MM/YYYY HH24:MI')
+    || ' (PathAngon test transaction)';
+
+  insert into pathangon_payment_sms
+    (sender, body, parsed_amount, parsed_trx_id, parsed_sender_number,
+     is_official, is_test, received_at)
+  values ('bKash', v_body, p_amount, v_trx, v_number,
+          true, true, now())
+  returning id into v_sms_id;
+
+  -- অর্ডার আগে জমা থাকলে এখনই মেলানোর চেষ্টা (আসল SMS-এর মতোই)
+  select * into o from pathangon_payment_orders
+   where trx_id = v_trx and status = 'submitted'
+   order by created_at
+   limit 1
+   for update;
+  if o.id is not null then
+    v_status := payment_try_match(o.id);
+  end if;
+
+  return jsonb_build_object(
+    'ok', true, 'is_test', true, 'sms_id', v_sms_id,
+    'trx_id', v_trx, 'sender_number', v_number, 'amount', p_amount,
+    'matched', coalesce(v_status = 'matched', false),
+    'order_id', o.id, 'status', v_status,
+    'message_bn',
+      'টেস্ট লেনদেন তৈরি হয়েছে। পেমেন্ট পেজে এই নম্বর ও TrxID বসান; '
+      || 'অর্ডারের পরিমাণ হুবহু মিললেই মিলবে।');
+end $$;
+
+-- ---------- সুপার অ্যাডমিন তালিকা: is_test যোগ ----------
+-- step10-এর super_payment_list হুবহু, শুধু is_test ফিল্ড যোগ।
+create or replace function super_payment_list(p_token uuid)
+returns jsonb language plpgsql stable security definer
+set search_path = public, extensions as $$
+declare a admin_users;
+begin
+  a := require_admin(p_token, array['super_admin']);
+  return jsonb_build_object(
+    'orders', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', x.id, 'order_code', x.order_code,
+        'institution_name', x.institution_name,
+        'contact_name', x.contact_name, 'phone', x.phone,
+        'package', x.package, 'billing', x.billing,
+        'product', x.product, 'order_type', x.order_type,
+        'institution_id', x.institution_id,
+        'institution_public_code', pm.public_code,
+        'amount', x.amount, 'trx_id', x.trx_id,
+        'sender_number', x.sender_number, 'status', x.status,
+        'is_test', x.is_test,
+        'subscription_applied_at', x.subscription_applied_at,
+        'subscription_extended_until', x.subscription_extended_until,
+        'matched_sms_id', x.matched_sms_id,
+        'matched_sms_amount', s.parsed_amount,
+        'matched_sms_sender_number', s.parsed_sender_number,
+        'matched_sms_is_test', s.is_test,
+        'created_at', x.created_at, 'updated_at', x.updated_at,
+        'decided_by', x.decided_by,
+        'decided_by_username', au.username,
+        'decided_at', x.decided_at, 'note', x.note)
+        order by x.created_at desc)
+      from (select * from pathangon_payment_orders
+             order by created_at desc limit 200) x
+      left join pathangon_payment_sms s on s.id = x.matched_sms_id
+      left join madrasas pm on pm.id = x.institution_id
+      left join admin_users au on au.id = x.decided_by),
+      '[]'::jsonb),
+    'sms', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', x.id, 'sender', x.sender, 'body', x.body,
+        'parsed_amount', x.parsed_amount,
+        'parsed_trx_id', x.parsed_trx_id,
+        'parsed_sender_number', x.parsed_sender_number,
+        'is_official', x.is_official, 'is_test', x.is_test,
+        'received_at', x.received_at, 'created_at', x.created_at,
+        'matched_order_id', x.matched_order_id)
+        order by x.received_at desc)
+      from (select * from pathangon_payment_sms
+             order by received_at desc limit 200) x),
+      '[]'::jsonb),
+    'devices', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', x.id, 'name', x.name, 'active', x.active,
+        'created_at', x.created_at, 'last_seen_at', x.last_seen_at)
+        order by x.created_at desc)
+      from pathangon_payment_devices x),
+      '[]'::jsonb));
+end $$;
+
+-- ---------- অনুমতি ----------
+revoke execute on function
+  payment_create_test_transaction(text, text, int) from public;
+grant execute on function
+  payment_create_test_transaction(text, text, int)
+  to anon, authenticated;
+revoke execute on function super_payment_list(uuid) from public;
+grant execute on function super_payment_list(uuid)
+  to anon, authenticated;
+revoke execute on function payment_try_match(uuid)
+  from public, anon, authenticated;
+
+-- ============================================================
+-- পাঠাঙ্গন — ধাপ ১২: বার্ষিক দাম বদল (২০২৬-১২-২৭)
+-- step10.sql-এর পর চালাতে হবে। idempotent: আবার চালালেও ক্ষতি নেই।
+--
+-- রাসেল ভাইয়ের সিদ্ধান্ত: বার্ষিকে ছোট প্যাকেজে প্রায় ২৫%,
+-- মাঝারিতে প্রায় ৩০%, বড়তে প্রায় ৩৫% ছাড়, গোল সংখ্যায়।
+-- মাসিক দাম আগের মতোই।
+--   ছোট:   মাসে ৫৯০,  বছরে ৫,৩০০
+--   মাঝারি: মাসে ৮৯০,  বছরে ৭,৫০০
+--   বড়:    মাসে ১,৩৯০, বছরে ১০,৮০০
+--
+-- দাম শুধু payment_package_amount ফাংশনেই হিসাব হয়
+-- (payment_create_order ও admin_payment_create_order দুটোই
+-- এটাই ডাকে), তাই শুধু এই ফাংশনটা বদলালেই নতুন অর্ডারে
+-- নতুন দাম আসবে। পুরনো অর্ডারের পরিমাণ বদলাবে না।
+-- ============================================================
+
+create or replace function payment_package_amount(p_package text, p_billing text)
+returns int language sql immutable as $$
+  select case
+    when p_package = 'small'  and p_billing = 'monthly' then 590
+    when p_package = 'small'  and p_billing = 'yearly'  then 5300
+    when p_package = 'medium' and p_billing = 'monthly' then 890
+    when p_package = 'medium' and p_billing = 'yearly'  then 7500
+    when p_package = 'large'  and p_billing = 'monthly' then 1390
+    when p_package = 'large'  and p_billing = 'yearly'  then 10800
+  end
+$$;
+
+-- ============================================================
+-- পাঠাঙ্গন — ধাপ ১৩: ৭ দিনের ফ্রি ট্রায়াল শেষের লগইন বার্তা
+-- (২০২৬-১২-২৭, রাসেল ভাইয়ের নির্দেশ)
+-- step12.sql-এর পর চালাতে হবে। idempotent: আবার চালালেও ক্ষতি নেই।
+--
+-- যা হয়:
+--  * প্রতিষ্ঠানে is_trial চিহ্ন থাকে। সুপার অ্যাডমিন ট্রায়াল চালু
+--    করলে (নতুন প্রতিষ্ঠান তৈরির সময় বা পরে "৭ দিনের ফ্রি
+--    ট্রায়াল চালু করুন" বোতামে) মেয়াদ আজ থেকে ৭ দিন বসে।
+--  * ট্রায়ালের মেয়াদ শেষ হলে সঠিক PIN দিলেও লগইন হবে না;
+--    "পাসওয়ার্ড ভুল" না দেখিয়ে দেখাবে ফ্রি ট্রায়ালের মেয়াদ
+--    পূর্ণ হয়েছে, প্যাকেজ কিনে আবার চালু করুন।
+--  * ভুল PIN-এ আগের মতোই ভুল বার্তা (আগে PIN যাচাই, তারপর
+--    ট্রায়াল যাচাই — তথ্য ফাঁস নয়)।
+--  * "পাসওয়ার্ড ভুলে গেছেন" পথেও (login_password_help) ট্রায়াল
+--    শেষ হলে একই বার্তা; পাসওয়ার্ড বদলে বাধা এড়ানো যাবে না।
+--  * প্যাকেজ কিনলে (পেমেন্ট মিললে) বা সুপার অ্যাডমিন হাতে মেয়াদ
+--    বাড়ালে is_trial উঠে যায়, স্বাভাবিক লগইন ফিরে আসে।
+--  * ট্রায়াল নয় এমন প্রতিষ্ঠানের মেয়াদ শেষ হলে আগের মতোই
+--    লগইন করে রিনিউ করা যাবে (বদল হয়নি)।
+-- ============================================================
+
+alter table madrasas
+  add column if not exists is_trial boolean not null default false;
+
+-- ---------- লগইন: ট্রায়াল শেষ হলে স্পষ্ট বার্তা ----------
+create or replace function login_admin(p_slug text, p_username text, p_pin text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare m madrasas; a admin_users; v_token uuid;
+begin
+  if p_slug is null or p_slug = '' then
+    select * into a from admin_users
+     where madrasa_id is null and username = lower(trim(p_username)) and is_active;
+  else
+    m := madrasa_by_slug(p_slug);
+    if m.id is null then raise exception 'মাদ্রাসা পাওয়া যায়নি।'; end if;
+    if not m.is_active then raise exception 'এই মাদ্রাসার সাইট এখন বন্ধ আছে।'; end if;
+    select * into a from admin_users
+     where madrasa_id = m.id and username = lower(trim(p_username)) and is_active;
+  end if;
+  if a.id is null or a.pin_hash <> crypt(normalize_pin(p_pin), a.pin_hash) then
+    raise exception 'নাম বা পিন ভুল হয়েছে।';
+  end if;
+  if m.id is not null and coalesce(m.is_trial, false)
+     and (m.subscription_status = 'expired'
+          or (m.subscription_until is not null
+              and m.subscription_until < (now() at time zone 'Asia/Dhaka')::date)) then
+    raise exception 'আপনার ফ্রি ট্রায়ালের মেয়াদ পূর্ণ হয়েছে। আপনি এখনো কোনো প্যাকেজ কেনেননি। প্যাকেজ কিনে আবার চালু করুন।';
+  end if;
+  insert into sessions (kind, admin_user_id, madrasa_id) values ('admin', a.id, a.madrasa_id)
+  returning token into v_token;
+  return jsonb_build_object('token', v_token, 'role', a.role,
+                            'display_name', a.display_name, 'madrasa_id', a.madrasa_id);
+end $$;
+
+create or replace function login_guardian(p_slug text, p_mobile text, p_pin text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare m madrasas; v_mobile text; v_token uuid; v_ok boolean;
+begin
+  m := madrasa_by_slug(p_slug);
+  if m.id is null or not m.is_active then raise exception 'মাদ্রাসা পাওয়া যায়নি।'; end if;
+  v_mobile := normalize_mobile(p_mobile);
+  if right(v_mobile, 11) <> v_mobile then v_mobile := right(v_mobile, 11); end if;
+  select exists (
+    select 1 from students
+     where madrasa_id = m.id and is_active
+       and right(normalize_mobile(guardian_mobile), 11) = v_mobile
+       and guardian_pin_hash is not null
+       and guardian_pin_hash = crypt(normalize_pin(p_pin), guardian_pin_hash)
+  ) into v_ok;
+  if not v_ok then raise exception 'মোবাইল নম্বর বা পিন ভুল হয়েছে।'; end if;
+  if m.id is not null and coalesce(m.is_trial, false)
+     and (m.subscription_status = 'expired'
+          or (m.subscription_until is not null
+              and m.subscription_until < (now() at time zone 'Asia/Dhaka')::date)) then
+    raise exception 'আপনার ফ্রি ট্রায়ালের মেয়াদ পূর্ণ হয়েছে। আপনি এখনো কোনো প্যাকেজ কেনেননি। প্যাকেজ কিনে আবার চালু করুন।';
+  end if;
+  insert into sessions (kind, madrasa_id, guardian_mobile) values ('guardian', m.id, v_mobile)
+  returning token into v_token;
+  return jsonb_build_object('token', v_token);
+end $$;
+
+-- ---------- সুপার অ্যাডমিন: ট্রায়ালসহ প্রতিষ্ঠান তৈরি ----------
+create or replace function super_create_institution(p_token uuid, p jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  a admin_users; v_id uuid; k text;
+  v_type text := coalesce(nullif(p->>'institution_type',''), 'madrasa');
+  v_name text := trim(coalesce(p->>'name',''));
+  v_slug text := lower(trim(coalesce(p->>'slug','')));
+  v_tpl text := coalesce(nullif(p->>'site_template',''),
+                         case when v_type = 'school' then 'school-1' else 'madrasa-1' end);
+  v_user text := lower(trim(coalesce(p->>'admin_username','')));
+  v_pin text := normalize_pin(coalesce(p->>'admin_pin',''));
+begin
+  a := require_admin(p_token, array['super_admin']);
+  if v_type not in ('school', 'madrasa') then
+    raise exception 'প্রতিষ্ঠানের ধরন ঠিক বেছে নিন (স্কুল/মাদ্রাসা)।';
+  end if;
+  if v_name = '' then raise exception 'প্রতিষ্ঠানের নাম দিন।'; end if;
+  if v_slug !~ '^[a-z0-9]+(-[a-z0-9]+)*$' then
+    raise exception 'slug ইংরেজি ছোট হাতের অক্ষর, সংখ্যা আর হাইফেন দিয়ে দিন (যেমন: darul-ulum)।';
+  end if;
+  if not valid_site_template(v_type, v_tpl) then
+    raise exception 'এই ধরনের প্রতিষ্ঠানের জন্য টেমপ্লেট ঠিক বেছে নিন।';
+  end if;
+  if v_user !~ '^[a-z0-9._-]{3,}$' then
+    raise exception 'অ্যাডমিনের ব্যবহারকারীর নাম ইংরেজিতে কমপক্ষে ৩ অক্ষরের দিন।';
+  end if;
+  if v_pin !~ '^[0-9]{4,}$' then
+    raise exception 'অ্যাডমিনের PIN কমপক্ষে ৪ সংখ্যার দিন।';
+  end if;
+  insert into madrasas (slug, name, institution_type,
+                        subscription_until, subscription_status, is_trial)
+  values (v_slug, v_name, v_type,
+          case when coalesce((p->>'is_trial')::boolean, false)
+               then (now() at time zone 'Asia/Dhaka')::date + 7
+               else nullif(p->>'subscription_until','')::date end,
+          case when coalesce((p->>'is_trial')::boolean, false) then 'active'
+               when p->>'subscription_status' in ('active','expired')
+               then p->>'subscription_status' else 'active' end,
+          coalesce((p->>'is_trial')::boolean, false))
+  returning id into v_id;
+  insert into institution_settings (madrasa_id, name, site_template)
+  values (v_id, v_name, v_tpl);
+  insert into sms_settings (madrasa_id) values (v_id)
+  on conflict (madrasa_id) do nothing;
+  foreach k in array all_module_keys() loop
+    insert into madrasa_modules values (
+      v_id, k,
+      case when (p->'modules') ? k then coalesce((p->'modules'->>k)::boolean, false)
+           else k in ('attendance','fees','notices','teachers') end);
+  end loop;
+  insert into admin_users (madrasa_id, username, display_name, role, pin_hash)
+  values (v_id, v_user, coalesce(nullif(trim(p->>'admin_display_name'),''), v_name),
+          'muhtamim', crypt(v_pin, gen_salt('bf')));
+  perform super_audit(a, 'institution_create', jsonb_build_object(
+    'madrasa_id', v_id, 'slug', v_slug, 'name', v_name,
+    'institution_type', v_type, 'site_template', v_tpl, 'admin_username', v_user));
+  return jsonb_build_object('id', v_id, 'slug', v_slug);
+exception when unique_violation then
+  raise exception 'এই slug বা ব্যবহারকারীর নাম আগেই আছে। অন্য slug/নাম দিন।';
+end $$;
+
+-- ---------- সুপার অ্যাডমিন: মেয়াদ হাতে বাড়ালে ট্রায়াল চিহ্ন ওঠে ----------
+create or replace function super_save_madrasa(p_token uuid, p jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  a admin_users; v_id uuid; k text; v_type text; v_tpl text; m madrasas;
+begin
+  a := require_admin(p_token, array['super_admin']);
+  if nullif(p->>'id','') is null then
+    -- পুরনো পথে তৈরি: মূল অংশ চালু, বাকি বন্ধ
+    v_type := coalesce(nullif(p->>'institution_type',''), 'madrasa');
+    if v_type not in ('school', 'madrasa') then
+      raise exception 'প্রতিষ্ঠানের ধরন ঠিক বেছে নিন (স্কুল/মাদ্রাসা)।';
+    end if;
+    v_tpl := coalesce(nullif(p->>'site_template',''),
+                      case when v_type = 'school' then 'school-1' else 'madrasa-1' end);
+    if not valid_site_template(v_type, v_tpl) then
+      raise exception 'এই ধরনের প্রতিষ্ঠানের জন্য টেমপ্লেট ঠিক বেছে নিন।';
+    end if;
+    if trim(coalesce(p->>'name','')) = '' then raise exception 'প্রতিষ্ঠানের নাম দিন।'; end if;
+    if lower(trim(coalesce(p->>'slug',''))) !~ '^[a-z0-9]+(-[a-z0-9]+)*$' then
+      raise exception 'slug ইংরেজি ছোট হাতের অক্ষর, সংখ্যা আর হাইফেন দিয়ে দিন।';
+    end if;
+    insert into madrasas (slug, name, institution_type)
+    values (lower(trim(p->>'slug')), trim(p->>'name'), v_type)
+    returning id into v_id;
+    insert into institution_settings (madrasa_id, name, site_template)
+    values (v_id, trim(p->>'name'), v_tpl);
+    insert into sms_settings (madrasa_id) values (v_id)
+    on conflict (madrasa_id) do nothing;
+    foreach k in array all_module_keys() loop
+      insert into madrasa_modules values (v_id, k, k in ('attendance','fees','notices','teachers'));
+    end loop;
+    perform super_audit(a, 'institution_create', jsonb_build_object(
+      'madrasa_id', v_id, 'slug', lower(trim(p->>'slug')),
+      'name', trim(p->>'name'), 'institution_type', v_type, 'site_template', v_tpl));
+  else
+    v_id := (p->>'id')::uuid;
+    select * into m from madrasas where id = v_id;
+    if m.id is null then raise exception 'প্রতিষ্ঠান পাওয়া যায়নি।'; end if;
+    if (p ? 'institution_type') and coalesce(p->>'institution_type','') not in ('school','madrasa') then
+      raise exception 'প্রতিষ্ঠানের ধরন ঠিক বেছে নিন (স্কুল/মাদ্রাসা)।';
+    end if;
+    if (p ? 'subscription_status')
+       and coalesce(p->>'subscription_status','') not in ('active','expired') then
+      raise exception 'সাবস্ক্রিপশনের অবস্থা ঠিক বেছে নিন।';
+    end if;
+    update madrasas set
+      name = coalesce(nullif(trim(p->>'name'),''), name),
+      is_active = coalesce((p->>'is_active')::boolean, is_active),
+      institution_type = coalesce(nullif(p->>'institution_type',''), institution_type),
+      subscription_until = case
+                                when coalesce((p->>'is_trial')::boolean, false)
+                                then (now() at time zone 'Asia/Dhaka')::date + 7
+                                when p ? 'subscription_until'
+                                then nullif(p->>'subscription_until','')::date
+                                else subscription_until end,
+      subscription_status = case
+                                when coalesce((p->>'is_trial')::boolean, false)
+                                then 'active'
+                                else coalesce(nullif(p->>'subscription_status',''), subscription_status) end,
+      is_trial = case when p ? 'is_trial'
+                      then coalesce((p->>'is_trial')::boolean, false)
+                      when p ? 'subscription_until' then false
+                      else is_trial end
+     where id = v_id
+     returning * into m;
+    if nullif(trim(p->>'name'),'') is not null then
+      update institution_settings set name = trim(p->>'name'), updated_at = now()
+       where madrasa_id = v_id;
+    end if;
+    if p ? 'site_template' then
+      if not valid_site_template(m.institution_type, p->>'site_template') then
+        raise exception 'এই ধরনের প্রতিষ্ঠানের জন্য টেমপ্লেট ঠিক বেছে নিন।';
+      end if;
+      insert into institution_settings (madrasa_id, site_template)
+      values (v_id, p->>'site_template')
+      on conflict (madrasa_id) do update
+        set site_template = excluded.site_template, updated_at = now();
+    elsif (p ? 'institution_type') then
+      -- ধরন বদলালে আগের টেমপ্লেট না মিললে ওই ধরনের টেমপ্লেট ১ বসবে
+      update institution_settings
+         set site_template = case when m.institution_type = 'school'
+                                  then 'school-1' else 'madrasa-1' end,
+             updated_at = now()
+       where madrasa_id = v_id
+         and not valid_site_template(m.institution_type, site_template);
+    end if;
+    if not m.is_active then
+      delete from sessions where madrasa_id = v_id;
+    end if;
+    perform super_audit(a, 'institution_update', jsonb_build_object(
+      'madrasa_id', v_id, 'slug', m.slug, 'name', m.name,
+      'institution_type', m.institution_type, 'is_active', m.is_active,
+      'subscription_until', m.subscription_until,
+      'subscription_status', m.subscription_status));
+  end if;
+  return jsonb_build_object('id', v_id);
+exception when unique_violation then
+  raise exception 'এই slug আগেই আছে। অন্য slug দিন।';
+end $$;
+
+-- ---------- সুপার অ্যাডমিন: তালিকায় ট্রায়াল চিহ্ন ----------
+create or replace function super_list_madrasas(p_token uuid) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare a admin_users;
+begin
+  a := require_admin(p_token, array['super_admin']);
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'id', m.id, 'slug', m.slug, 'name', m.name, 'is_active', m.is_active,
+      'public_code', m.public_code,
+      'institution_type', m.institution_type,
+      'subscription_until', m.subscription_until,
+      'subscription_status', m.subscription_status,
+      'is_trial', coalesce(m.is_trial, false),
+      'subscription_effective', case
+        when m.subscription_status = 'expired'
+             or (m.subscription_until is not null and m.subscription_until < current_date)
+        then 'expired' else 'active' end,
+      'students', (select count(*) from students st where st.madrasa_id = m.id),
+      'admins', (select count(*) from admin_users au where au.madrasa_id = m.id),
+      'site_template', coalesce((select site_template from institution_settings
+                                  where madrasa_id = m.id),
+                                 case when m.institution_type = 'school'
+                                      then 'school-1' else 'madrasa-1' end),
+      'modules', coalesce((select jsonb_object_agg(module_key, is_enabled)
+                            from madrasa_modules where madrasa_id = m.id), '{}'::jsonb))
+      order by m.created_at)
+    from madrasas m), '[]'::jsonb);
+end $$;
+
+-- ---------- প্যাকেজ কিনলে ট্রায়াল চিহ্ন ওঠে ----------
+create or replace function payment_apply_subscription(p_order_id uuid)
+returns void language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  o pathangon_payment_orders;
+  v_today date := (now() at time zone 'Asia/Dhaka')::date;
+  v_until date;
+begin
+  select * into o from pathangon_payment_orders
+   where id = p_order_id for update;
+  if o.id is null or o.order_type <> 'renewal'
+     or o.institution_id is null
+     or o.subscription_applied_at is not null
+     or o.status not in ('matched', 'approved') then
+    return;
+  end if;
+  update madrasas
+     set subscription_until =
+           (greatest(v_today, coalesce(subscription_until, v_today))
+            + case when o.billing = 'yearly'
+                   then interval '1 year' else interval '1 month' end)::date,
+         subscription_status = 'active',
+         is_trial = false
+   where id = o.institution_id
+   returning subscription_until into v_until;
+  if v_until is null then
+    return;
+  end if;
+  update pathangon_payment_orders
+     set subscription_applied_at = now(),
+         subscription_extended_until = v_until,
+         updated_at = now()
+   where id = o.id;
+end $$;
+
+-- ---------- "পাসওয়ার্ড ভুলে গেছেন" ----------
+-- ট্রায়াল শেষ হলে এখানেও একই বার্তা, পাসওয়ার্ড বদলের পথ নেই।
+-- প্রতিষ্ঠান-স্তরের তথ্য মাত্র, কোনো অ্যাকাউন্টের তথ্য ফাঁস হয় না।
+create or replace function login_password_help(p_slug text) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare m madrasas;
+begin
+  m := madrasa_by_slug(p_slug);
+  if m.id is not null and coalesce(m.is_trial, false)
+     and (m.subscription_status = 'expired'
+          or (m.subscription_until is not null
+              and m.subscription_until < (now() at time zone 'Asia/Dhaka')::date)) then
+    return jsonb_build_object('trial_expired', true,
+      'message_bn', 'আপনার ফ্রি ট্রায়ালের মেয়াদ পূর্ণ হয়েছে। আপনি এখনো কোনো প্যাকেজ কেনেননি। প্যাকেজ কিনে আবার চালু করুন।');
+  end if;
+  return jsonb_build_object('trial_expired', false,
+    'message_bn', 'পাসওয়ার্ড ভুলে গেলে আপনার প্রতিষ্ঠানের অ্যাডমিনের সঙ্গে যোগাযোগ করুন। তিনি নতুন PIN বসিয়ে দিতে পারবেন।');
+end $$;
+
+-- ---------- সুপার অ্যাডমিন: এক বোতামে ৭ দিনের ট্রায়াল ----------
+create or replace function super_start_trial(p_token uuid, p_madrasa uuid)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare a admin_users; m madrasas;
+begin
+  a := require_admin(p_token, array['super_admin']);
+  update madrasas
+     set is_trial = true,
+         subscription_status = 'active',
+         subscription_until = (now() at time zone 'Asia/Dhaka')::date + 7
+   where id = p_madrasa
+   returning * into m;
+  if m.id is null then raise exception 'প্রতিষ্ঠান পাওয়া যায়নি।'; end if;
+  perform super_audit(a, 'trial_start', jsonb_build_object(
+    'madrasa_id', m.id, 'slug', m.slug, 'name', m.name,
+    'subscription_until', m.subscription_until));
+  return jsonb_build_object('id', m.id,
+    'subscription_until', m.subscription_until, 'is_trial', true);
+end $$;
+
+-- ---------- অনুমতি ----------
+revoke execute on function login_password_help(text) from public;
+revoke execute on function super_start_trial(uuid, uuid) from public;
+grant execute on function login_password_help(text) to anon, authenticated;
+grant execute on function super_start_trial(uuid, uuid) to anon, authenticated;
