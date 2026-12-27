@@ -49,6 +49,53 @@
     return list.some((x) => x.id === t) ? t : list[0].id;
   }
 
+  // ---------- ওয়েবসাইট সাজান (অ্যাডমিনের নিজের হাতে, step20.sql) ----------
+  // হিরোর শিরোনাম/লেখা সাজান পেজে বসালে সেটাই, না হলে স্লোগান/সম্পর্কে,
+  // তাও না থাকলে টেমপ্লেটের নিজের লেখা।
+  function heroTitle(fallback) {
+    const s = settings();
+    return cleanText(s.hero_title || "") || s.slogan || fallback || "";
+  }
+  function heroText(fallback) {
+    const s = settings();
+    return cleanText(s.hero_text || "") || cleanText(s.about || "") || fallback || "";
+  }
+  // হোমপেজের অংশ দেখানো/লুকানো: site_sections-এ false থাকলে লুকানো
+  const SITE_SECTIONS = [
+    ["notices", "নোটিশ বোর্ড"], ["principal", "মুহতামিম / প্রধান শিক্ষকের বার্তা"],
+    ["teachers", "শিক্ষকবৃন্দ"], ["about", "আমাদের সম্পর্কে"],
+    ["departments", "বিভাগ ও জামাত / শ্রেণি"], ["gallery", "ছবির গ্যালারি"],
+    ["donation", "দান করুন"], ["contact", "যোগাযোগ"],
+  ];
+  function secOn(key) {
+    const secs = settings().site_sections || {};
+    return secs[key] !== false;
+  }
+  // সব টেমপ্লেটে একইভাবে কাজ করতে অংশ চেনা হয় তার শিরোনাম (h2) দিয়ে;
+  // বন্ধ অংশ হোমপেজে দেখানো হয় না।
+  function applySectionVisibility() {
+    const off = SITE_SECTIONS.map(([k]) => k).filter((k) => !secOn(k));
+    if (!off.length) return;
+    const match = {
+      notices: /নোটিশ|ঘোষণা/, principal: /মুহতামিমের বার্তা|প্রধান শিক্ষকের (বার্তা|বাণী)/,
+      teachers: /শিক্ষকবৃন্দ/, about: /আমাদের সম্পর্কে|আমাদের অঙ্গীকার/,
+      departments: /বিভাগ|শ্রেণিসমূহ/, gallery: /গ্যালারি/,
+      donation: /দান করুন|সহযোগিতার হাত/, contact: /^যোগাযোগ$/,
+    };
+    app.querySelectorAll("section, .sch4-box").forEach((sec) => {
+      const h = sec.querySelector("h2");
+      if (!h) return;
+      const title = h.textContent.trim();
+      if (off.some((k) => match[k] && match[k].test(title))) sec.style.display = "none";
+    });
+  }
+  // শিক্ষকের ছবি থাকলে ছবি, না হলে নামের প্রথম অক্ষর
+  function teacherAva(t, cls) {
+    return t && t.photo_data
+      ? `<img class="${cls} teacher-photo" src="${esc(t.photo_data)}" alt="" loading="lazy">`
+      : `<span class="${cls}" aria-hidden="true">${esc(String((t && t.name) || "").trim().charAt(0))}</span>`;
+  }
+
   // ---------- পাবলিক চেহারা: হেডার/নামাজ widget/থিম ----------
   let pubTimers = [];
   function clearPubTimers() { pubTimers.forEach(clearInterval); pubTimers = []; }
@@ -481,7 +528,11 @@
         caption: cleanText(g.caption),
         title: "", sub: "" }));
     const seen = new Set(SITE_PHOTOS.map((x) => x.src));
-    return SITE_PHOTOS.concat(real.filter((x) => !seen.has(x.src)));
+    const list = SITE_PHOTOS.concat(real.filter((x) => !seen.has(x.src)));
+    // সাজান পেজে হিরোর ছবি বসালে সেটাই সবার আগে (হিরোতে দেখাবে)
+    const hero = settings().hero_photo_data;
+    return hero ? [{ src: hero, caption: "", title: "", sub: "" }]
+      .concat(list.filter((x) => x.src !== hero)) : list;
   }
   function donateFormHtml() {
     return `<section class="donate-wrap"><form class="donate-card2" id="donate-form">
@@ -626,8 +677,8 @@
       <section class="tpl2-hero"><div class="wrap tpl2-hero-in">
         <div class="tpl2-hero-text">
           <p class="tpl2-bismillah">بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ</p>
-          <h1>${esc(s.slogan || "দ্বীনি শিক্ষায় গড়ি আগামীর যোগ্য প্রজন্ম")}</h1>
-          <p class="tpl2-hero-sub">${esc(cleanText(s.about) || "কুরআন-সুন্নাহর আলোকে দ্বীনি শিক্ষার পাশাপাশি সুন্দর চরিত্র গঠনই আমাদের অঙ্গীকার।").slice(0, 220)}</p>
+          <h1>${esc(heroTitle("দ্বীনি শিক্ষায় গড়ি আগামীর যোগ্য প্রজন্ম"))}</h1>
+          <p class="tpl2-hero-sub">${esc(heroText("কুরআন-সুন্নাহর আলোকে দ্বীনি শিক্ষার পাশাপাশি সুন্দর চরিত্র গঠনই আমাদের অঙ্গীকার।").slice(0, 220))}</p>
           <div class="tpl2-hero-btns">
             <a class="btn tpl2-btn-gold" href="#/admission">ভর্তি আবেদন করুন</a>
             <a class="btn tpl2-btn-ghost" href="#/about">আমাদের সম্পর্কে</a>
@@ -672,7 +723,7 @@
         <div class="tpl2-sec-head"><h2>শিক্ষকবৃন্দ</h2></div>
         <div class="tpl2-teachers">${teachers.slice(0, 8).map((t) => `
           <div class="tpl2-teacher">
-            <span class="tpl2-teacher-ava" aria-hidden="true">${esc(String(t.name).trim().charAt(0))}</span>
+            ${teacherAva(t, "tpl2-teacher-ava")}
             <h3>${esc(t.name)}</h3>
             ${t.designation ? `<p>${esc(t.designation)}</p>` : ""}
           </div>`).join("")}
@@ -757,8 +808,8 @@
         <div class="tpl3-hero-shade"></div>
         <div class="wrap tpl3-hero-in">
           <p class="tpl3-bismillah">بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ</p>
-          <h1>${esc(s.slogan || "কিতাবের আলোয় গড়ে উঠুক আগামী প্রজন্ম")}</h1>
-          <p class="tpl3-hero-sub">${esc(cleanText(s.about) || "কুরআন-সুন্নাহর আলোকে দ্বীনি শিক্ষার পাশাপাশি সুন্দর চরিত্র গঠনই আমাদের অঙ্গীকার।").slice(0, 220)}</p>
+          <h1>${esc(heroTitle("কিতাবের আলোয় গড়ে উঠুক আগামী প্রজন্ম"))}</h1>
+          <p class="tpl3-hero-sub">${esc(heroText("কুরআন-সুন্নাহর আলোকে দ্বীনি শিক্ষার পাশাপাশি সুন্দর চরিত্র গঠনই আমাদের অঙ্গীকার।").slice(0, 220))}</p>
           <div class="tpl3-hero-btns">
             <a class="btn tpl3-btn-sand" href="#/admission">ভর্তি আবেদন করুন</a>
             <a class="btn tpl3-btn-ghost" href="#/about">আমাদের সম্পর্কে</a>
@@ -801,7 +852,7 @@
         <div class="tpl3-sec-head"><h2>শিক্ষকবৃন্দ</h2></div>
         <div class="tpl3-list">${teachers.slice(0, 8).map((t) => `
           <div class="tpl3-row">
-            <span class="tpl3-teacher-ava" aria-hidden="true">${esc(String(t.name).trim().charAt(0))}</span>
+            ${teacherAva(t, "tpl3-teacher-ava")}
             <div class="tpl3-row-body">
               <h3>${esc(t.name)}</h3>
               ${t.designation ? `<p>${esc(t.designation)}</p>` : ""}
@@ -914,8 +965,8 @@
         <div class="tpl4-hero-grid">
           <div class="tpl4-hero-text">
             <p class="tpl4-bismillah">بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ</p>
-            <h1>${esc(s.slogan || "ইলম ও আমলের সমন্বয়ে আলোকিত প্রজন্ম")}</h1>
-            <p>${esc(cleanText(s.about) || "কুরআন-সুন্নাহর আলোকে দ্বীনি শিক্ষার পাশাপাশি সুন্দর চরিত্র গঠনই আমাদের অঙ্গীকার।").slice(0, 220)}</p>
+            <h1>${esc(heroTitle("ইলম ও আমলের সমন্বয়ে আলোকিত প্রজন্ম"))}</h1>
+            <p>${esc(heroText("কুরআন-সুন্নাহর আলোকে দ্বীনি শিক্ষার পাশাপাশি সুন্দর চরিত্র গঠনই আমাদের অঙ্গীকার।").slice(0, 220))}</p>
             <div class="tpl4-btns">
               <a class="btn tpl4-btn-gold" href="#/admission">ভর্তি আবেদন করুন</a>
               <a class="btn tpl4-btn-ghost" href="#/about">আমাদের সম্পর্কে</a>
@@ -949,7 +1000,7 @@
       ${d.teachers.length ? `<section class="tpl4-sec tpl4-band"><div class="wrap">
         <div class="tpl4-sec-head"><h2>শিক্ষকবৃন্দ</h2></div>
         <div class="tpl4-teachers">${d.teachers.slice(0, 8).map((t) => `
-          <div class="tpl4-teacher"><span class="tpl4-ava" aria-hidden="true">${esc(String(t.name).trim().charAt(0))}</span>
+          <div class="tpl4-teacher">${teacherAva(t, "tpl4-ava")}
           <h3>${esc(t.name)}</h3>${t.designation ? `<p>${esc(t.designation)}</p>` : ""}</div>`).join("")}</div>
       </div></section>` : ""}
       ${moduleOn("gallery") && d.photos.length > 1 ? `<section class="tpl4-sec"><div class="wrap">
@@ -990,6 +1041,11 @@
     const principal = d.teachers.find((t) =>
       /মুহতামিম|প্রধান|অধ্যক্ষ|head/i.test(String(t.designation || ""))) || null;
     const principalMsg = cleanText(s.principal_message || "");
+    const principalName = cleanText(s.principal_name || "") || (principal && principal.name) || "";
+    const principalDesig = cleanText(s.principal_designation || "") ||
+      (principal && principal.designation) || "মুহতামিম";
+    const principalPhoto = s.principal_photo_data ||
+      (principal && principal.photo_data) || (d.photos[1] || d.photos[0]).src;
     const phone = s.phone ? String(s.phone).replace(/[^0-9+]/g, "") : "";
     const email = s.email && !/^demo@/i.test(s.email) ? s.email : "";
     const feats = [
@@ -1007,8 +1063,8 @@
         <div class="tpl5-hero-grid">
           <div>
             <p class="tpl5-bis">বিসমিল্লাহির রাহমানির রাহিম</p>
-            <h1>${esc(s.slogan || "কুরআনের আলোয় গড়ি সুন্দর জীবন")}</h1>
-            <p>${esc(cleanText(s.about) || "নূরানী থেকে দাওরায়ে হাদীস পর্যন্ত দ্বীনি শিক্ষার পাশাপাশি বাংলা, ইংরেজি ও গণিতের যত্নশীল পাঠদান। আবাসিক ও অনাবাসিক দুই ব্যবস্থাই আছে।").slice(0, 220)}</p>
+            <h1>${esc(heroTitle("কুরআনের আলোয় গড়ি সুন্দর জীবন"))}</h1>
+            <p>${esc(heroText("নূরানী থেকে দাওরায়ে হাদীস পর্যন্ত দ্বীনি শিক্ষার পাশাপাশি বাংলা, ইংরেজি ও গণিতের যত্নশীল পাঠদান। আবাসিক ও অনাবাসিক দুই ব্যবস্থাই আছে।").slice(0, 220))}</p>
             <div class="tpl5-hero-btns">
               <a class="tpl5-btn tpl5-btn-solid" href="#/admission">ভর্তি আবেদন করুন</a>
               <a class="tpl5-btn" href="#/about">আমাদের সম্পর্কে</a>
@@ -1025,14 +1081,14 @@
         ${d.notices.slice(0, 4).map(noticeRow).join("")}
       </section>` : ""}
 
-      ${(principal && principalMsg) ? `<section class="tpl5-sec">
+      ${(principalName && principalMsg) ? `<section class="tpl5-sec">
         ${secHead("মুহতামিমের বার্তা")}
         <div class="tpl5-principal">
-          <img src="${esc((d.photos[1] || d.photos[0]).src)}" alt="${esc(s.name || "মাদ্রাসা ভবন")}" loading="lazy">
+          <img src="${esc(principalPhoto)}" alt="${esc(principalName)}" loading="lazy">
           <div>
             <blockquote>${esc(principalMsg)}</blockquote>
-            <div class="tpl5-who"><b>${esc(principal.name)}</b>
-            <span>${esc(principal.designation || "মুহতামিম")}${s.name ? ", " + esc(s.name) : ""}</span></div>
+            <div class="tpl5-who"><b>${esc(principalName)}</b>
+            <span>${esc(principalDesig)}${s.name ? ", " + esc(s.name) : ""}</span></div>
           </div>
         </div>
       </section>` : ""}
@@ -1040,7 +1096,7 @@
       ${d.teachers.length ? `<section class="tpl5-sec">
         ${secHead("শিক্ষকবৃন্দ")}
         <div class="tpl5-teachers">${d.teachers.slice(0, 8).map((t) => `
-          <div class="tpl5-teacher"><span class="tpl5-ava" aria-hidden="true">${esc(String(t.name).trim().charAt(0))}</span>
+          <div class="tpl5-teacher">${teacherAva(t, "tpl5-ava")}
           <div><h3>${esc(t.name)}</h3>${t.designation ? `<p>${esc(t.designation)}</p>` : ""}</div></div>`).join("")}
         </div>
       </section>` : ""}
@@ -1145,9 +1201,13 @@
   // নমুনা নাম/সংখ্যা নেই; যে অংশের ডেটা নেই সেটা দেখানো হয় না।
   function schoolHomeData() {
     const s = settings();
-    const photos = ((site && site.gallery) || [])
+    const galleryPhotos = ((site && site.gallery) || [])
       .filter((g) => g.photo_data && !String(g.photo_data).startsWith("data:image/svg"))
       .map((g) => ({ src: g.photo_data, caption: cleanText(g.caption) }));
+    const photos = s.hero_photo_data
+      ? [{ src: s.hero_photo_data, caption: "" }]
+        .concat(galleryPhotos.filter((x) => x.src !== s.hero_photo_data))
+      : galleryPhotos;
     const classes = (site && site.classes) || [];
     const teachers = ((site && site.teachers) || []).filter((t) => t && t.name);
     const deps = (s.departments || "").split("\n").map((x) => x.trim()).filter(Boolean);
@@ -1160,6 +1220,9 @@
         [deps.length, "বিভাগ"]].filter(([n]) => n > 0),
       principalName: cleanText(s.principal_name || (principal && principal.name) || ""),
       principalText: cleanText(s.principal_message || ""),
+      principalDesignation: cleanText(s.principal_designation || "") ||
+        (principal && principal.designation) || "প্রধান শিক্ষক",
+      principalPhoto: s.principal_photo_data || (principal && principal.photo_data) || "",
     };
   }
   function schAlerts() {
@@ -1195,11 +1258,11 @@
     const head = `<div class="${p}-sec-head"><h2>শিক্ষকবৃন্দ</h2></div>`;
     if (mode === "grid") return `<section class="${p}-sec"><div class="wrap">${head}
       <div class="${p}-teachers">${d.teachers.slice(0, 8).map((t) => `
-        <div class="${p}-teacher"><span class="${p}-ava" aria-hidden="true">${esc(String(t.name).trim().charAt(0))}</span>
+        <div class="${p}-teacher">${teacherAva(t, "${p}-ava")}
         <h3>${esc(t.name)}</h3>${t.designation ? `<p>${esc(t.designation)}</p>` : ""}</div>`).join("")}</div></div></section>`;
     return `<section class="${p}-sec ${p}-band"><div class="wrap">${head}
       <div class="${p}-teachers">${d.teachers.slice(0, 8).map((t) => `
-        <div class="${p}-teacher"><span class="${p}-ava" aria-hidden="true">${esc(String(t.name).trim().charAt(0))}</span>
+        <div class="${p}-teacher">${teacherAva(t, "${p}-ava")}
         <div><h3>${esc(t.name)}</h3>${t.designation ? `<p>${esc(t.designation)}</p>` : ""}</div></div>`).join("")}</div></div></section>`;
   }
   function schGallery(d, p, mode) {
@@ -1214,10 +1277,12 @@
   function schPrincipal(d, p) {
     if (!d.principalName && !d.principalText) return "";
     return `<section class="${p}-sec"><div class="wrap ${p}-principal">
-      <span class="${p}-ava ${p}-ava-lg" aria-hidden="true">${esc((d.principalName || "প").charAt(0))}</span>
+      ${d.principalPhoto
+        ? `<img class="${p}-ava ${p}-ava-lg teacher-photo" src="${esc(d.principalPhoto)}" alt="" loading="lazy">`
+        : `<span class="${p}-ava ${p}-ava-lg" aria-hidden="true">${esc((d.principalName || "প").charAt(0))}</span>`}
       <div><div class="${p}-sec-head"><h2>প্রধান শিক্ষকের বাণী</h2></div>
       ${d.principalText ? `<p>${esc(d.principalText)}</p>` : ""}
-      ${d.principalName ? `<h3>${esc(d.principalName)}</h3><p class="${p}-muted">প্রধান শিক্ষক</p>` : ""}
+      ${d.principalName ? `<h3>${esc(d.principalName)}</h3><p class="${p}-muted">${esc(d.principalDesignation)}</p>` : ""}
       </div></div></section>`;
   }
   function schCta(d, p) {
@@ -1241,8 +1306,8 @@
         ${d.photos.length ? `<img src="${esc(d.photos[0].src)}" alt="${esc(d.photos[0].caption || s.name || "")}">
         <div class="sch2-hero-shade"></div>` : ""}
         <div class="wrap sch2-hero-in">
-          <h1>${esc(s.slogan || s.name || "শিক্ষায় গড়ি আগামীর প্রজন্ম")}</h1>
-          <p>${esc(cleanText(s.about) || "মানসম্মত শিক্ষা ও সুন্দর চরিত্র গঠনই আমাদের অঙ্গীকার।").slice(0, 220)}</p>
+          <h1>${esc(heroTitle(s.name || "শিক্ষায় গড়ি আগামীর প্রজন্ম"))}</h1>
+          <p>${esc(heroText("মানসম্মত শিক্ষা ও সুন্দর চরিত্র গঠনই আমাদের অঙ্গীকার।").slice(0, 220))}</p>
           ${schHeroBtns(p)}
         </div></section>
       ${d.stats.length ? `<section class="sch2-sec"><div class="wrap">
@@ -1270,8 +1335,8 @@
     shell(`${schAlerts()}
       <section class="sch3-hero"><div class="wrap sch3-hero-in">
         <div class="sch3-hero-text">
-          <h1>${esc(s.slogan || s.name || "সবুজ ছায়ায় শিক্ষার আলো")}</h1>
-          <p>${esc(cleanText(s.about) || "মানসম্মত শিক্ষা ও সুন্দর চরিত্র গঠনই আমাদের অঙ্গীকার।").slice(0, 220)}</p>
+          <h1>${esc(heroTitle(s.name || "সবুজ ছায়ায় শিক্ষার আলো"))}</h1>
+          <p>${esc(heroText("মানসম্মত শিক্ষা ও সুন্দর চরিত্র গঠনই আমাদের অঙ্গীকার।").slice(0, 220))}</p>
           ${schHeroBtns(p)}
           ${d.stats.length ? `<div class="sch3-stats">${d.stats.map(([n, l]) =>
             `<div><strong>${bnDigits(n)}</strong><span>${l}</span></div>`).join("")}</div>` : ""}
@@ -1302,7 +1367,7 @@
           ${d.photos.length ? `<figure class="sch4-hero-photo">
             <img src="${esc(d.photos[0].src)}" alt="${esc(d.photos[0].caption || s.name || "")}">
             ${d.photos[0].caption ? `<figcaption>${esc(d.photos[0].caption)}</figcaption>` : ""}</figure>` : ""}
-          <h1 class="sch4-title">${esc(s.slogan || s.name || "জ্ঞানই শক্তি, শিক্ষাই মুক্তি")}</h1>
+          <h1 class="sch4-title">${esc(heroTitle(s.name || "জ্ঞানই শক্তি, শিক্ষাই মুক্তি"))}</h1>
           <p class="sch4-muted">${esc(cleanText(s.about) || "মানসম্মত শিক্ষা ও সুন্দর চরিত্র গঠনই আমাদের অঙ্গীকার।").slice(0, 260)}</p>
           ${schHeroBtns(p)}
           ${d.stats.length ? `<div class="sch4-stats">${d.stats.map(([n, l]) =>
@@ -1318,7 +1383,7 @@
           ${(d.principalName || d.principalText) ? `<div class="sch4-box">
             <div class="sch4-sec-head"><h2>প্রধান শিক্ষকের বাণী</h2></div>
             ${d.principalText ? `<p>${esc(d.principalText)}</p>` : ""}
-            ${d.principalName ? `<h3>${esc(d.principalName)}</h3><p class="sch4-muted">প্রধান শিক্ষক</p>` : ""}</div>` : ""}
+            ${d.principalName ? `<h3>${esc(d.principalName)}</h3><p class="sch4-muted">${esc(d.principalDesignation)}</p>` : ""}</div>` : ""}
           <div class="sch4-box"><div class="sch4-sec-head"><h2>গুরুত্বপূর্ণ লিংক</h2></div>
             <a class="sch4-link" href="#/admission">অনলাইন ভর্তি আবেদন</a>
             <a class="sch4-link" href="#/guardian-login">অভিভাবক অ্যাকাউন্ট</a>
@@ -1340,8 +1405,8 @@
     const d = schoolHomeData(), s = d.s, p = "sch5";
     shell(`${schAlerts()}
       <section class="sch5-hero"><div class="wrap">
-        <h1>${esc(s.slogan || s.name || "আলোর পথে এগিয়ে চলা")}</h1>
-        <p>${esc(cleanText(s.about) || "মানসম্মত শিক্ষা ও সুন্দর চরিত্র গঠনই আমাদের অঙ্গীকার।").slice(0, 220)}</p>
+        <h1>${esc(heroTitle(s.name || "আলোর পথে এগিয়ে চলা"))}</h1>
+        <p>${esc(heroText("মানসম্মত শিক্ষা ও সুন্দর চরিত্র গঠনই আমাদের অঙ্গীকার।").slice(0, 220))}</p>
         ${schHeroBtns(p)}
         ${d.photos.length ? `<figure class="sch5-hero-photo">
           <img src="${esc(d.photos[0].src)}" alt="${esc(d.photos[0].caption || s.name || "")}">
@@ -1391,8 +1456,8 @@
           <div class="hero3-text">
             <p class="hero-kicker3">${school ? "আমাদের বিদ্যালয়ে স্বাগতম" : "আসসালামু আলাইকুম ওয়া রাহমাতুল্লাহ"}</p>
             <h1>${esc(s.name || (school ? "বিদ্যালয়" : "মাদ্রাসা"))}</h1>
-            <p class="hero3-slogan">${esc(s.slogan || (school ? "শিক্ষায় গড়ি আগামীর প্রজন্ম" : "ইলম ও আমলের সমন্বয়ে আলোকিত প্রজন্ম গড়ি"))}</p>
-            <p class="hero3-sub">${esc(cleanText(s.about) || (school ? "মানসম্মত শিক্ষা ও সুন্দর চরিত্র গঠনই আমাদের অঙ্গীকার।" : "কুরআন-সুন্নাহর আলোকে দ্বীনি শিক্ষার পাশাপাশি সুন্দর চরিত্র গঠনই আমাদের অঙ্গীকার।")).slice(0, 220)}</p>
+            <p class="hero3-slogan">${esc(heroTitle(school ? "শিক্ষায় গড়ি আগামীর প্রজন্ম" : "ইলম ও আমলের সমন্বয়ে আলোকিত প্রজন্ম গড়ি"))}</p>
+            <p class="hero3-sub">${esc(heroText(school ? "মানসম্মত শিক্ষা ও সুন্দর চরিত্র গঠনই আমাদের অঙ্গীকার।" : "কুরআন-সুন্নাহর আলোকে দ্বীনি শিক্ষার পাশাপাশি সুন্দর চরিত্র গঠনই আমাদের অঙ্গীকার।").slice(0, 220))}</p>
             <div class="hero3-btns">
               <a class="btn btn-orange hero3-cta" href="#/admission">ভর্তি আবেদন করুন</a>
               <a class="btn btn-outline" href="#/about">আমাদের সম্পর্কে</a>
@@ -2385,6 +2450,7 @@
   const ADMIN_MENU = [
     ["students", "ছাত্র", true], ["applications", "ভর্তি আবেদন", true],
     ["classes", "জামাত / ক্লাস", true], ["settings", "সেটিংস", true],
+    ["sajan", "ওয়েবসাইট সাজান", true],
     ["attendance", "হাজিরা", true], ["fees", "ফি ও রসিদ", true],
     ["donors", "দাতা ও যাকাত", true], ["accounts", "আয়-ব্যয়", true],
     ["exams", "পরীক্ষা ও ফলাফল", true], ["routine", "রুটিন", true],
@@ -2524,7 +2590,7 @@
         <div style="padding:8px 12px"><strong class="name-font">${esc(a.display_name || a.role)}</strong>
         <div class="muted" style="font-size:.85rem">${{ muhtamim: "মুহতামিম", accountant: "হিসাবরক্ষক", teacher: "শিক্ষক" }[a.role] || a.role}</div></div>
         ${ADMIN_MENU.filter(([k, t, ready, mod]) => moduleOn(mod || k) &&
-          (k !== "subscription" || isInstitutionAdmin())).map(([k, t, ready]) => ready
+          ((k !== "subscription" && k !== "sajan") || isInstitutionAdmin())).map(([k, t, ready]) => ready
           ? `<a href="#/admin/${k}" class="${k === active ? "active" : ""}">${t}</a>`
           : `<span class="soon">${t}<span class="soon-tag">পরের ধাপে</span></span>`).join("")}
         <a href="#" id="a-logout">লগআউট</a>
@@ -4659,6 +4725,545 @@
     } catch (e) { adminError(e); }
   }
 
+  // ---------- অ্যাডমিন: ওয়েবসাইট সাজান (নিজের হাতে, step20.sql) ----------
+  // AI নয় — প্রতিষ্ঠান অ্যাডমিন (muhtamim) নিজে অংশ ধরে সাজাবেন,
+  // সব ডেটাবেসে save হবে। শিক্ষক/নোটিশ/গ্যালারি/জামাতের ডেটা
+  // বিদ্যমান পেজগুলোর একই ডেটা (ডুপ্লিকেট নয়)।
+  async function pageAdminSajan() {
+    if (!adminGuard()) return;
+    if (!isInstitutionAdmin()) { location.hash = "#/admin/students"; return; }
+    adminShell("sajan", `<div class="spinner">লোড হচ্ছে…</div>`);
+    const tok = store.admin.token;
+    const tryRpc = async (name, args) => {
+      try { return await API.rpc(name, args); } catch (_) { return null; }
+    };
+    let s;
+    try {
+      s = await API.rpc("admin_get_settings", { p_token: tok });
+    } catch (e) { adminError(e); return; }
+    const [teachers0, notices0, gallery0, classes0] = await Promise.all([
+      moduleOn("teachers") ? tryRpc("admin_list_teachers", { p_token: tok }) : null,
+      moduleOn("notices") ? tryRpc("admin_list_notices", { p_token: tok }) : null,
+      moduleOn("gallery") ? tryRpc("admin_list_gallery", { p_token: tok }) : null,
+      tryRpc("admin_list_classes", { p_token: tok }),
+    ]);
+    let teachers = teachers0 || [], notices = notices0 || [],
+        gallery = gallery0 || [], classes = classes0 || [];
+    const school = isSchool();
+    const classLabel = school ? "শ্রেণি" : "জামাত";
+    const principalLabel = school ? "প্রধান শিক্ষক" : "মুহতামিম";
+    const secs = s.site_sections || {};
+    const previewSlug = {
+      "madrasa-2": "preview-madrasa-al-noor", "madrasa-3": "preview-madrasa-darul-hikma",
+      "madrasa-4": "preview-madrasa-falah", "madrasa-5": "preview-madrasa-rahmania",
+      "school-2": "preview-school-nabajiban", "school-3": "preview-school-sabujchaya",
+      "school-4": "preview-school-biddyaniketan", "school-5": "preview-school-alokbartika",
+    };
+    const imgField = (key, label, current, hint) => `
+      <label>${label}</label>
+      <input type="file" accept="image/*" data-sajan-img="${key}">
+      ${hint ? `<p class="muted">${hint}</p>` : ""}
+      <div style="margin-top:8px;display:flex;gap:10px;align-items:flex-end">
+        <img class="photo-preview" id="sajan-img-${key}" alt=""
+             src="${esc(current || "")}" ${current ? "" : `style="display:none"`}>
+        <button class="btn plain small" type="button" data-sajan-img-remove="${key}"
+                ${current ? "" : `style="display:none"`}>ছবি সরান</button>
+      </div>`;
+    const saveBtn = `<div class="btn-row"><button class="btn" type="submit">সংরক্ষণ করুন</button></div>`;
+    adminShell("sajan", `
+      <section class="card"><h2>ওয়েবসাইট সাজান</h2>
+        <p class="muted">এখান থেকে নিজের হাতে ওয়েবসাইটের সব অংশ সাজান। প্রতিটা কার্ডে
+        বদলে <strong>সংরক্ষণ করুন</strong> চাপলেই ডেটাবেসে save হয়ে ওয়েবসাইটে দেখাবে।
+        <a href="#/" target="_blank" rel="noopener">ওয়েবসাইটটা খুলে দেখুন</a></p>
+      </section>
+
+      <section class="card"><h2>টেমপ্লেট (ওয়েবসাইটের সাজ)</h2>
+        <div id="sajan-msg-template"></div>
+        <form class="sajan-form" data-msg="sajan-msg-template">
+          <label>টেমপ্লেট বেছে নিন</label>
+          <select name="site_template">
+            ${templatesFor(school ? "school" : "madrasa").map((t) =>
+              `<option value="${t.id}" ${t.id === siteTemplate() ? "selected" : ""}>${esc(t.name)}</option>`).join("")}
+          </select>
+          <p class="muted">প্রিভিউ দেখুন:
+            ${templatesFor(school ? "school" : "madrasa").filter((t) => previewSlug[t.id]).map((t) =>
+              `<a href="https://pathangon.com/${previewSlug[t.id]}" target="_blank" rel="noopener">${esc(t.name.split("—")[1].trim())}</a>`).join(" · ")}
+          </p>
+          ${saveBtn}
+        </form></section>
+
+      <section class="card"><h2>নাম ও লোগো</h2>
+        <div id="sajan-msg-name"></div>
+        <form class="sajan-form" data-msg="sajan-msg-name">
+          <div class="grid2">
+            <div><label>প্রতিষ্ঠানের নাম</label><input name="name" value="${esc(s.name || "")}"></div>
+            <div><label>স্লোগান</label><input name="slogan" value="${esc(s.slogan || "")}"></div>
+          </div>
+          ${imgField("logo_data", "লোগো", s.logo_data, "")}
+          ${saveBtn}
+        </form></section>
+
+      <section class="card"><h2>হিরো (হোমপেজের প্রথম অংশ)</h2>
+        <div id="sajan-msg-hero"></div>
+        <form class="sajan-form" data-msg="sajan-msg-hero">
+          <label>বড় শিরোনাম</label>
+          <input name="hero_title" value="${esc(s.hero_title || "")}"
+                 placeholder="খালি রাখলে স্লোগান দেখাবে">
+          <label>শিরোনামের নিচের লেখা</label>
+          <textarea name="hero_text" rows="3"
+            placeholder="খালি রাখলে ‘আমাদের সম্পর্কে’ লেখার শুরুটা দেখাবে">${esc(s.hero_text || "")}</textarea>
+          ${imgField("hero_photo_data", "হিরোর ছবি", s.hero_photo_data,
+                     "খালি রাখলে গ্যালারি/নিজস্ব ছবি দেখাবে।")}
+          ${saveBtn}
+        </form></section>
+
+      <section class="card"><h2>আমাদের সম্পর্কে</h2>
+        <div id="sajan-msg-about"></div>
+        <form class="sajan-form" data-msg="sajan-msg-about">
+          <label>সম্পর্কে লেখা</label>
+          <textarea name="about" rows="5">${esc(s.about || "")}</textarea>
+          <label>ভর্তির তথ্য</label>
+          <textarea name="admission_info" rows="3">${esc(s.admission_info || "")}</textarea>
+          ${saveBtn}
+        </form></section>
+
+      <section class="card"><h2>${principalLabel}ের বার্তা</h2>
+        <div id="sajan-msg-principal"></div>
+        <form class="sajan-form" data-msg="sajan-msg-principal">
+          <div class="grid2">
+            <div><label>নাম</label><input name="principal_name" value="${esc(s.principal_name || "")}"
+                 placeholder="খালি রাখলে শিক্ষক তালিকা থেকে ${principalLabel}ের নাম আসবে"></div>
+            <div><label>পদবি</label><input name="principal_designation"
+                 value="${esc(s.principal_designation || "")}" placeholder="${principalLabel}"></div>
+          </div>
+          <label>বার্তা</label>
+          <textarea name="principal_message" rows="4"
+            placeholder="বার্তা লিখলেই হোমপেজে এই অংশ দেখাবে">${esc(s.principal_message || "")}</textarea>
+          ${imgField("principal_photo_data", "ছবি", s.principal_photo_data, "")}
+          ${saveBtn}
+        </form></section>
+
+      <section class="card"><h2>শিক্ষক তালিকা</h2>
+        <div id="sajan-msg-teachers"></div>
+        ${moduleOn("teachers") ? `
+        <p class="muted">এই তালিকাই ওয়েবসাইটে দেখায়। বেতন ও মোবাইলের কাজ
+          <a href="#/admin/teachers">শিক্ষক ও বেতন পেজে</a>।</p>
+        <div id="sajan-teacher-list"></div>
+        <form id="sajan-teacher-form"><input type="hidden" name="id">
+          <div class="grid2">
+            <div><label>শিক্ষকের নাম *</label><input name="name" required></div>
+            <div><label>পদবি</label><input name="designation" placeholder="যেমন: ${school ? "সহকারী শিক্ষক" : "মুহাদ্দিস"}"></div>
+          </div>
+          ${imgField("teacher_photo", "শিক্ষকের ছবি", "", "")}
+          <label class="switch-line"><input type="checkbox" name="is_active" checked>
+            চালু আছেন (বন্ধ থাকলে ওয়েবসাইটে দেখাবে না)</label>
+          <div class="btn-row"><button class="btn" type="submit" id="sajan-teacher-submit">শিক্ষক যোগ করুন</button>
+          <button class="btn plain" type="button" id="sajan-teacher-cancel" style="display:none">সম্পাদনা বাতিল</button></div>
+        </form>` : `<p class="muted">শিক্ষক মডিউল বন্ধ আছে, তাই শিক্ষক তালিকা এখানে সাজানো যাবে না।</p>`}
+      </section>
+
+      <section class="card"><h2>বিভাগ ও ${classLabel}</h2>
+        <div id="sajan-msg-departments"></div>
+        <form class="sajan-form" data-msg="sajan-msg-departments">
+          <label>বিভাগসমূহ (প্রতি লাইনে একটি)</label>
+          <textarea name="departments" rows="4">${esc(s.departments || "")}</textarea>
+          ${saveBtn}
+        </form>
+        <div id="sajan-class-list" style="margin-top:14px"></div>
+        <form id="sajan-class-form"><div class="grid2">
+          <div><label>নতুন ${classLabel}ের নাম</label><input name="name" required></div>
+          <div><label>শাখা (থাকলে)</label><input name="section" placeholder="যেমন: ক"></div>
+        </div><div class="btn-row"><button class="btn" type="submit">${classLabel} যোগ করুন</button>
+        <a class="btn plain" href="#/admin/classes">সম্পাদনা / মুছতে যান</a></div></form>
+      </section>
+
+      <section class="card"><h2>নোটিশ</h2>
+        <div id="sajan-msg-notices"></div>
+        ${moduleOn("notices") ? `
+        <form id="sajan-notice-form">
+          <div class="grid2">
+            <div><label>শিরোনাম *</label><input name="title" required placeholder="যেমন: ঈদের ছুটির নোটিশ"></div>
+            <div><label>তারিখ</label><input name="notice_date" type="date" value="${todayStr()}"></div>
+          </div>
+          <label>বিবরণ</label><textarea name="body" rows="3"></textarea>
+          <label class="switch-line"><input type="checkbox" name="is_public" checked>
+            ওয়েবসাইটে দেখান</label>
+          <div class="btn-row"><button class="btn" type="submit">নোটিশ দিন</button>
+          <a class="btn plain" href="#/admin/notices">সব নোটিশ / সম্পাদনা</a></div>
+        </form>
+        <div id="sajan-notice-list" style="margin-top:14px"></div>`
+        : `<p class="muted">নোটিশ মডিউল বন্ধ আছে।</p>`}
+      </section>
+
+      <section class="card"><h2>ছবি গ্যালারি</h2>
+        <div id="sajan-msg-gallery"></div>
+        ${moduleOn("gallery") ? `
+        <form id="sajan-gallery-form"><div class="grid2">
+          <div><label>ছবি *</label><input name="photo" type="file" accept="image/*" required></div>
+          <div><label>শিরোনাম</label><input name="caption" placeholder="যেমন: বার্ষিক মাহফিল"></div>
+        </div><div id="sajan-gallery-preview"></div>
+        <div class="btn-row"><button class="btn" type="submit">ছবি যোগ করুন</button>
+        <a class="btn plain" href="#/admin/gallery">গ্যালারি পেজ</a></div></form>
+        <div id="sajan-gallery-list" style="margin-top:14px"></div>`
+        : `<p class="muted">গ্যালারি মডিউল বন্ধ আছে।</p>`}
+      </section>
+
+      <section class="card"><h2>দান / বিকাশ</h2>
+        <div id="sajan-msg-donate"></div>
+        <form class="sajan-form" data-msg="sajan-msg-donate">
+          <label>বিকাশ নম্বর (দান পাঠানোর)</label>
+          <input name="bkash_number" value="${esc(s.bkash_number || "")}" inputmode="tel"
+                 placeholder="01XXXXXXXXX">
+          ${saveBtn}
+        </form></section>
+
+      <section class="card"><h2>যোগাযোগ</h2>
+        <div id="sajan-msg-contact"></div>
+        <form class="sajan-form" data-msg="sajan-msg-contact">
+          <label>ঠিকানা</label><input name="address" value="${esc(s.address || "")}">
+          <div class="grid2">
+            <div><label>মোবাইল</label><input name="phone" value="${esc(s.phone || "")}" inputmode="tel"></div>
+            <div><label>ইমেইল</label><input name="email" value="${esc(s.email || "")}"></div>
+            <div><label>ওয়েবসাইট</label><input name="website" value="${esc(s.website || "")}"></div>
+            <div><label>অফিস সময়</label><input name="office_hours" value="${esc(s.office_hours || "")}"
+                 placeholder="শনি–বৃহস্পতি, সকাল ৯টা – বিকাল ৪টা"></div>
+            <div><label>Facebook লিংক</label><input name="facebook_url" value="${esc(s.facebook_url || "")}"></div>
+            <div><label>YouTube লিংক</label><input name="youtube_url" value="${esc(s.youtube_url || "")}"></div>
+          </div>
+          <label>মানচিত্রের লিংক (Google Maps embed)</label>
+          <input name="map_url" value="${esc(s.map_url || "")}">
+          ${saveBtn}
+        </form></section>
+
+      <section class="card"><h2>হোমপেজের অংশ দেখানো / লুকানো</h2>
+        <div id="sajan-msg-sections"></div>
+        <form id="sajan-sections-form">
+          ${SITE_SECTIONS.map(([k, label]) => `
+            <label class="switch-line"><input type="checkbox" name="sec:${k}"
+              ${secs[k] === false ? "" : "checked"}> ${esc(label)}</label>`).join("")}
+          <p class="muted">টিক তুলে দিলে ওই অংশ হোমপেজে দেখাবে না। ডেটা মুছবে না।</p>
+          ${saveBtn}
+        </form></section>`);
+
+    // ----- ছবির ঘর: বাছাই/সরানো মনে রাখা, save-এর সময় পাঠানো -----
+    const imgState = {}; // key -> data URL, "" মানে সরানো, না থাকলে ছোঁয়া হয়নি
+    document.querySelectorAll("[data-sajan-img]").forEach((input) => {
+      input.onchange = async () => {
+        const key = input.dataset.sajanImg;
+        if (!input.files[0]) return;
+        try {
+          imgState[key] = key === "logo_data" || key === "teacher_photo"
+            ? await compressPhoto(input.files[0])
+            : await compressImage(input.files[0], 900, 220000);
+          const img = document.getElementById("sajan-img-" + key);
+          img.src = imgState[key]; img.style.display = "";
+          const rm = document.querySelector(`[data-sajan-img-remove="${key}"]`);
+          if (rm) rm.style.display = "";
+        } catch (e) {
+          const form = input.closest("form");
+          const msgEl = form && document.getElementById(form.dataset.msg || "");
+          if (msgEl) msgEl.innerHTML = alertBox("error", e.message);
+        }
+      };
+    });
+    document.querySelectorAll("[data-sajan-img-remove]").forEach((btn) => {
+      btn.onclick = () => {
+        const key = btn.dataset.sajanImgRemove;
+        imgState[key] = "";
+        const img = document.getElementById("sajan-img-" + key);
+        img.removeAttribute("src"); img.style.display = "none";
+        btn.style.display = "none";
+      };
+    });
+
+    // ----- সাধারণ সেটিংস কার্ডের save -----
+    document.querySelectorAll(".sajan-form").forEach((form) => {
+      form.onsubmit = async (ev) => {
+        ev.preventDefault();
+        const msgEl = document.getElementById(form.dataset.msg);
+        const btn = form.querySelector("button[type=submit]");
+        const p = {};
+        new FormData(form).forEach((v, k) => { if (typeof v === "string") p[k] = v; });
+        form.querySelectorAll("[data-sajan-img]").forEach((input) => {
+          const key = input.dataset.sajanImg;
+          if (key in imgState) p[key] = imgState[key] || null;
+        });
+        btn.disabled = true; btn.textContent = "সংরক্ষণ হচ্ছে…";
+        try {
+          await API.rpc("admin_save_settings", { p_token: tok, p });
+          msgEl.innerHTML = alertBox("ok", "সংরক্ষণ হয়েছে। ওয়েবসাইটে এখনই দেখাবে।");
+          await loadSite();
+        } catch (e) { msgEl.innerHTML = alertBox("error", e.message); }
+        finally { btn.disabled = false; btn.textContent = "সংরক্ষণ করুন"; }
+      };
+    });
+
+    // ----- অংশ দেখানো/লুকানো -----
+    document.getElementById("sajan-sections-form").onsubmit = async (ev) => {
+      ev.preventDefault();
+      const form = ev.target, msgEl = document.getElementById("sajan-msg-sections");
+      const btn = form.querySelector("button[type=submit]");
+      const siteSections = {};
+      SITE_SECTIONS.forEach(([k]) => {
+        siteSections[k] = form.querySelector(`[name="sec:${k}"]`).checked;
+      });
+      btn.disabled = true; btn.textContent = "সংরক্ষণ হচ্ছে…";
+      try {
+        await API.rpc("admin_save_settings",
+          { p_token: tok, p: { site_sections: siteSections } });
+        msgEl.innerHTML = alertBox("ok", "সংরক্ষণ হয়েছে। হোমপেজে এখনই দেখাবে।");
+        await loadSite();
+      } catch (e) { msgEl.innerHTML = alertBox("error", e.message); }
+      finally { btn.disabled = false; btn.textContent = "সংরক্ষণ করুন"; }
+    };
+
+    // ----- শিক্ষক -----
+    if (moduleOn("teachers")) {
+      const listEl = document.getElementById("sajan-teacher-list");
+      const form = document.getElementById("sajan-teacher-form");
+      const msgEl = document.getElementById("sajan-msg-teachers");
+      const teacherPayload = (t, extra) => Object.assign({
+        id: t.id || null, name: t.name, designation: t.designation || "",
+        mobile: t.mobile || "", joining_date: t.joining_date || null,
+        monthly_salary: t.monthly_salary || 0, is_active: !!t.is_active,
+        sort_order: t.sort_order || 0,
+      }, extra || {});
+      const renderTeachers = () => {
+        listEl.innerHTML = teachers.length ? teachers.map((t, i) => `
+          <div class="switch-row">
+            <span style="display:flex;gap:10px;align-items:center">
+              ${teacherAva(t, "sajan-ava")}
+              <span><strong class="name-font">${esc(t.name)}</strong>
+              ${t.designation ? `<br><span class="muted">${esc(t.designation)}</span>` : ""}
+              ${t.is_active ? "" : ` <span class="badge off">বন্ধ</span>`}</span>
+            </span>
+            <span style="white-space:nowrap">
+              <button class="btn plain small" data-teach-up="${t.id}" ${i === 0 ? "disabled" : ""}>↑</button>
+              <button class="btn plain small" data-teach-down="${t.id}" ${i === teachers.length - 1 ? "disabled" : ""}>↓</button>
+              <button class="btn plain small" data-teach-edit="${t.id}">সম্পাদনা</button>
+              <button class="btn danger small" data-teach-del="${t.id}">মুছুন</button>
+            </span>
+          </div>`).join("")
+          : `<p class="muted">এখনো কোনো শিক্ষক যোগ হয়নি।</p>`;
+        listEl.querySelectorAll("[data-teach-edit]").forEach((btn) => btn.onclick = () => {
+          const t = teachers.find((x) => x.id === btn.dataset.teachEdit);
+          form.querySelector("[name=id]").value = t.id;
+          fld(form, "name").value = t.name;
+          fld(form, "designation").value = t.designation || "";
+          fld(form, "is_active").checked = !!t.is_active;
+          delete imgState.teacher_photo;
+          const img = document.getElementById("sajan-img-teacher_photo");
+          const rmBtn = document.querySelector('[data-sajan-img-remove="teacher_photo"]');
+          if (t.photo_data) { img.src = t.photo_data; img.style.display = "";
+            if (rmBtn) rmBtn.style.display = ""; }
+          else { img.removeAttribute("src"); img.style.display = "none"; }
+          document.getElementById("sajan-teacher-submit").textContent = "হালনাগাদ করুন";
+          document.getElementById("sajan-teacher-cancel").style.display = "";
+          form.scrollIntoView({ behavior: "smooth" });
+        });
+        listEl.querySelectorAll("[data-teach-del]").forEach((btn) => btn.onclick = async () => {
+          const t = teachers.find((x) => x.id === btn.dataset.teachDel);
+          if (!confirm(`"${t.name}"-কে মুছে ফেলবেন? তার সব বেতন রেকর্ডও মুছে যাবে।`)) return;
+          try {
+            await API.rpc("admin_delete_teacher", { p_token: tok, p_id: t.id });
+            teachers = teachers.filter((x) => x.id !== t.id);
+            renderTeachers(); await loadSite();
+          } catch (e) { msgEl.innerHTML = alertBox("error", e.message); }
+        });
+        const move = async (idx, dir) => {
+          const j = idx + dir;
+          if (j < 0 || j >= teachers.length) return;
+          const next = teachers.slice();
+          [next[idx], next[j]] = [next[j], next[idx]];
+          try {
+            for (let i = 0; i < next.length; i++) {
+              await API.rpc("admin_save_teacher",
+                { p_token: tok, p: teacherPayload(next[i], { sort_order: (i + 1) * 10 }) });
+              next[i] = Object.assign({}, next[i], { sort_order: (i + 1) * 10 });
+            }
+            teachers = next; renderTeachers(); await loadSite();
+          } catch (e) { msgEl.innerHTML = alertBox("error", e.message); }
+        };
+        listEl.querySelectorAll("[data-teach-up]").forEach((btn) => btn.onclick = () =>
+          move(teachers.findIndex((x) => x.id === btn.dataset.teachUp), -1));
+        listEl.querySelectorAll("[data-teach-down]").forEach((btn) => btn.onclick = () =>
+          move(teachers.findIndex((x) => x.id === btn.dataset.teachDown), 1));
+      };
+      const resetTeacherForm = () => {
+        form.reset();
+        form.querySelector("[name=id]").value = "";
+        fld(form, "is_active").checked = true;
+        delete imgState.teacher_photo;
+        const img = document.getElementById("sajan-img-teacher_photo");
+        img.removeAttribute("src"); img.style.display = "none";
+        document.getElementById("sajan-teacher-submit").textContent = "শিক্ষক যোগ করুন";
+        document.getElementById("sajan-teacher-cancel").style.display = "none";
+      };
+      document.getElementById("sajan-teacher-cancel").onclick = resetTeacherForm;
+      form.onsubmit = async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(form);
+        const btn = document.getElementById("sajan-teacher-submit");
+        const existing = teachers.find((x) => x.id === fd.get("id")) || {};
+        const p = teacherPayload(Object.assign({}, existing, {
+          name: fd.get("name"), designation: fd.get("designation"),
+          is_active: fld(form, "is_active").checked,
+        }));
+        if ("teacher_photo" in imgState) p.photo_data = imgState.teacher_photo || null;
+        btn.disabled = true; btn.textContent = "সংরক্ষণ হচ্ছে…";
+        try {
+          await API.rpc("admin_save_teacher", { p_token: tok, p });
+          teachers = await API.rpc("admin_list_teachers", { p_token: tok });
+          msgEl.innerHTML = alertBox("ok", "শিক্ষকের তথ্য সংরক্ষণ হয়েছে।");
+          resetTeacherForm(); renderTeachers(); await loadSite();
+        } catch (e) { msgEl.innerHTML = alertBox("error", e.message); }
+        finally { btn.disabled = false; }
+      };
+      renderTeachers();
+    }
+
+    // ----- জামাত / শ্রেণি -----
+    const classListEl = document.getElementById("sajan-class-list");
+    const renderClasses = () => {
+      classListEl.innerHTML = classes.length
+        ? `<p>${classes.map((c) =>
+            `<span class="class-chip">${esc(c.name)}${c.section ? " (" + esc(c.section) + ")" : ""}</span>`).join(" ")}</p>`
+        : `<p class="muted">এখনো কোনো ${classLabel} বানানো হয়নি।</p>`;
+    };
+    renderClasses();
+    document.getElementById("sajan-class-form").onsubmit = async (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(ev.target);
+      const msgEl = document.getElementById("sajan-msg-departments");
+      const btn = ev.target.querySelector("button[type=submit]");
+      btn.disabled = true; btn.textContent = "যোগ হচ্ছে…";
+      try {
+        await API.rpc("admin_save_class",
+          { p_token: tok, p: { name: fd.get("name"), section: fd.get("section") } });
+        classes = await API.rpc("admin_list_classes", { p_token: tok });
+        msgEl.innerHTML = alertBox("ok", `${classLabel} যোগ হয়েছে।`);
+        ev.target.reset(); renderClasses(); await loadSite();
+      } catch (e) { msgEl.innerHTML = alertBox("error", e.message); }
+      finally { btn.disabled = false; btn.textContent = `${classLabel} যোগ করুন`; }
+    };
+
+    // ----- নোটিশ -----
+    if (moduleOn("notices")) {
+      const listEl = document.getElementById("sajan-notice-list");
+      const msgEl = document.getElementById("sajan-msg-notices");
+      const renderNotices = () => {
+        listEl.innerHTML = notices.length ? notices.slice(0, 5).map((n) => `
+          <div class="notice-item">
+            <h3>${esc(n.title)}</h3>
+            <div class="muted">${bnDate(n.notice_date)} · ${n.is_public ? "ওয়েবসাইটে আছে" : "শুধু অভিভাবকদের জন্য"}</div>
+            <div class="btn-row" style="margin-top:6px">
+              <button class="btn danger small" data-notice-del="${n.id}">মুছুন</button>
+            </div>
+          </div>`).join("")
+          : `<p class="muted">এখনো কোনো নোটিশ দেওয়া হয়নি।</p>`;
+        listEl.querySelectorAll("[data-notice-del]").forEach((btn) => btn.onclick = async () => {
+          if (!confirm("নোটিশটা মুছে ফেলবেন?")) return;
+          try {
+            await API.rpc("admin_delete_notice", { p_token: tok, p_id: btn.dataset.noticeDel });
+            notices = notices.filter((x) => x.id !== btn.dataset.noticeDel);
+            renderNotices(); await loadSite();
+          } catch (e) { msgEl.innerHTML = alertBox("error", e.message); }
+        });
+      };
+      renderNotices();
+      document.getElementById("sajan-notice-form").onsubmit = async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target);
+        const btn = ev.target.querySelector("button[type=submit]");
+        btn.disabled = true; btn.textContent = "সংরক্ষণ হচ্ছে…";
+        try {
+          await API.rpc("admin_save_notice", { p_token: tok, p: {
+            id: null, title: fd.get("title"), body: fd.get("body"),
+            notice_date: fd.get("notice_date") || null,
+            is_public: ev.target.querySelector("[name=is_public]").checked } });
+          notices = await API.rpc("admin_list_notices", { p_token: tok });
+          msgEl.innerHTML = alertBox("ok", "নোটিশ সংরক্ষণ হয়েছে।");
+          ev.target.reset();
+          ev.target.querySelector("[name=notice_date]").value = todayStr();
+          ev.target.querySelector("[name=is_public]").checked = true;
+          renderNotices(); await loadSite();
+        } catch (e) { msgEl.innerHTML = alertBox("error", e.message); }
+        finally { btn.disabled = false; btn.textContent = "নোটিশ দিন"; }
+      };
+    }
+
+    // ----- গ্যালারি -----
+    if (moduleOn("gallery")) {
+      const listEl = document.getElementById("sajan-gallery-list");
+      const msgEl = document.getElementById("sajan-msg-gallery");
+      const form = document.getElementById("sajan-gallery-form");
+      let photoData = "";
+      fld(form, "photo").onchange = async () => {
+        if (!fld(form, "photo").files[0]) return;
+        try {
+          photoData = await compressImage(fld(form, "photo").files[0], 900, 220000);
+          document.getElementById("sajan-gallery-preview").innerHTML =
+            `<img class="photo-preview" style="width:180px;height:135px;margin-top:8px" src="${photoData}" alt="">`;
+        } catch (e) { msgEl.innerHTML = alertBox("error", e.message); }
+      };
+      const renderGallery = () => {
+        listEl.innerHTML = gallery.length ? `<div class="gallery-admin-grid">
+          ${gallery.map((p, i) => `<figure>
+            <img src="${esc(p.photo_data)}" alt="">
+            <figcaption style="text-align:center"><span class="name-font">${esc(p.caption || "—")}</span>
+            <div class="btn-row" style="justify-content:center;margin-top:6px">
+              <button class="btn plain small" data-gal-up="${p.id}" ${i === 0 ? "disabled" : ""}>↑ আগে</button>
+              <button class="btn plain small" data-gal-down="${p.id}" ${i === gallery.length - 1 ? "disabled" : ""}>↓ পরে</button>
+              <button class="btn danger small" data-gal-del="${p.id}">মুছুন</button>
+            </div></figcaption></figure>`).join("")}
+          </div>` : `<p class="muted">এখনো কোনো ছবি যোগ হয়নি।</p>`;
+        listEl.querySelectorAll("[data-gal-del]").forEach((btn) => btn.onclick = async () => {
+          if (!confirm("ছবিটা মুছে ফেলবেন? ওয়েবসাইট থেকেও সরে যাবে।")) return;
+          try {
+            await API.rpc("admin_delete_gallery_photo", { p_token: tok, p_id: btn.dataset.galDel });
+            gallery = gallery.filter((x) => x.id !== btn.dataset.galDel);
+            renderGallery(); await loadSite();
+          } catch (e) { msgEl.innerHTML = alertBox("error", e.message); }
+        });
+        const move = async (idx, dir) => {
+          const j = idx + dir;
+          if (j < 0 || j >= gallery.length) return;
+          const next = gallery.slice();
+          [next[idx], next[j]] = [next[j], next[idx]];
+          try {
+            for (let i = 0; i < next.length; i++) {
+              await API.rpc("admin_save_gallery_photo", { p_token: tok,
+                p: { id: next[i].id, caption: next[i].caption, sort_order: (i + 1) * 10 } });
+              next[i] = Object.assign({}, next[i], { sort_order: (i + 1) * 10 });
+            }
+            gallery = next; renderGallery(); await loadSite();
+          } catch (e) { msgEl.innerHTML = alertBox("error", e.message); }
+        };
+        listEl.querySelectorAll("[data-gal-up]").forEach((btn) => btn.onclick = () =>
+          move(gallery.findIndex((x) => x.id === btn.dataset.galUp), -1));
+        listEl.querySelectorAll("[data-gal-down]").forEach((btn) => btn.onclick = () =>
+          move(gallery.findIndex((x) => x.id === btn.dataset.galDown), 1));
+      };
+      renderGallery();
+      form.onsubmit = async (ev) => {
+        ev.preventDefault();
+        if (!photoData) { msgEl.innerHTML = alertBox("error", "আগে ছবি বেছে নিন।"); return; }
+        const btn = form.querySelector("button[type=submit]");
+        btn.disabled = true; btn.textContent = "যোগ হচ্ছে…";
+        try {
+          await API.rpc("admin_save_gallery_photo", { p_token: tok,
+            p: { photo_data: photoData, caption: new FormData(form).get("caption") || "" } });
+          gallery = await API.rpc("admin_list_gallery", { p_token: tok });
+          msgEl.innerHTML = alertBox("ok", "ছবি যোগ হয়েছে।");
+          photoData = ""; form.reset();
+          document.getElementById("sajan-gallery-preview").innerHTML = "";
+          renderGallery(); await loadSite();
+        } catch (e) { msgEl.innerHTML = alertBox("error", e.message); }
+        finally { btn.disabled = false; btn.textContent = "ছবি যোগ করুন"; }
+      };
+    }
+  }
+
   // ---------- ধাপ ৫: সাহায্যকারী ----------
   function roleBlock(active, roles, msg) {
     if (roles.includes(store.admin.role)) return false;
@@ -6632,7 +7237,7 @@
   async function route() {
     const h = location.hash || "#/";
     if (site === null && API.configured()) await loadSite();
-    if (h === "#/" || h === "") pageHome();
+    if (h === "#/" || h === "") { pageHome(); applySectionVisibility(); }
     else if (h === "#/about") pageAbout();
     else if (h === "#/departments") pageDepartments();
     else if (h === "#/admission") pageAdmission();
@@ -6668,7 +7273,8 @@
     else if (h === "#/admin/sms") pageAdminSms();
     else if (h === "#/admin/subscription") pageAdminSubscription();
     else if (h === "#/admin/settings") pageAdminSettings();
-    else pageHome();
+    else if (h === "#/admin/sajan") pageAdminSajan();
+    else { pageHome(); applySectionVisibility(); }
   }
   window.addEventListener("hashchange", route);
   route();
