@@ -100,7 +100,12 @@
     for (let i = 0; i < waqts.length; i++) {
       if (curH >= waqts[i][1]) { cur = waqts[i]; next = waqts[(i + 1) % waqts.length]; }
     }
-    return { rise: fmt(rise), set: fmt(set), cur: cur[0] + " " + fmt(cur[1]), next: next[0] + " " + fmt(next[1]) };
+    const fmtShort = (h) => { let hh = Math.floor(h), mm = Math.round((h - hh) * 60);
+      if (mm === 60) { hh++; mm = 0; }
+      const h12 = hh % 12 === 0 ? 12 : hh % 12;
+      return bnDigits(h12) + ":" + bnDigits(String(mm).padStart(2, "0")); };
+    return { rise: fmt(rise), set: fmt(set), cur: cur[0] + " " + fmt(cur[1]), next: next[0] + " " + fmt(next[1]),
+      waqts: waqts.map(([n, h]) => [n === "ইশা" ? "এশা" : n, fmtShort(h)]) };
   }
   // নামাজ ও তারিখ: হেডারে ছোট কার্ড (আগে হিরোর নিচে বড় সারি ছিল, রাসেল ভাইয়ের কথায় সরানো)
   function prayerHead() {
@@ -217,6 +222,67 @@
       return `<div class="marquee-half" ${hidden ? 'aria-hidden="true"' : ""}>${items}</div>`;
     };
     const deps = (s.departments || "").split("\n").map((x) => x.trim()).filter(Boolean);
+    if (siteTemplate() === "madrasa-5") {
+      // রহমানিয়া প্রিভিউর হুবহু কাঠামো: ক্রিম স্টিকি হেডার, জলপাই নামাজ-স্ট্রিপ,
+      // সাদা টিকার, ৩ কলামের ফুটার। লিংকগুলো সিস্টেমের আসল পেজেই যায়।
+      const t = sunTimes();
+      const dateTxt = new Date().toLocaleDateString("bn-BD",
+        { weekday: "long", day: "numeric", month: "long", year: "numeric" })
+        + (hijriText() ? " · " + hijriText() : "");
+      const activeM = /href="([^"]+)" class="active"/.exec(nav || "");
+      const active = activeM ? activeM[1] : "";
+      const navLinks = [["#/notices", "নোটিশ"], ["#/about", "শিক্ষকবৃন্দ"],
+        ["#/departments", "বিভাগ"], ["#/gallery", "গ্যালারি"],
+        ["#/donate", "দান"], ["#/contact", "যোগাযোগ"]]
+        .filter(([h]) => (h !== "#/gallery" || moduleOn("gallery"))
+          && (h !== "#/notices" || moduleOn("notices")));
+      const tickItems = notices.length ? notices.map((n) => n.title)
+        : [s.slogan || "আসসালামু আলাইকুম ওয়া রাহমাতুল্লাহ"];
+      const tickHalf = tickItems.map((x) => `<span>${esc(x)}</span>`).join("");
+      const bookSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6c-2-1.5-4.5-2-8-2v14c3.5 0 6 .5 8 2 2-1.5 4.5-2 8-2V4c-3.5 0-6 .5-8 2z"/><path d="M12 6v14"/></svg>`;
+      app.innerHTML = `
+      <header class="tpl5-head"><div class="tpl5-hd">
+        <a class="tpl5-logo" href="#/" aria-label="হোম">${s.logo_data
+          ? `<img src="${esc(s.logo_data)}" alt="">` : bookSvg}</a>
+        <a class="tpl5-brand" href="#/"><b>${esc(s.name || "মাদ্রাসা")}</b>
+          ${s.slogan ? `<span>${esc(s.slogan)}</span>` : ""}</a>
+        <nav class="tpl5-nav" id="nav-links">${navLinks.map(([h, tx]) =>
+          `<a href="${h}" class="${h === active ? "active" : ""}">${tx}</a>`).join("")}</nav>
+        <a class="tpl5-btn" href="#/guardian-login">অ্যাকাউন্ট</a>
+        <a class="tpl5-btn tpl5-btn-solid" href="#/admission">অনলাইন ভর্তি</a>
+        <button class="tpl5-burger" id="nav-burger" type="button" aria-label="মেনু" aria-expanded="false" aria-controls="nav-links"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+      </div></header>
+      <div class="tpl5-prayer" title="ঢাকার আনুমানিক সময়; স্থানীয় মসজিদের সময়ই চূড়ান্ত"><div class="tpl5-prayer-in">
+        <span>${esc(dateTxt)}</span>
+        ${t.waqts.map(([n, tm]) => `<span>${n} <b>${tm}</b></span>`).join("")}
+      </div></div>
+      <div class="tpl5-ticker"><div class="tpl5-ticker-in">${tickHalf}${tickHalf}</div></div>
+      <main class="tpl5-main">${mainHtml}</main>
+      <footer class="tpl5-foot">
+        <div class="tpl5-ft">
+          <div><h3>${esc(s.name || "")}</h3>
+            <p>${esc(cleanText(s.about) || s.slogan || "").slice(0, 180)}</p></div>
+          <div><h3>দ্রুত লিংক</h3>
+            <a href="#/notices">নোটিশ বোর্ড</a><a href="#/departments">বিভাগ ও জামাত</a>
+            <a href="#/donate">দান করুন</a><a href="#/contact">যোগাযোগ</a></div>
+          <div><h3>যোগাযোগ</h3>
+            ${s.address ? `<p>${esc(cleanText(s.address))}</p>` : ""}
+            ${s.phone ? `<p>ফোন: <a href="tel:${esc(String(s.phone).replace(/[^0-9+]/g, ""))}">${esc(s.phone)}</a></p>` : ""}
+            ${s.email ? `<p>ইমেইল: <a href="mailto:${esc(s.email)}">${esc(s.email)}</a></p>` : ""}
+          </div>
+        </div>
+        <div class="tpl5-copy">© ${bnDigits(new Date().getFullYear())} ${esc(s.name || "")} · সর্বস্বত্ব সংরক্ষিত</div>
+      </footer>
+      <button class="to-top" id="to-top" type="button" aria-label="উপরে যান" title="উপরে যান">↑</button>`;
+      window.scrollTo(0, 0);
+      document.getElementById("to-top").onclick = () => window.scrollTo({ top: 0, behavior: "smooth" });
+      const burger5 = document.getElementById("nav-burger");
+      if (burger5) burger5.onclick = () => {
+        const open = document.getElementById("nav-links").classList.toggle("open");
+        burger5.setAttribute("aria-expanded", open ? "true" : "false");
+      };
+      return;
+    }
     app.innerHTML = `
       <div class="topbar"><div class="marquee"><div class="marquee-track">${marqueeHalf(false)}${marqueeHalf(true)}</div></div></div>
       <header class="site-head"><div class="wrap head-in">
@@ -906,80 +972,172 @@
       </div></section>
       ${tplContactRows(s, "tpl4")}`, publicNav("#/"));
   }
-  // ---------- টেমপ্লেট ৫: রহমানিয়া ধাঁচ (ক্রিম-জলপাই সরু কলাম) ----------
+  // ---------- টেমপ্লেট ৫: রহমানিয়া ধাঁচ ----------
+  // জামিয়া রহমানিয়া প্রিভিউর হুবহু কাঠামো/ক্রম/রঙ (same to same);
+  // শুধু আসল ডেটা বসে, যে অংশের ডেটা নেই সেটা দেখানো হয় না।
   function pageHomeTpl5() {
     const d = tplHomeData(), s = d.s;
+    const ic = (path) => `<svg class="tpl5-ic" viewBox="0 0 24 24" aria-hidden="true">${path}</svg>`;
+    const secHead = (title, sub) => `<div class="tpl5-sec-h"><h2>${title}</h2>${sub ? `<p>${sub}</p>` : ""}</div>`;
     const noticeRow = (n) => {
       const dt = new Date(n.notice_date || n.created_at || Date.now());
-      return `<article class="tpl5-notice">
-        <div class="tpl5-date"><strong>${bnDigits(dt.getDate())}</strong><span>${esc(MONTH_BN[dt.getMonth()] || "")}</span></div>
+      return `<div class="tpl5-notice">
+        <div class="tpl5-ndate"><b>${bnDigits(String(dt.getDate()).padStart(2, "0"))}</b><span>${esc(MONTH_BN[dt.getMonth()] || "")}</span></div>
         <div><h3>${esc(n.title)}</h3>
-        ${n.body ? `<p>${esc(cleanText(n.body)).slice(0, 150)}</p>` : ""}
-        <span class="tpl5-cat">${esc(noticeCategory(n))}</span></div></article>`;
+        ${n.body ? `<p>${esc(cleanText(n.body)).slice(0, 150)}</p>` : ""}</div>
+        <a class="tpl5-pdf" href="#/notices">PDF</a></div>`;
     };
+    const principal = d.teachers.find((t) =>
+      /মুহতামিম|প্রধান|অধ্যক্ষ|head/i.test(String(t.designation || ""))) || null;
+    const principalMsg = cleanText(s.principal_message || "");
+    const phone = s.phone ? String(s.phone).replace(/[^0-9+]/g, "") : "";
+    const email = s.email && !/^demo@/i.test(s.email) ? s.email : "";
+    const feats = [
+      [`<path d="M12 6c-2-1.5-4.5-2-8-2v14c3.5 0 6 .5 8 2 2-1.5 4.5-2 8-2V4c-3.5 0-6 .5-8 2z"/><path d="M12 6v14"/>`,
+        "দ্বীনি শিক্ষা", "নূরানী, নাজেরা, হিফজ ও কিতাব বিভাগে অভিজ্ঞ ওস্তাদদের তত্ত্বাবধান।"],
+      [`<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4H6.5A2.5 2.5 0 0 0 4 6.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>`,
+        "আধুনিক বিষয়", "বাংলা, ইংরেজি, গণিত ও কম্পিউটার শিক্ষা প্রতিটি জামাতে।"],
+      [`<path d="M3 21h18M5 21V8l7-5 7 5v13"/><path d="M9 21v-6h6v6"/>`,
+        "আবাসিক ব্যবস্থা", "ছাত্রদের জন্য নিরাপদ আবাসন, মানসম্মত খাবার ও নিয়মিত তদারকি।"],
+    ];
     shell(`
       ${tplAlerts()}
-      <section class="tpl5-hero"><div class="wrap tpl5-hero-in">
-        <div class="tpl5-hero-text">
-          <p class="tpl5-bismillah">بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ</p>
-          <h1>${esc(s.slogan || "কুরআনের আলোয় সুন্দর জীবন গড়ি")}</h1>
-          <p>${esc(cleanText(s.about) || "কুরআন-সুন্নাহর আলোকে দ্বীনি শিক্ষার পাশাপাশি সুন্দর চরিত্র গঠনই আমাদের অঙ্গীকার।").slice(0, 220)}</p>
-          <div class="tpl5-btns">
-            <a class="btn tpl5-btn-clay" href="#/admission">ভর্তি আবেদন করুন</a>
-            <a class="btn tpl5-btn-ghost" href="#/about">আমাদের সম্পর্কে</a>
+      <div class="tpl5-wrap">
+      <div class="tpl5-hero">
+        <div class="tpl5-hero-grid">
+          <div>
+            <p class="tpl5-bis">বিসমিল্লাহির রাহমানির রাহিম</p>
+            <h1>${esc(s.slogan || "কুরআনের আলোয় গড়ি সুন্দর জীবন")}</h1>
+            <p>${esc(cleanText(s.about) || "নূরানী থেকে দাওরায়ে হাদীস পর্যন্ত দ্বীনি শিক্ষার পাশাপাশি বাংলা, ইংরেজি ও গণিতের যত্নশীল পাঠদান। আবাসিক ও অনাবাসিক দুই ব্যবস্থাই আছে।").slice(0, 220)}</p>
+            <div class="tpl5-hero-btns">
+              <a class="tpl5-btn tpl5-btn-solid" href="#/admission">ভর্তি আবেদন করুন</a>
+              <a class="tpl5-btn" href="#/about">আমাদের সম্পর্কে</a>
+            </div>
+          </div>
+          <div class="tpl5-hero-img"><img src="${esc(d.photos[0].src)}" alt="${esc(d.photos[0].caption || s.name || "")}"></div>
+        </div>
+        ${d.stats.length ? `<div class="tpl5-stats">${d.stats.map(([n, l]) =>
+          `<div class="tpl5-stat"><b>${bnDigits(n)}</b><span>${l}</span></div>`).join("")}</div>` : ""}
+      </div>
+
+      ${moduleOn("notices") && d.notices.length ? `<section class="tpl5-sec">
+        ${secHead("নোটিশ বোর্ড")}
+        ${d.notices.slice(0, 4).map(noticeRow).join("")}
+      </section>` : ""}
+
+      ${(principal && principalMsg) ? `<section class="tpl5-sec">
+        ${secHead("মুহতামিমের বার্তা")}
+        <div class="tpl5-principal">
+          <img src="${esc((d.photos[1] || d.photos[0]).src)}" alt="${esc(s.name || "মাদ্রাসা ভবন")}" loading="lazy">
+          <div>
+            <blockquote>${esc(principalMsg)}</blockquote>
+            <div class="tpl5-who"><b>${esc(principal.name)}</b>
+            <span>${esc(principal.designation || "মুহতামিম")}${s.name ? ", " + esc(s.name) : ""}</span></div>
           </div>
         </div>
-        <div class="tpl5-hero-photo"><img src="${esc(d.photos[0].src)}" alt="${esc(d.photos[0].caption || s.name || "")}">
-          ${d.photos[0].caption ? `<span>${esc(d.photos[0].caption)}</span>` : ""}</div>
-      </div></section>
-      ${d.stats.length ? `<section class="tpl5-statsbar"><div class="wrap tpl5-stats">
-        ${d.stats.map(([n, l]) => `<div><strong>${bnDigits(n)}</strong><span>${l}</span></div>`).join("")}
-      </div></section>` : ""}
-      ${moduleOn("notices") && d.notices.length ? `<section class="tpl5-sec"><div class="wrap">
-        <div class="tpl5-sec-head"><h2>নোটিশ বোর্ড</h2><a href="#/notices">সব নোটিশ →</a></div>
-        <div class="tpl5-notices">${d.notices.slice(0, 4).map(noticeRow).join("")}</div>
-      </div></section>` : ""}
-      <section class="tpl5-sec tpl5-band"><div class="wrap tpl5-about">
-        <img src="/img/building.webp" alt="মাদ্রাসা ভবন" loading="lazy">
-        <div><div class="tpl5-sec-head"><h2>${esc(s.name || "আমাদের সম্পর্কে")}</h2></div>
-        <p>${esc(cleanText(s.about) || "আমাদের মাদ্রাসায় আপনাকে স্বাগতম।")}</p>
-        <a class="btn tpl5-btn-olive" href="#/about">আরও পড়ুন</a></div>
-      </div></section>
-      <section class="tpl5-sec"><div class="wrap">
-        <div class="tpl5-sec-head"><h2>বিভাগ ও জামাত</h2><a href="#/departments">বিস্তারিত →</a></div>
-        <div class="tpl5-list">${d.depList.map((x) => {
-          const own = d.ownClasses(x);
-          return `<div class="tpl5-row"><span class="tpl5-row-ic">${ICON.book}</span>
-            <div><h3>${esc(x)}</h3><p>${esc(d.depText(x))}</p>
-            ${own.length ? `<div class="class-chips">${own.map((c) =>
-              `<span class="class-chip">${esc(c.name)}${c.section ? " (" + esc(c.section) + ")" : ""}</span>`).join("")}</div>` : ""}
-            </div></div>`; }).join("")}</div>
-      </div></section>
-      ${d.teachers.length ? `<section class="tpl5-sec tpl5-band"><div class="wrap">
-        <div class="tpl5-sec-head"><h2>শিক্ষকবৃন্দ</h2></div>
+      </section>` : ""}
+
+      ${d.teachers.length ? `<section class="tpl5-sec">
+        ${secHead("শিক্ষকবৃন্দ")}
         <div class="tpl5-teachers">${d.teachers.slice(0, 8).map((t) => `
           <div class="tpl5-teacher"><span class="tpl5-ava" aria-hidden="true">${esc(String(t.name).trim().charAt(0))}</span>
-          <div><h3>${esc(t.name)}</h3>${t.designation ? `<p>${esc(t.designation)}</p>` : ""}</div></div>`).join("")}</div>
-      </div></section>` : ""}
-      ${moduleOn("gallery") && d.photos.length > 1 ? `<section class="tpl5-sec"><div class="wrap">
-        <div class="tpl5-sec-head"><h2>ছবির গ্যালারি</h2><a href="#/gallery">সব ছবি →</a></div>
-        <div class="tpl5-gallery">${d.photos.map((p) => `
-          <figure><img src="${esc(p.src)}" alt="${esc(p.caption || "")}" loading="lazy">
-          ${p.caption ? `<figcaption>${esc(p.caption)}</figcaption>` : ""}</figure>`).join("")}</div>
-      </div></section>` : ""}
-      <section class="tpl5-sec tpl5-band"><div class="wrap">
-        <div class="tpl5-sec-head"><h2>দান করুন</h2><a href="#/donate">দানের পেজ →</a></div>
-        <div class="tpl5-funds">
-          <div><h3>যাকাত</h3><p>যাকাতের অর্থ শরিয়তসম্মত খাতে আলাদা হিসাব রেখে ব্যয় করা হয়।</p></div>
-          <div><h3>সদকা / লিল্লাহ</h3><p>সদকা ও লিল্লাহর অর্থ অসহায় ছাত্র ও দ্বীনি কাজে ব্যয় হয়।</p></div>
-          <div class="tpl5-bkash"><h3>বিকাশে পাঠান</h3><p>${tplDonateText(s)}</p></div>
+          <div><h3>${esc(t.name)}</h3>${t.designation ? `<p>${esc(t.designation)}</p>` : ""}</div></div>`).join("")}
         </div>
-      </div></section>
-      <section class="tpl5-cta"><div class="wrap tpl5-cta-in">
-        <div><h2>ভর্তি চলছে</h2><p>${esc(cleanText(s.admission_info) || "অনলাইনে ভর্তি আবেদন করুন, অফিস থেকে যোগাযোগ করা হবে।").slice(0, 160)}</p></div>
-        <a class="btn tpl5-btn-clay" href="#/admission">ভর্তি আবেদন করুন</a>
-      </div></section>
-      ${tplContactRows(s, "tpl5")}`, publicNav("#/"));
+      </section>` : ""}
+
+      <section class="tpl5-sec">
+        ${secHead("আমাদের সম্পর্কে", s.about ? esc(cleanText(s.about)).slice(0, 160) : "")}
+        <div class="tpl5-feats">${feats.map(([path, h, tx]) => `
+          <div class="tpl5-feat">${ic(path)}<h3>${h}</h3><p>${tx}</p></div>`).join("")}
+        </div>
+      </section>
+
+      <section class="tpl5-sec">
+        ${secHead("বিভাগ ও জামাত")}
+        <div class="tpl5-divs">${d.depList.map((x) => {
+          const own = d.ownClasses(x);
+          return `<div class="tpl5-div"><h3>${esc(x)}</h3>
+            <span class="tpl5-age">${own.length ? own.map((c) =>
+              esc(c.name) + (c.section ? " (" + esc(c.section) + ")" : "")).join(", ") : ""}</span>
+            <p>${esc(d.depText(x))}</p></div>`; }).join("")}
+        </div>
+      </section>
+
+      ${moduleOn("gallery") && d.photos.length > 1 ? `<section class="tpl5-sec">
+        ${secHead("ছবির গ্যালারি")}
+        <div class="tpl5-gal">${d.photos.map((ph) => `
+          <figure><img src="${esc(ph.src)}" alt="${esc(ph.caption || "")}" loading="lazy">
+          ${ph.caption ? `<figcaption>${esc(ph.caption)}</figcaption>` : ""}</figure>`).join("")}
+        </div>
+      </section>` : ""}
+
+      <section class="tpl5-sec">
+        ${secHead("দান করুন", "আপনার যাকাত ও সদকা গরিব ছাত্রদের পড়াশোনায় ব্যয় হয়।")}
+        <div class="tpl5-donate">
+          <button type="button" class="tpl5-dopt sel" data-fund="যাকাত"><h3>যাকাত</h3>
+            <p>যাকাতের অর্থ আলাদা হিসাবে রেখে শুধু হকদার ছাত্রদের দেওয়া হয়।</p></button>
+          <button type="button" class="tpl5-dopt" data-fund="সদকা / লিল্লাহ"><h3>সদকা / লিল্লাহ</h3>
+            <p>মাদ্রাসার উন্নয়ন, খাবার ও সাধারণ খাতে ব্যয় হয়।</p></button>
+          <div class="tpl5-bkash">
+            <span id="tpl5-fund-name">যাকাতের জন্য বিকাশ (পার্সোনাল)</span>
+            ${s.bkash_number ? `<span class="tpl5-num">${esc(bnDigits(s.bkash_number))}</span>
+            <button type="button" class="tpl5-btn tpl5-copy" id="tpl5-copy">নম্বর কপি করুন</button>
+            <p>টাকা পাঠিয়ে অফিসে ফোন করে রসিদ সংগ্রহ করুন।</p>`
+            : `<p>দান পাঠানোর নম্বর জানতে <a href="#/contact">যোগাযোগ করুন</a>।</p>`}
+          </div>
+        </div>
+      </section>
+
+      ${(s.address || phone || email) ? `<section class="tpl5-sec">
+        ${secHead("যোগাযোগ")}
+        <div class="tpl5-contact">
+          <div class="tpl5-cinfo">
+            ${s.address ? `<p>${ic(`<path d="M12 21s-7-5.5-7-11a7 7 0 0 1 14 0c0 5.5-7 11-7 11z"/><circle cx="12" cy="10" r="3"/>`)}<span><b>ঠিকানা</b><br>${esc(cleanText(s.address))}</span></p>` : ""}
+            ${phone ? `<p>${ic(`<path d="M22 16.9v3a2 2 0 0 1-2.2 2A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.13.96.36 1.9.7 2.8a2 2 0 0 1-.45 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.25a2 2 0 0 1 2.1-.45c.9.34 1.84.57 2.8.7A2 2 0 0 1 22 16.9z"/>`)}<span><b>ফোন</b><br><a href="tel:${esc(phone)}">${esc(s.phone)}</a></span></p>` : ""}
+            ${email ? `<p>${ic(`<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/>`)}<span><b>ইমেইল</b><br><a href="mailto:${esc(email)}">${esc(email)}</a></span></p>` : ""}
+            <p>${ic(`<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>`)}<span><b>অফিস সময়</b><br>${esc(s.office_hours || "শনি–বৃহস্পতি, সকাল ৯টা – বিকাল ৪টা")}</span></p>
+          </div>
+          ${phone ? `<form class="tpl5-form" id="tpl5-contact-form">
+            <div class="tpl5-frow">
+              <label>আপনার নাম<input required name="name" placeholder="নাম লিখুন" autocomplete="name"></label>
+              <label>মোবাইল নম্বর<input required name="phone" inputmode="numeric" placeholder="01XXXXXXXXX" autocomplete="tel"></label>
+            </div>
+            <label>বার্তা<textarea required name="message" rows="4" placeholder="আপনার বার্তা লিখুন"></textarea></label>
+            <div class="tpl5-msg" id="tpl5-contact-msg"></div>
+            <button class="tpl5-btn tpl5-btn-olive" type="submit">বার্তা পাঠান</button>
+          </form>` : ""}
+        </div>
+      </section>` : ""}
+      </div>`, publicNav("#/"));
+    // দান: তহবিল বাছাই + নম্বর কপি (প্রিভিউর মতো)
+    document.querySelectorAll(".tpl5-dopt").forEach((b) => b.onclick = () => {
+      document.querySelectorAll(".tpl5-dopt").forEach((x) => x.classList.remove("sel"));
+      b.classList.add("sel");
+      const fn = document.getElementById("tpl5-fund-name");
+      if (fn) fn.textContent = b.dataset.fund + "-এর জন্য বিকাশ (পার্সোনাল)";
+    });
+    const copyBtn = document.getElementById("tpl5-copy");
+    if (copyBtn) copyBtn.onclick = async () => {
+      try { await navigator.clipboard.writeText(String(s.bkash_number || "").replace(/[^0-9+]/g, ""));
+        copyBtn.textContent = "কপি হয়েছে"; }
+      catch (_) { copyBtn.textContent = bnDigits(s.bkash_number || ""); }
+      setTimeout(() => copyBtn.textContent = "নম্বর কপি করুন", 2200);
+    };
+    const cform = document.getElementById("tpl5-contact-form");
+    if (cform) cform.onsubmit = (e) => {
+      e.preventDefault();
+      const f = new FormData(cform);
+      const msg = document.getElementById("tpl5-contact-msg");
+      if (!/^01[0-9]{9}$/.test(String(f.get("phone") || "").replace(/[\s-]/g, ""))) {
+        msg.textContent = "সঠিক ১১ সংখ্যার মোবাইল নম্বর দিন।"; msg.classList.add("show"); return;
+      }
+      const wa = phone.startsWith("+") ? phone.slice(1)
+        : phone.startsWith("0") ? "880" + phone.slice(1) : phone;
+      const text = `আসসালামু আলাইকুম। আমি ${f.get("name")} (মোবাইল: ${f.get("phone")})।\n${f.get("message")}`;
+      msg.textContent = "WhatsApp খুলছে — সেখানে পাঠান বাটন চাপলেই বার্তা পৌঁছে যাবে।";
+      msg.classList.add("show");
+      window.open("https://wa.me/" + wa + "?text=" + encodeURIComponent(text), "_blank", "noopener");
+    };
   }
   // ---------- স্কুল টেমপ্লেট ২–৫: হোমপেজ ----------
   // সাজ স্কুল প্রিভিউগুলোর মতো, তথ্য আসল ডেটা থেকে। ছবি শুধু আসল
