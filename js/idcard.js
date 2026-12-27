@@ -317,7 +317,7 @@
   function print(student, settings, templateKey) {
     const w = window.open("", "_blank");
     if (!w) { alert("ছাপার জানালা খুলছে না। ব্রাউজারে পপ-আপ অনুমতি দিন।"); return; }
-    const base = location.href.split("#")[0].replace(/[^/]*$/, "");
+    const base = location.origin + "/";
     const key = KEYS.includes(templateKey) ? templateKey : "green-wave";
     const s = settings || {}, st = student || {};
     const page = (side) =>

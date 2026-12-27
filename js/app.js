@@ -392,16 +392,16 @@
   ];
   // সাইটের নিজস্ব ছবি (img/ ফোল্ডার) — গ্যালারিতে আসল ছবি থাকলে সেগুলোও যোগ হয়
   const SITE_PHOTOS = [
-    { src: "img/building.webp", caption: "মাদ্রাসা ভবন",
+    { src: "/img/building.webp", caption: "মাদ্রাসা ভবন",
       title: "শিক্ষা ও আদর্শের সমন্বয়ে আলোকিত প্রজন্ম",
       sub: "কুরআন-সুন্নাহর আলোকে দ্বীনি শিক্ষার পাশাপাশি সুন্দর চরিত্র গঠনই আমাদের অঙ্গীকার।" },
-    { src: "img/classroom.webp", caption: "ক্লাসরুম",
+    { src: "/img/classroom.webp", caption: "ক্লাসরুম",
       title: "যত্নে গড়ে ওঠে প্রতিটি ছাত্র",
       sub: "অভিজ্ঞ শিক্ষকমণ্ডলীর তত্ত্বাবধানে নূরানী থেকে কিতাব বিভাগ পর্যন্ত পাঠদান করা হয়।" },
-    { src: "img/library.webp", caption: "লাইব্রেরি",
+    { src: "/img/library.webp", caption: "লাইব্রেরি",
       title: "ইলমের ভান্ডার, পাঠের আনন্দ",
       sub: "সমৃদ্ধ লাইব্রেরিতে ছাত্ররা প্রতিদিন বই পড়ে জ্ঞান অর্জন করে।" },
-    { src: "img/courtyard.webp", caption: "মাদ্রাসা আঙিনা",
+    { src: "/img/courtyard.webp", caption: "মাদ্রাসা আঙিনা",
       title: "আনন্দময় পরিবেশে বেড়ে ওঠা",
       sub: "খেলাধুলা ও বন্ধুত্বের মধ্য দিয়ে সুস্থ-সুন্দর শৈশব গড়ে ওঠে আমাদের আঙিনায়।" },
   ];
@@ -581,7 +581,7 @@
         <div class="tpl2-notices">${notices.slice(0, 4).map(noticeRow).join("")}</div>
       </div></section>` : ""}
       <section class="tpl2-sec"><div class="wrap tpl2-about">
-        <div class="tpl2-about-photo"><img src="img/building.webp" alt="মাদ্রাসা ভবন" loading="lazy"></div>
+        <div class="tpl2-about-photo"><img src="/img/building.webp" alt="মাদ্রাসা ভবন" loading="lazy"></div>
         <div class="tpl2-about-text">
           <h2>${esc(s.name || "আমাদের সম্পর্কে")}</h2>
           <p>${esc(cleanText(s.about) || "আমাদের মাদ্রাসায় আপনাকে স্বাগতম।")}</p>
@@ -725,7 +725,7 @@
         <div>
           <div class="tpl3-sec-head"><h2>আমাদের সম্পর্কে</h2><a href="#/about">আরও পড়ুন →</a></div>
           <div class="tpl3-about">
-            <img src="img/building.webp" alt="মাদ্রাসা ভবন" loading="lazy">
+            <img src="/img/building.webp" alt="মাদ্রাসা ভবন" loading="lazy">
             <h3>${esc(s.name || "")}</h3>
             <p>${esc(cleanText(s.about) || "আমাদের মাদ্রাসায় আপনাকে স্বাগতম।")}</p>
           </div>
@@ -875,7 +875,7 @@
           </div>`; }).join("")}</div>
       </div></section>
       <section class="tpl4-sec"><div class="wrap tpl4-about">
-        <img src="img/building.webp" alt="মাদ্রাসা ভবন" loading="lazy">
+        <img src="/img/building.webp" alt="মাদ্রাসা ভবন" loading="lazy">
         <div><div class="tpl4-sec-head"><h2>${esc(s.name || "আমাদের সম্পর্কে")}</h2></div>
         <p>${esc(cleanText(s.about) || "আমাদের মাদ্রাসায় আপনাকে স্বাগতম।")}</p>
         <a class="btn tpl4-btn-navy" href="#/about">আরও পড়ুন</a></div>
@@ -940,7 +940,7 @@
         <div class="tpl5-notices">${d.notices.slice(0, 4).map(noticeRow).join("")}</div>
       </div></section>` : ""}
       <section class="tpl5-sec tpl5-band"><div class="wrap tpl5-about">
-        <img src="img/building.webp" alt="মাদ্রাসা ভবন" loading="lazy">
+        <img src="/img/building.webp" alt="মাদ্রাসা ভবন" loading="lazy">
         <div><div class="tpl5-sec-head"><h2>${esc(s.name || "আমাদের সম্পর্কে")}</h2></div>
         <p>${esc(cleanText(s.about) || "আমাদের মাদ্রাসায় আপনাকে স্বাগতম।")}</p>
         <a class="btn tpl5-btn-olive" href="#/about">আরও পড়ুন</a></div>
@@ -1313,7 +1313,7 @@
       </div></section>`}
       <section class="home-sec band-soft"><div class="wrap about-cols">
         ${slides.length ? `<div class="about-photo-wrap">
-          <img class="about-photo" src="${esc(school ? slides[0].src : "img/building.webp")}" alt="${esc(school ? (slides[0].caption || s.name || "") : "মাদ্রাসা ভবন")}">
+          <img class="about-photo" src="${esc(school ? slides[0].src : "/img/building.webp")}" alt="${esc(school ? (slides[0].caption || s.name || "") : "মাদ্রাসা ভবন")}">
           <div class="about-badge">${esc(s.name || "")}</div>
         </div>` : ""}
         <div class="about-text">
@@ -1696,7 +1696,7 @@
         <div class="contact-map">
           ${s.map_url ? `<iframe title="মানচিত্র" src="${esc(s.map_url)}" loading="lazy"
               referrerpolicy="no-referrer-when-downgrade"></iframe>`
-          : `<img src="img/building.webp" alt="মাদ্রাসা ভবন">
+          : `<img src="/img/building.webp" alt="মাদ্রাসা ভবন">
              <div class="contact-map-info"><h3>${esc(s.name || "")}</h3>
                <p>${esc(address)}</p>
                ${address ? `<a class="btn btn-deep" target="_blank" rel="noopener"
@@ -3902,7 +3902,7 @@
   function printDoc(title, innerHtml) {
     const w = window.open("", "_blank");
     if (!w) { alert("ছাপার জানালা খুলছে না। ব্রাউজারে পপ-আপ অনুমতি দিন।"); return; }
-    const base = location.href.split("#")[0].replace(/[^/]*$/, "");
+    const base = location.origin + "/";
     w.document.write(`<!DOCTYPE html><html lang="bn"><head><meta charset="utf-8">
       <title>${esc(title)}</title>
       <style>
@@ -6191,6 +6191,10 @@
         if (!p.name) { cmsg.innerHTML = alertBox("error", "প্রতিষ্ঠানের নাম দিন।"); return; }
         if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(p.slug)) {
           cmsg.innerHTML = alertBox("error", "slug ইংরেজি ছোট হাতের অক্ষর, সংখ্যা আর হাইফেন দিয়ে দিন।"); return;
+        }
+        const RESERVED_SLUGS = ["school", "madrasa", "id-card", "payment", "preview", "super-admin", "api", "images", "css", "js", "fonts", "img", "assets", "admin", "superadmin", "porichalona", "index", "robots", "sitemap", "favicon", "config", "app", "style", "voice", "lang", "lang-dict", "id-cards", "login", "register", "about", "contact", "help", "support", "www", "mail", "ftp", "blog", "news", "shop", "store", "pricing", "packages", "features", "templates", "template", "demo", "sample", "namuna", "test", "pathangon", "institute", "account", "accounts", "dashboard", "super", "guardian", "teacher", "student", "students", "admission", "notice", "notices", "gallery", "routine", "result", "results", "exam", "exams", "library", "donation", "zakat", "fee", "fees", "attendance", "settings", "profile", "home", "main", "public", "private", "static", "media", "files", "file", "upload", "uploads", "download", "downloads", "vercel"];
+        if (RESERVED_SLUGS.includes(p.slug) || p.slug.startsWith("preview-")) {
+          cmsg.innerHTML = alertBox("error", "এই slug সংরক্ষিত (দোকানের পেজের নাম), অন্য slug দিন।"); return;
         }
         if (!p.admin_username) { cmsg.innerHTML = alertBox("error", "অ্যাডমিনের ব্যবহারকারীর নাম দিন।"); return; }
         if (!/^[0-9০-৯]{4,}$/.test(p.admin_pin)) {

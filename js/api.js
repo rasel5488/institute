@@ -48,10 +48,8 @@
       const q = new URLSearchParams(location.search).get("site");
       if (q && /^[a-z0-9-]+$/i.test(q.trim())) return q.trim().toLowerCase();
       const parts = location.pathname.split("/").filter(Boolean);
-      const reserved = ["index.html", "admin", "superadmin", "porichalona",
-        "school", "madrasa", "id-card", "api", "css", "js", "images",
-        "fonts", "img", "assets"];
-      if (parts.length && !reserved.includes(parts[0].toLowerCase()) &&
+      const reserved = ["school", "madrasa", "id-card", "payment", "preview", "super-admin", "api", "images", "css", "js", "fonts", "img", "assets", "admin", "superadmin", "porichalona", "index", "robots", "sitemap", "favicon", "config", "app", "style", "voice", "lang", "lang-dict", "id-cards", "login", "register", "about", "contact", "help", "support", "www", "mail", "ftp", "blog", "news", "shop", "store", "pricing", "packages", "features", "templates", "template", "demo", "sample", "namuna", "test", "pathangon", "institute", "account", "accounts", "dashboard", "super", "guardian", "teacher", "student", "students", "admission", "notice", "notices", "gallery", "routine", "result", "results", "exam", "exams", "library", "donation", "zakat", "fee", "fees", "attendance", "settings", "profile", "home", "main", "public", "private", "static", "media", "files", "file", "upload", "uploads", "download", "downloads", "vercel", "index.html"];
+      if (parts.length && !reserved.includes(parts[0].toLowerCase()) && !parts[0].toLowerCase().startsWith("preview-") &&
           /^[a-z0-9]+(-[a-z0-9]+)*$/i.test(parts[0])) {
         return parts[0].toLowerCase();
       }
