@@ -5932,26 +5932,33 @@
         const type = m.institution_type === "school" ? "school" : "madrasa";
         const subExpired = m.subscription_effective === "expired";
         const tLeft = trialDaysLeft(m);
-        return `<section class="card">
-          <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;align-items:center">
-            <div><span class="name-font" style="font-size:1.2rem">${esc(m.name)}</span>
-            <span class="muted"> (${esc(m.slug)}) · ${type === "school" ? "স্কুল" : "মাদ্রাসা"}
-              · শিক্ষার্থী: ${bnDigits(m.students ?? 0)}<br>
-              নির্দিষ্ট আইডি: <strong dir="ltr">${esc(m.public_code || "—")}</strong></span>
-            ${m.is_active ? `<span class="badge">সাইট চালু</span>` : `<span class="badge off">সাইট বন্ধ</span>`}
-            ${m.is_trial ? `<span class="badge warn">ফ্রি ট্রায়াল${m.subscription_until ? " · শেষ " + esc(m.subscription_until) : ""}${tLeft !== null ? (tLeft < 0 ? " · মেয়াদ শেষ" : " · আর " + bnDigits(tLeft) + " দিন বাকি") : ""}</span>${tLeft !== null && tLeft <= 2 && !m.do_not_call ? ` <span class="badge off">আজ ফোন করুন</span>` : ""}` : ""}${m.do_not_call ? ` <span class="badge off">আর ফোন করবেন না</span>` : ""}
-            ${subExpired ? `<span class="badge off">সাবস্ক্রিপশনের মেয়াদ শেষ</span>`
-              : `<span class="badge">সাবস্ক্রিপশন চালু</span>`}</div>
-            <span>
+        return `<section class="card inst-card">
+          <div class="inst-head">
+            <div class="inst-title">
+              <span class="name-font inst-name">${esc(m.name)}</span>
+              <span class="muted">(${esc(m.slug)})</span>
+              <div class="inst-meta">${type === "school" ? "স্কুল" : "মাদ্রাসা"}
+                · শিক্ষার্থী: ${bnDigits(m.students ?? 0)}
+                · আইডি: <strong dir="ltr">${esc(m.public_code || "—")}</strong>
+                · মেয়াদ: ${m.subscription_until ? esc(bnDate(m.subscription_until)) : "—"}</div>
+              <div class="inst-badges">
+              ${m.is_active ? `<span class="badge">সাইট চালু</span>` : `<span class="badge off">সাইট বন্ধ</span>`}
+              ${m.is_trial ? `<span class="badge warn">ফ্রি ট্রায়াল${tLeft !== null ? (tLeft < 0 ? " · মেয়াদ শেষ" : " · আর " + bnDigits(tLeft) + " দিন বাকি") : ""}</span>${tLeft !== null && tLeft <= 2 && !m.do_not_call ? ` <span class="badge off">আজ ফোন করুন</span>` : ""}` : ""}${m.do_not_call ? ` <span class="badge off">আর ফোন করবেন না</span>` : ""}
+              ${subExpired ? `<span class="badge off">সাবস্ক্রিপশনের মেয়াদ শেষ</span>`
+                : `<span class="badge">সাবস্ক্রিপশন চালু</span>`}
+              </div>
+            </div>
+            <span class="inst-actions">
               <button class="btn plain small" data-start-trial="${m.id}">৭ দিনের ফ্রি ট্রায়াল চালু করুন</button>
               ${m.do_not_call
                 ? `<button class="btn plain small" data-allow-call="${m.id}">আবার ফোনের তালিকায় আনুন</button>`
                 : `<button class="btn plain small" data-do-not-call="${m.id}">আর ফোন করবেন না</button>`}
               <button class="btn plain small" data-toggle="${m.id}" data-on="${m.is_active}">${m.is_active ? "সাইট বন্ধ করুন" : "সাইট চালু করুন"}</button>
-              <button class="btn plain small" data-admins="${m.id}">অ্যাডমিন অ্যাকাউন্ট</button>
             </span>
           </div>
-          <div class="grid2" style="margin-top:6px">
+          <details class="inst-details">
+            <summary>সেটিং ও অ্যাকাউন্ট</summary>
+          <div class="grid2">
             <div><label>প্রতিষ্ঠানের নাম</label>
               <span class="super-inline"><input data-inst-name="${m.id}" value="${esc(m.name)}">
               <button class="btn plain small" data-save-name="${m.id}">সেভ</button></span></div>
@@ -5970,9 +5977,13 @@
                 </select>
                 <button class="btn plain small" data-save-sub="${m.id}">সেভ</button></span></div>
           </div>
-          <div style="margin-top:8px"><strong>মডিউল চালু/বন্ধ:</strong>
+          <h3>মডিউল চালু/বন্ধ</h3>
+          <div class="inst-modules">
           ${MODULES.map(([k, t]) => `<div class="switch-row"><span>${t}</span>
             <input type="checkbox" data-module="${k}" data-madrasa="${m.id}" ${m.modules[k] !== false ? "checked" : ""}></div>`).join("")}
+          </div>
+          <div class="btn-row">
+            <button class="btn plain small" data-admins="${m.id}">অ্যাডমিন অ্যাকাউন্ট</button>
           </div>
           <div data-admins-box="${m.id}" hidden>
             <h3>অ্যাডমিন অ্যাকাউন্ট</h3>
@@ -5995,28 +6006,140 @@
               <button class="btn small" data-create-admin="${m.id}">অ্যাকাউন্ট তৈরি করুন</button>
             </div>
           </div>
+          </details>
         </section>`;
       };
 
-      shell(`<section class="card"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px">
-        <h2 style="margin:0">সুপার অ্যাডমিন — সব প্রতিষ্ঠান</h2>
-        <span><button class="btn" id="add-institution">+ নতুন প্রতিষ্ঠান</button>
-        <button class="btn plain" id="super-logout">লগআউট</button></span></div>
-        ${sqlNote}<div id="super-msg"></div></section>
-        ${createForm}
-        ${paymentSection}
-        ${smsOutR.ok ? `<section class="card"><h2>SMS আউটবক্স</h2>
-          <p>অপেক্ষমাণ <strong>${bnDigits(smsOutR.data.queued || 0)}</strong>টি ·
-          পাঠানো হচ্ছে <strong>${bnDigits(smsOutR.data.sending || 0)}</strong>টি ·
-          আজ পাঠানো হয়েছে <strong>${bnDigits(smsOutR.data.sent_today || 0)}</strong>টি ·
-          আজ ব্যর্থ <strong>${bnDigits(smsOutR.data.failed_today || 0)}</strong>টি</p>
+      // ----- সারাংশ (বিদ্যমান ডেটা থেকেই হিসাব, নতুন RPC নয়) -----
+      const dhakaDay = (d) => new Date(d).toLocaleDateString("en-CA",
+        { timeZone: "Asia/Dhaka" });
+      const todayDhaka = dhakaDay(new Date());
+      const payToday = payOrders.filter((o) =>
+        o.created_at && dhakaDay(o.created_at) === todayDhaka);
+      const payTodaySum = payToday
+        .filter((o) => o.status !== "rejected")
+        .reduce((sum, o) => sum + Number(o.amount || 0), 0);
+      const trialRunning = list.filter((m) => {
+        if (!m.is_trial) return false;
+        const d = trialDaysLeft(m);
+        return d === null || d >= 0;
+      }).length;
+      const smsQueued = smsOutR.ok ? (smsOutR.data.queued || 0) : 0;
+      const summaryCards = [
+        ["institutions", "মোট প্রতিষ্ঠান", bnDigits(list.length),
+          "চালু " + bnDigits(list.filter((m) => m.is_active).length) + "টি · বন্ধ " +
+            bnDigits(list.filter((m) => !m.is_active).length) + "টি"],
+        ["leads", "চলমান ট্রায়াল", bnDigits(trialRunning),
+          trialCallList.length
+            ? "আজ ফোন করুন " + bnDigits(trialCallList.length) + "টিতে"
+            : "আজ ফোন করার কেউ নেই"],
+        ["leads", "নতুন লিড", leadsR.ok ? bnDigits(newLeads) : "—",
+          leadsR.ok ? "মোট লিড " + bnDigits(leads.length) + "টি" : "তালিকা আসছে না"],
+        ["sms", "অপেক্ষমাণ SMS", smsOutR.ok ? bnDigits(smsQueued) : "—",
+          smsOutR.ok
+            ? "আজ পাঠানো " + bnDigits(smsOutR.data.sent_today || 0) + "টি"
+            : "অবস্থা আসছে না"],
+        ["payment", "আজকের পেমেন্ট", payR.ok ? taka(payTodaySum) : "—",
+          payR.ok
+            ? bnDigits(payToday.length) + "টি অর্ডার · অপেক্ষমাণ " +
+              bnDigits(payPending) + "টি"
+            : "তালিকা আসছে না"],
+      ];
+      const summarySection = `<div class="super-summary">${summaryCards.map(
+        ([tab, label, value, sub]) => `<button type="button" class="super-stat"
+          data-super-goto="${tab}" aria-label="${label}: ${value}। ${sub}">
+          <span class="super-stat-label">${label}</span>
+          <strong>${value}</strong>
+          <span class="super-stat-sub">${sub}</span>
+        </button>`).join("")}</div>`;
+
+      const smsSection = smsOutR.ok ? `<section class="card"><h2>SMS আউটবক্স</h2>
+          <div class="super-summary super-summary-4">
+            <div class="super-stat"><span class="super-stat-label">অপেক্ষমাণ</span>
+              <strong>${bnDigits(smsOutR.data.queued || 0)}</strong></div>
+            <div class="super-stat"><span class="super-stat-label">পাঠানো হচ্ছে</span>
+              <strong>${bnDigits(smsOutR.data.sending || 0)}</strong></div>
+            <div class="super-stat"><span class="super-stat-label">আজ পাঠানো হয়েছে</span>
+              <strong>${bnDigits(smsOutR.data.sent_today || 0)}</strong></div>
+            <div class="super-stat"><span class="super-stat-label">আজ ব্যর্থ</span>
+              <strong>${bnDigits(smsOutR.data.failed_today || 0)}</strong></div>
+          </div>
           <p class="muted">নিজের সিমের ফোন অ্যাপ থেকে SMS যায়; অপেক্ষমাণ বাড়তে থাকলে
-          ফোনটা চালু ও অনলাইন আছে কিনা দেখুন।</p></section>` : ""}
-        ${leadsSection}
-        ${trialSection}
-        ${list.map(institutionCard).join("")}
-        ${supersSection}
-        ${auditSection}`, null, true);
+          ফোনটা চালু ও অনলাইন আছে কিনা দেখুন।</p></section>`
+        : `<section class="card"><h2>SMS আউটবক্স</h2>
+          <p class="muted">SMS আউটবক্সের অবস্থা এখন আসছে না — SMS-এর SQL
+          ডেটাবেসে চালানো হয়েছে কিনা দেখুন।</p></section>`;
+
+      // ----- ট্যাব (শেষ খোলা ট্যাব মনে থাকে) -----
+      const SUPER_TABS = [
+        ["institutions", "প্রতিষ্ঠান", 0],
+        ["payment", "পেমেন্ট", payPending],
+        ["leads", "লিড ও ট্রায়াল", newLeads + trialCallList.length],
+        ["sms", "SMS", smsQueued],
+        ["accounts", "অ্যাকাউন্ট ও রেকর্ড", 0],
+      ];
+      let superTab = "institutions";
+      try {
+        const savedTab = localStorage.getItem("pa_super_tab");
+        if (SUPER_TABS.some(([k]) => k === savedTab)) superTab = savedTab;
+      } catch (_) { /* localStorage না থাকলে প্রথম ট্যাব */ }
+      const tabBar = `<div class="super-tabs" role="tablist" aria-label="সুপার অ্যাডমিন অংশ">
+        ${SUPER_TABS.map(([k, label, count]) => `<button type="button" role="tab"
+          class="super-tab${k === superTab ? " on" : ""}" data-super-tab="${k}"
+          aria-selected="${k === superTab}">${label}${count
+            ? ` <span class="badge warn">${bnDigits(count)}</span>` : ""}</button>`).join("")}
+      </div>`;
+      const panel = (k, html) => `<div role="tabpanel" data-super-panel="${k}"${
+        k === superTab ? "" : " hidden"}>${html}</div>`;
+
+      shell(`<div class="super-dash">
+        <section class="card super-head">
+          <div class="super-head-row">
+            <div><h2>সুপার অ্যাডমিন</h2>
+            <p class="muted">সব প্রতিষ্ঠান, পেমেন্ট, লিড, SMS ও অ্যাকাউন্ট এক জায়গায়।</p></div>
+            <span class="super-head-actions">
+              <button class="btn" id="add-institution">+ নতুন প্রতিষ্ঠান</button>
+              <button class="btn plain" id="super-logout">লগআউট</button>
+            </span>
+          </div>
+          ${sqlNote}<div id="super-msg"></div>
+          ${summarySection}
+        </section>
+        ${tabBar}
+        ${panel("institutions", createForm + (list.length
+          ? list.map(institutionCard).join("")
+          : `<section class="card"><p class="muted">এখনো কোনো প্রতিষ্ঠান নেই।
+              উপরের "+ নতুন প্রতিষ্ঠান" বোতামে প্রথম প্রতিষ্ঠান তৈরি করুন।</p></section>`))}
+        ${panel("payment", paymentSection)}
+        ${panel("leads", leadsSection + (trialSection ||
+          `<section class="card"><h2>ট্রায়াল ফলো-আপ</h2>
+            <p class="muted">আজ ফোন করার মতো ট্রায়াল প্রতিষ্ঠান নেই।</p></section>`))}
+        ${panel("sms", smsSection)}
+        ${panel("accounts", supersSection + auditSection)}
+        </div>`, null, true);
+
+      // ট্যাব বদল: পেজ আবার লোড না করে শুধু অংশ দেখানো/লুকানো
+      const showSuperTab = (k) => {
+        if (!SUPER_TABS.some(([key]) => key === k)) k = "institutions";
+        superTab = k;
+        try { localStorage.setItem("pa_super_tab", k); } catch (_) { /* মনে না থাকলেও চলবে */ }
+        document.querySelectorAll("[data-super-tab]").forEach((b) => {
+          const on = b.dataset.superTab === k;
+          b.classList.toggle("on", on);
+          b.setAttribute("aria-selected", String(on));
+        });
+        document.querySelectorAll("[data-super-panel]").forEach((el) => {
+          el.hidden = el.dataset.superPanel !== k;
+        });
+      };
+      document.querySelectorAll("[data-super-tab]").forEach((b) =>
+        b.onclick = () => showSuperTab(b.dataset.superTab));
+      document.querySelectorAll("[data-super-goto]").forEach((b) =>
+        b.onclick = () => {
+          showSuperTab(b.dataset.superGoto);
+          const bar = document.querySelector(".super-tabs");
+          if (bar) bar.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
 
       const msg = document.getElementById("super-msg");
       const showMsg = (kind, text) => { msg.innerHTML = alertBox(kind, text);
@@ -6040,6 +6163,7 @@
       nameIn.oninput = () => { if (!slugTouched) slugIn.value = slugSuggest(nameIn.value, typeSel.value); };
       slugIn.oninput = () => { slugTouched = true; };
       document.getElementById("add-institution").onclick = () => {
+        showSuperTab("institutions");
         createCard.hidden = false;
         createCard.scrollIntoView({ behavior: "smooth" });
         nameIn.focus();
@@ -6245,7 +6369,7 @@
         if (!confirm("তিনি সার্ভিস নেবেন না বলেছেন? চিহ্ন দিলে ট্রায়াল ফলো-আপ তালিকা থেকে সরে যাবে, আর ফোন করা হবে না।")) return;
         try {
           await API.rpc("super_set_do_not_call",
-            { p_token: session.token, p_madrasa: b.dataset.doNotCall, p_on: true });
+            { p_token: tok, p_madrasa: b.dataset.doNotCall, p_on: true });
           await pageSuper();
           showMsg("ok", "চিহ্ন দেওয়া হয়েছে। আর ফোন করা হবে না।");
         } catch (e) { showMsg("error", e.message); }
@@ -6254,7 +6378,7 @@
         if (!confirm("আবার ফোনের তালিকায় আনবেন?")) return;
         try {
           await API.rpc("super_set_do_not_call",
-            { p_token: session.token, p_madrasa: b.dataset.allowCall, p_on: false });
+            { p_token: tok, p_madrasa: b.dataset.allowCall, p_on: false });
           await pageSuper();
           showMsg("ok", "আবার ফোনের তালিকায় আনা হয়েছে।");
         } catch (e) { showMsg("error", e.message); }
