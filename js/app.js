@@ -1814,6 +1814,8 @@
         <input name="pin" type="password" required inputmode="numeric" autocomplete="current-password">
         <div class="btn-row"><button class="btn" type="submit" style="flex:1">লগইন করুন</button></div>
       </form>
+      ${kind === "super" ? "" : `<p class="muted" style="margin-top:14px">
+        <a href="#" id="forgot-pin">পাসওয়ার্ড ভুলে গেছেন?</a></p>`}
       <p class="muted" style="margin-top:14px"><a href="#/">← ওয়েবসাইটে ফিরে যান</a></p>
       </section>`, publicNav(""));
     document.querySelector("main").classList.add("login-main");
@@ -1836,9 +1838,29 @@
           store.admin = r;
           location.hash = r.role === "super_admin" ? "#/super" : "#/admin";
         }
-      } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+      } catch (e) { msg.innerHTML = loginErrorBox(e.message); }
       finally { btn.disabled = false; btn.textContent = "লগইন করুন"; }
     });
+    const forgot = document.getElementById("forgot-pin");
+    if (forgot) forgot.onclick = async (ev) => {
+      ev.preventDefault();
+      msg.innerHTML = "";
+      try {
+        const r = await API.rpc("login_password_help", { p_slug: API.slug });
+        msg.innerHTML = loginErrorBox(r.message_bn);
+      } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+    };
+  }
+
+  // ট্রায়াল শেষের বার্তায় প্যাকেজ কেনার লিংকও থাকবে
+  function loginErrorBox(message) {
+    if (/ফ্রি ট্রায়ালের মেয়াদ পূর্ণ/.test(message || "")) {
+      return `<div class="alert error">${esc(message)}
+        <div class="btn-row" style="margin-top:10px">
+          <a class="btn" href="https://niche-campus.vercel.app/payment"
+            target="_blank" rel="noopener">প্যাকেজ কিনুন</a></div></div>`;
+    }
+    return alertBox("error", message);
   }
 
   async function logout(kind) {
@@ -5413,7 +5435,8 @@
     lead_mark_seen: "লিড দেখা হয়েছে চিহ্ন",
     payment_approve: "পেমেন্ট অনুমোদন", payment_reject: "পেমেন্ট বাতিল",
     payment_decide: "পেমেন্ট সিদ্ধান্ত",
-    payment_device_create: "SMS ডিভাইস সিক্রেট তৈরি" };
+    payment_device_create: "SMS ডিভাইস সিক্রেট তৈরি",
+    trial_start: "ফ্রি ট্রায়াল চালু" };
 
   // ----- পেমেন্ট (SMS-ডিটেক্ট) -----
   // অবস্থা: created/submitted/matched/amount_mismatch/sender_mismatch/
@@ -5546,6 +5569,9 @@
             <input id="new-admin-pin" type="password" inputmode="numeric" dir="ltr"></div>
           <div><label>সাবস্ক্রিপশনের মেয়াদ (ঐচ্ছিক)</label>
             <input id="new-sub-until" type="date"></div>
+          <div><label class="super-check" style="margin-top:26px">
+            <input type="checkbox" id="new-is-trial">
+            ৭ দিনের ফ্রি ট্রায়াল দিয়ে শুরু করুন</label></div>
         </div>
         <h3>মডিউল পারমিশন</h3>
         <p class="muted">মূল অংশ ডিফল্ট চালু থাকে। বাকিগুলো টিক দিলে তবেই চালু হবে।</p>
@@ -5742,9 +5768,11 @@
               · শিক্ষার্থী: ${bnDigits(m.students ?? 0)}<br>
               নির্দিষ্ট আইডি: <strong dir="ltr">${esc(m.public_code || "—")}</strong></span>
             ${m.is_active ? `<span class="badge">সাইট চালু</span>` : `<span class="badge off">সাইট বন্ধ</span>`}
+            ${m.is_trial ? `<span class="badge warn">ফ্রি ট্রায়াল${m.subscription_until ? " · শেষ " + esc(m.subscription_until) : ""}</span>` : ""}
             ${subExpired ? `<span class="badge off">সাবস্ক্রিপশনের মেয়াদ শেষ</span>`
               : `<span class="badge">সাবস্ক্রিপশন চালু</span>`}</div>
             <span>
+              <button class="btn plain small" data-start-trial="${m.id}">৭ দিনের ফ্রি ট্রায়াল চালু করুন</button>
               <button class="btn plain small" data-toggle="${m.id}" data-on="${m.is_active}">${m.is_active ? "সাইট বন্ধ করুন" : "সাইট চালু করুন"}</button>
               <button class="btn plain small" data-admins="${m.id}">অ্যাডমিন অ্যাকাউন্ট</button>
             </span>
@@ -5851,6 +5879,7 @@
           admin_display_name: document.getElementById("new-admin-name").value.trim(),
           admin_pin: document.getElementById("new-admin-pin").value.trim(),
           subscription_until: document.getElementById("new-sub-until").value || null,
+          is_trial: document.getElementById("new-is-trial").checked,
           modules,
         };
         if (!p.name) { cmsg.innerHTML = alertBox("error", "প্রতিষ্ঠানের নাম দিন।"); return; }
@@ -6018,6 +6047,16 @@
           } });
           await pageSuper();
           showMsg("ok", "সাবস্ক্রিপশন সেভ হয়েছে।");
+        } catch (e) { showMsg("error", e.message); }
+      });
+      document.querySelectorAll("[data-start-trial]").forEach((b) => b.onclick = async () => {
+        if (!confirm("এই প্রতিষ্ঠানে আজ থেকে ৭ দিনের ফ্রি ট্রায়াল চালু করবেন?")) return;
+        try {
+          const r = await API.rpc("super_start_trial",
+            { p_token: tok, p_madrasa: b.dataset.startTrial });
+          await pageSuper();
+          showMsg("ok", "ফ্রি ট্রায়াল চালু হয়েছে। মেয়াদ শেষ: " +
+            (r.subscription_until || "") + "।");
         } catch (e) { showMsg("error", e.message); }
       });
 
