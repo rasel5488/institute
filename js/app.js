@@ -5588,7 +5588,8 @@
         const pubCode = payFirst(o, ["public_code", "institution_code"]);
         const product = payProduct(payFirst(o, ["product", "product_type"]));
         const orderType = payOrderType(payFirst(o, ["order_type", "type", "kind"]));
-        const info = [o.order_code, inst, pubCode && ("আইডি: " + pubCode),
+        const info = [(o.is_test || o.matched_sms_is_test) && "টেস্ট অর্ডার",
+          o.order_code, inst, pubCode && ("আইডি: " + pubCode),
           product !== "—" && product, orderType !== "—" && orderType,
           taka(o.amount), senderNo && ("পাঠানো নম্বর: " + senderNo),
           trx && ("TrxID: " + trx)]
@@ -5607,6 +5608,8 @@
           <td dir="ltr">${esc(trx || "—")}${senderNo
             ? `<br><span class="muted">${esc(senderNo)}</span>` : ""}</td>
           <td><span class="badge ${st[1]}">${esc(st[0])}</span>
+            ${(o.is_test || o.matched_sms_is_test)
+              ? ` <span class="badge warn">টেস্ট</span>` : ""}
             ${o.note ? `<br><span class="muted">${esc(o.note)}</span>` : ""}</td>
           <td>${esc(superDateTime(o.created_at))}</td>
           <td><span class="pay-actions">
@@ -5622,16 +5625,17 @@
 
       const paySmsRow = (s) => {
         const sender = payFirst(s, ["sender", "from", "address", "sender_id"]);
-        const trx = payFirst(s, ["trx_id", "trxid", "transaction_id"]);
+        const trx = payFirst(s, ["parsed_trx_id", "trx_id", "trxid", "transaction_id"]);
+        const smsAmount = payFirst(s, ["parsed_amount", "amount"]);
         const official = s.is_official ?? s.official ?? s.verified_sender;
         const matched = s.matched ?? s.is_matched ??
           ((s.order_id || s.matched_order_id) ? true : undefined);
         const body = payFirst(s, ["body", "text", "message", "raw_body"]);
         return `<tr>
-          <td>${esc(sender || "—")}
+          <td>${esc(sender || "—")}${s.is_test
+              ? ` <span class="badge warn">টেস্ট</span>` : ""}
             ${body ? `<br><span class="muted pay-sms-body">${esc(body)}</span>` : ""}</td>
-          <td>${s.amount === undefined || s.amount === null || s.amount === ""
-            ? "—" : taka(s.amount)}</td>
+          <td>${smsAmount === "" ? "—" : taka(smsAmount)}</td>
           <td dir="ltr">${esc(trx || "—")}</td>
           <td>${official === undefined || official === null ? "—"
             : official ? `<span class="badge">অফিসিয়াল</span>`
