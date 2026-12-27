@@ -38,6 +38,13 @@
       const msg = (data && (data.message || data.hint)) || "কিছু একটা ভুল হয়েছে। আবার চেষ্টা করুন।";
       throw new Error(msg);
     }
+    // step21 থেকে লগইন ভুল হলে exception-এর বদলে {ok:false,error}
+    // ফেরত আসে (rate limit-এর রেকর্ড রাখতে); এখানে আগের মতোই
+    // error ছোড়া হয়, তাই লগইন পেজের কোড বদলাতে হয়নি।
+    if ((name === "login_admin" || name === "login_guardian") &&
+        data && data.ok === false) {
+      throw new Error(data.error || "লগইন হয়নি। আবার চেষ্টা করুন।");
+    }
     return data;
   }
 
