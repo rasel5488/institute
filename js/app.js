@@ -1808,7 +1808,7 @@
     shell(`<section class="card" style="max-width:440px;margin:0 auto">
       <h2>${titles[kind]}</h2><div id="login-msg"></div>
       <form id="login-form">
-        <label>${kind === "guardian" ? "অভিভাবকের মোবাইল নম্বর" : "ব্যবহারকারীর নাম"}</label>
+        <label>${kind === "guardian" ? "অভিভাবকের মোবাইল নম্বর" : "ব্যবহারকারীর নাম অথবা মোবাইল নম্বর"}</label>
         <input name="id" required ${kind === "guardian" ? 'inputmode="tel" placeholder="01XXXXXXXXX"' : ""} autocomplete="username">
         <label>পিন</label>
         <input name="pin" type="password" required inputmode="numeric" autocomplete="current-password">
@@ -1842,13 +1842,9 @@
       finally { btn.disabled = false; btn.textContent = "লগইন করুন"; }
     });
     const forgot = document.getElementById("forgot-pin");
-    if (forgot) forgot.onclick = async (ev) => {
+    if (forgot) forgot.onclick = (ev) => {
       ev.preventDefault();
-      msg.innerHTML = "";
-      try {
-        const r = await API.rpc("login_password_help", { p_slug: API.slug });
-        msg.innerHTML = loginErrorBox(r.message_bn);
-      } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+      passwordResetBox(kind, msg);
     };
   }
 
@@ -1861,6 +1857,63 @@
             target="_blank" rel="noopener">প্যাকেজ কিনুন</a></div></div>`;
     }
     return alertBox("error", message);
+  }
+
+  // পাসওয়ার্ড ভুলে গেলে: username/মোবাইল -> ঢাকা নম্বর -> কোড -> নতুন PIN
+  function passwordResetBox(kind, msg) {
+    let resetId = null;
+    msg.innerHTML = `<div class="card" style="margin:12px 0;padding:14px">
+      <strong>পাসওয়ার্ড বদলানো</strong>
+      <div id="pr-msg"></div>
+      <label>${kind === "guardian" ? "আপনার মোবাইল নম্বর" : "ব্যবহারকারীর নাম অথবা মোবাইল নম্বর"}</label>
+      <input id="pr-id" autocomplete="username">
+      <div class="btn-row"><button class="btn" id="pr-lookup" type="button">খুঁজুন</button></div>
+      <div id="pr-step2" hidden>
+        <p class="muted" id="pr-masked"></p>
+        <div class="btn-row"><button class="btn" id="pr-send" type="button">এই নম্বরে কোড পাঠান</button></div>
+      </div>
+      <div id="pr-step3" hidden>
+        <label>SMS-এ পাওয়া ৬ সংখ্যার কোড</label>
+        <input id="pr-code" inputmode="numeric" autocomplete="one-time-code">
+        <label>নতুন PIN (কমপক্ষে ৪ সংখ্যা)</label>
+        <input id="pr-pin" type="password" inputmode="numeric" autocomplete="new-password">
+        <div class="btn-row"><button class="btn" id="pr-confirm" type="button">PIN বদলে দিন</button></div>
+      </div></div>`;
+    const prMsg = document.getElementById("pr-msg");
+    const busy = (btn, text, fn) => async () => {
+      btn.disabled = true; const old = btn.textContent; btn.textContent = text;
+      try { await fn(); } catch (e) { prMsg.innerHTML = loginErrorBox(e.message); }
+      finally { btn.disabled = false; btn.textContent = old; }
+    };
+    const lookupBtn = document.getElementById("pr-lookup");
+    lookupBtn.onclick = busy(lookupBtn, "খোঁজা হচ্ছে…", async () => {
+      const r = await API.rpc("password_reset_lookup", {
+        p_slug: API.slug, p_kind: kind,
+        p_identifier: document.getElementById("pr-id").value.trim(),
+      });
+      resetId = r.reset_id;
+      document.getElementById("pr-masked").textContent =
+        "কোড যাবে এই নম্বরে: " + r.masked_mobile;
+      document.getElementById("pr-step2").hidden = false;
+      prMsg.innerHTML = "";
+    });
+    const sendBtn = document.getElementById("pr-send");
+    sendBtn.onclick = busy(sendBtn, "পাঠানো হচ্ছে…", async () => {
+      await API.rpc("password_reset_send", { p_reset_id: resetId });
+      document.getElementById("pr-step3").hidden = false;
+      prMsg.innerHTML = alertBox("ok",
+        "কোড পাঠানো হয়েছে। SMS পেতে একটু সময় লাগতে পারে, মেয়াদ ১০ মিনিট।");
+    });
+    const confirmBtn = document.getElementById("pr-confirm");
+    confirmBtn.onclick = busy(confirmBtn, "বদলানো হচ্ছে…", async () => {
+      await API.rpc("password_reset_confirm", {
+        p_reset_id: resetId,
+        p_code: document.getElementById("pr-code").value.trim(),
+        p_new_pin: document.getElementById("pr-pin").value,
+      });
+      msg.innerHTML = alertBox("ok",
+        "PIN বদলে গেছে। এবার নতুন PIN দিয়ে লগইন করুন।");
+    });
   }
 
   async function logout(kind) {
@@ -2180,7 +2233,7 @@
     ["leave", "ছুটির আবেদন", true], ["files", "ফাইল / পিডিএফ", true],
     ["notices", "নোটিশ", true], ["gallery", "ছবি গ্যালারি", true],
     ["library", "লাইব্রেরি", true], ["teachers", "শিক্ষক ও বেতন", true],
-    ["bkash", "বিকাশ পেমেন্ট", true], ["sms", "গেট SMS", true],
+    ["bkash", "বিকাশ পেমেন্ট", true], ["sms", "SMS", true],
     ["reports", "রিপোর্ট", true], ["backup", "ব্যাকআপ", true, "reports"],
     ["subscription", "সাবস্ক্রিপশন", true],
   ];
@@ -5300,21 +5353,48 @@
     };
   }
 
-  // ---------- অ্যাডমিন: গেট SMS সেটিংস ----------
+  // ---------- অ্যাডমিন: SMS পাঠানো + গেট SMS সেটিংস ----------
   async function pageAdminSms() {
     if (!adminGuard()) return;
     if (!moduleOn("sms")) { location.hash = "#/admin/students"; return; }
     if (roleBlock("sms", ["muhtamim"],
-      "গেট SMS সেটিংস শুধু মুহতামিম দেখতে ও বদলাতে পারেন।")) return;
+      "SMS পাঠানো ও সেটিংস শুধু মুহতামিম দেখতে ও বদলাতে পারেন।")) return;
     adminShell("sms", `<div class="spinner">লোড হচ্ছে…</div>`);
     try {
-      const [s, log] = await Promise.all([
+      const softSms = async (fn) => { try { return await fn(); } catch (_) { return null; } };
+      const [s, log, classes, myMobile] = await Promise.all([
         API.rpc("admin_get_sms_settings", { p_token: store.admin.token }),
         API.rpc("admin_list_sms_log", { p_token: store.admin.token }),
+        softSms(() => API.rpc("admin_list_classes", { p_token: store.admin.token })),
+        softSms(() => API.rpc("admin_my_mobile", { p_token: store.admin.token })),
       ]);
+      const classOptions = (classes || []).map((c) =>
+        `<option value="${c.id}">${esc(c.name)}${c.section ? " (" + esc(c.section) + ")" : ""}</option>`).join("");
       adminShell("sms", `
+        <section class="card"><h2>অভিভাবকদের SMS পাঠান</h2>
+          <div id="send-msg"></div>
+          <label>কাদের কাছে যাবে</label>
+          <select id="send-class">
+            <option value="">সব অভিভাবক</option>${classOptions}
+          </select>
+          <label>বার্তা</label>
+          <textarea id="send-body" rows="3" placeholder="যেমন: আসসালামু আলাইকুম, আগামীকাল মাদ্রাসা বন্ধ থাকবে।"></textarea>
+          <p class="muted" id="send-estimate">প্রাপক গোনা হচ্ছে…</p>
+          <div class="btn-row"><button class="btn" id="send-btn" type="button">SMS পাঠান</button></div>
+          <p class="muted">একই নম্বরে একবারই যাবে। SMS পাঠাঙ্গনের সিম থেকে যাবে,
+          খরচ ব্যবহার অনুযায়ী আলাদা হিসাব হবে।</p>
+        </section>
+        <section class="card"><h2>আমার মোবাইল নম্বর</h2>
+          <div id="my-mobile-msg"></div>
+          <p class="muted">এই নম্বর দিয়ে লগইনও করা যাবে, আর পাসওয়ার্ড ভুলে গেলে
+          কোড এই নম্বরেই যাবে।</p>
+          <label>মোবাইল নম্বর</label>
+          <input id="my-mobile" inputmode="tel" placeholder="01XXXXXXXXX"
+            value="${esc((myMobile && myMobile.mobile) || "")}">
+          <div class="btn-row"><button class="btn" id="my-mobile-btn" type="button">নম্বর সংরক্ষণ করুন</button></div>
+        </section>
         <section class="card"><h2>গেট SMS</h2>
-          ${alertBox("info", "মেশিন সংযোগের অপেক্ষায় — এখনো SMS যাবে না। গেটের মেশিন ও SMS গেটওয়ে সংযোগ হলে তবেই ছাত্র ঢোকা/বের হওয়ার বার্তা অভিভাবকের মোবাইলে যাবে। এখন শুধু সেটিংস ঠিক করে রাখা যাবে।")}
+          ${alertBox("info", "গেটের মেশিন সংযোগের অপেক্ষায় — ছাত্র ঢোকা/বের হওয়ার SMS এখনো যাবে না। মেশিন সংযোগ হলে তবেই যাবে। এখন শুধু সেটিংস ঠিক করে রাখা যাবে।")}
           <div id="sms-msg"></div>
           <form id="sms-form">
             <div class="grid2">
@@ -5345,6 +5425,74 @@
             </table></div>`
             : `<p class="muted">এখনো কোনো SMS পাঠানো হয়নি। মেশিন সংযোগ হলে পাঠানো বার্তা এখানে দেখাবে।</p>`}
         </section>`);
+      // ----- অভিভাবকদের SMS: সংখ্যা ও খরচের হিসাব, তারপর পাঠানো -----
+      const sendClass = document.getElementById("send-class");
+      const sendBody = document.getElementById("send-body");
+      const sendEstimate = document.getElementById("send-estimate");
+      const sendMsg = document.getElementById("send-msg");
+      let recipientCount = null;
+      const smsParts = (text) => {
+        const t = (text || "").trim();
+        if (!t) return 0;
+        const unicode = /[^\x00-\x7F]/.test(t);
+        return Math.max(1, Math.ceil(t.length / (unicode ? 70 : 160)));
+      };
+      const refreshEstimate = async () => {
+        try {
+          const r = await API.rpc("sms_recipient_count", {
+            p_token: store.admin.token,
+            p_class_id: sendClass.value || null,
+          });
+          recipientCount = r.recipients;
+          const parts = smsParts(sendBody.value) || 1;
+          const cost = (recipientCount * parts * 0.10).toFixed(2);
+          sendEstimate.textContent =
+            "প্রাপক " + bnDigits(recipientCount) + " জন" +
+            (r.invalid ? " (ভুল নম্বর " + bnDigits(r.invalid) + "টি বাদ যাবে)" : "") +
+            " · বার্তা " + bnDigits(parts) + " ভাগ" +
+            " · আনুমানিক খরচ ৳" + bnDigits(cost);
+        } catch (e) {
+          recipientCount = null;
+          sendEstimate.textContent = "প্রাপকের সংখ্যা এখন জানা যাচ্ছে না।";
+        }
+      };
+      sendClass.onchange = refreshEstimate;
+      sendBody.oninput = refreshEstimate;
+      refreshEstimate();
+      const sendBtn = document.getElementById("send-btn");
+      sendBtn.onclick = async () => {
+        const body = sendBody.value.trim();
+        if (!body) { sendMsg.innerHTML = alertBox("error", "আগে বার্তা লিখুন।"); return; }
+        if (!confirm("SMS পাঠাবেন? প্রাপক " +
+            (recipientCount == null ? "—" : bnDigits(recipientCount)) + " জন।")) return;
+        sendBtn.disabled = true; sendBtn.textContent = "পাঠানো হচ্ছে…";
+        try {
+          const r = await API.rpc("sms_enqueue_bulk", {
+            p_token: store.admin.token, p_body: body,
+            p_class_id: sendClass.value || null,
+          });
+          sendMsg.innerHTML = alertBox("ok",
+            bnDigits(r.queued) + "টি SMS পাঠানোর তালিকায় রাখা হয়েছে। " +
+            "ফোনের অ্যাপ থেকে একে একে যাবে, একটু সময় লাগতে পারে।");
+          sendBody.value = ""; refreshEstimate();
+        } catch (e) { sendMsg.innerHTML = alertBox("error", e.message); }
+        finally { sendBtn.disabled = false; sendBtn.textContent = "SMS পাঠান"; }
+      };
+      // ----- নিজের মোবাইল নম্বর -----
+      const myMobileBtn = document.getElementById("my-mobile-btn");
+      myMobileBtn.onclick = async () => {
+        const mMsg = document.getElementById("my-mobile-msg");
+        myMobileBtn.disabled = true;
+        try {
+          await API.rpc("admin_set_own_mobile", {
+            p_token: store.admin.token,
+            p_mobile: document.getElementById("my-mobile").value.trim(),
+          });
+          mMsg.innerHTML = alertBox("ok",
+            "নম্বর সংরক্ষণ হয়েছে। এবার এই নম্বর দিয়েও লগইন করা যাবে।");
+        } catch (e) { mMsg.innerHTML = alertBox("error", e.message); }
+        finally { myMobileBtn.disabled = false; }
+      };
       const form = document.getElementById("sms-form");
       const example = () => {
         document.getElementById("sms-example").textContent =
@@ -5508,12 +5656,13 @@
     const soft = async (fn) => { try { return { ok: true, data: await fn() }; }
       catch (e) { return { ok: false, error: e }; } };
     try {
-      const [list, leadsR, supersR, auditR, payR] = await Promise.all([
+      const [list, leadsR, supersR, auditR, payR, smsOutR] = await Promise.all([
         API.rpc("super_list_madrasas", { p_token: tok }),
         soft(() => API.rpc("super_list_leads", { p_token: tok, p_limit: 100 })),
         soft(() => API.rpc("super_list_admins", { p_token: tok, p_madrasa: null })),
         soft(() => API.rpc("super_list_audit", { p_token: tok, p_limit: 50 })),
         soft(() => API.rpc("super_payment_list", { p_token: tok })),
+        soft(() => API.rpc("sms_outbox_status", { p_token: tok })),
       ]);
       const leads = leadsR.ok ? (leadsR.data.leads || []) : [];
       const newLeads = leadsR.ok ? (leadsR.data.new_count || 0) : 0;
@@ -5856,6 +6005,13 @@
         ${sqlNote}<div id="super-msg"></div></section>
         ${createForm}
         ${paymentSection}
+        ${smsOutR.ok ? `<section class="card"><h2>SMS আউটবক্স</h2>
+          <p>অপেক্ষমাণ <strong>${bnDigits(smsOutR.data.queued || 0)}</strong>টি ·
+          পাঠানো হচ্ছে <strong>${bnDigits(smsOutR.data.sending || 0)}</strong>টি ·
+          আজ পাঠানো হয়েছে <strong>${bnDigits(smsOutR.data.sent_today || 0)}</strong>টি ·
+          আজ ব্যর্থ <strong>${bnDigits(smsOutR.data.failed_today || 0)}</strong>টি</p>
+          <p class="muted">নিজের সিমের ফোন অ্যাপ থেকে SMS যায়; অপেক্ষমাণ বাড়তে থাকলে
+          ফোনটা চালু ও অনলাইন আছে কিনা দেখুন।</p></section>` : ""}
         ${leadsSection}
         ${trialSection}
         ${list.map(institutionCard).join("")}
