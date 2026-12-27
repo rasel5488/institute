@@ -2169,9 +2169,9 @@
   // বসে, আর অন্য ভূমিকায় admin_subscription_status RPC ডাকাই হয় না
   // (সার্ভারেও RPC-টি অ্যাডমিন-শুধু)। অভিভাবক প্যানেল adminShell ব্যবহারই করে না।
   const SUB_PACKAGES = {
-    small:  { name: "ছোট",   limit: "২০০ শিক্ষার্থী পর্যন্ত",   monthly: 590,  yearly: 5000 },
-    medium: { name: "মাঝারি", limit: "৭০০ শিক্ষার্থী পর্যন্ত",   monthly: 890,  yearly: 8000 },
-    large:  { name: "বড়",    limit: "৭০০-এর বেশি শিক্ষার্থী", monthly: 1390, yearly: 13000 },
+    small:  { name: "ছোট",   limit: "২০০ শিক্ষার্থী পর্যন্ত",   monthly: 590,  yearly: 5300 },
+    medium: { name: "মাঝারি", limit: "৭০০ শিক্ষার্থী পর্যন্ত",   monthly: 890,  yearly: 7500 },
+    large:  { name: "বড়",    limit: "৭০০-এর বেশি শিক্ষার্থী", monthly: 1390, yearly: 10800 },
   };
   const SUB_PRODUCTS = {
     website: "শুধু ওয়েবসাইট",
