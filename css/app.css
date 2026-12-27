@@ -3536,3 +3536,9 @@ body.theme-dark .super-tab.on { background: var(--pa-green); color: #fff; }
   .super-head-actions { width: 100%; }
   .super-head-actions .btn { flex: 1 1 auto; }
 }
+
+/* ওয়েবসাইট সাজান (step20): শিক্ষকের ছবি ও সাজান পেজের ছোট ছবি */
+img.teacher-photo { object-fit: cover; display: block; }
+.sajan-ava { width: 44px; height: 44px; border-radius: 10px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: #e7f4ec; color: var(--green-dark); font-weight: 800; font-size: 1.15rem; }
