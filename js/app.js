@@ -1060,7 +1060,7 @@
     String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
   const monthStr = () => todayStr().slice(0, 7);
   const ATT = { present: "উপস্থিত", absent: "অনুপস্থিত", leave: "ছুটি" };
-  const METHOD = { cash: "নগদ", bkash: "বিকাশ", bank: "ব্যাংক" };
+  const METHOD = { cash: "ক্যাশ", nagad: "নগদ", bkash: "বিকাশ", bank: "ব্যাংক" };
   const FUND = { zakat: "যাকাত", sadaqah: "সদকা", lillah: "লিল্লাহ", general: "সাধারণ" };
   const MONTH_BN = ["জানুয়ারি", "ফেব্রুয়ারি", "মার্চ", "এপ্রিল", "মে", "জুন",
     "জুলাই", "আগস্ট", "সেপ্টেম্বর", "অক্টোবর", "নভেম্বর", "ডিসেম্বর"];
@@ -4783,6 +4783,11 @@
       html += `<div class="sub-box"><h3>ফি ও বকেয়া</h3>
         <div id="g-fees-${c.id}"><button class="btn plain small" type="button" data-g-load="g-fees">ফি ও বকেয়া দেখুন</button></div></div>`;
     }
+    if (moduleOn("fees")) {
+      html += `<div class="sub-box"><h3>ইভেন্ট ফি</h3>
+        <div id="g-event-msg-${c.id}"></div>
+        <div id="g-event-${c.id}"><button class="btn plain small" type="button" id="g-event-load-${c.id}">ইভেন্ট ফি দেখুন</button></div></div>`;
+    }
     if (moduleOn("exams")) {
       html += `<div class="sub-box"><h3>পরীক্ষার ফলাফল</h3>
         <div id="g-results-${c.id}"><button class="btn plain small" type="button" data-g-load="g-results">ফলাফল দেখুন</button></div></div>`;
@@ -4832,7 +4837,9 @@
         const d = await API.rpc("guardian_summary", {
           p_token: store.guardian.token, p_student_id: c.id });
         const at = d.attendance, fe = d.fees, ex = d.latest_exam;
-        el.innerHTML = `<div class="stat-grid" style="margin:12px 0">
+        const td = d.today;
+        el.innerHTML = `${td ? `<p style="margin:12px 0 0"><span class="badge ${td.status === "present" ? "" : td.status === "absent" ? "off" : "warn"}">${esc(td.label)}</span></p>` : ""}
+        <div class="stat-grid" style="margin:12px 0">
           ${at ? `<div class="stat"><strong>${bnNum(at.present)} দিন</strong>
             <span>এই মাসে উপস্থিত</span></div>
           <div class="stat"><strong>${bnNum(at.absent)} দিন</strong>
@@ -5015,6 +5022,59 @@
       };
       document.getElementById("g-bk-load-" + c.id).onclick = loadBkash;
     }
+    if (moduleOn("fees")) {
+      const el = document.getElementById("g-event-" + c.id);
+      const msg = document.getElementById("g-event-msg-" + c.id);
+      const EV_STATUS = { due: "বাকি আছে", pending: "যাচাই হচ্ছে",
+        paid: "পরিশোধ হয়েছে", waived: "মওকুফ" };
+      const loadEvents = async () => {
+        el.innerHTML = `<div class="spinner">লোড হচ্ছে…</div>`;
+        try {
+          const list = await API.rpc("guardian_event_fees",
+            { p_token: store.guardian.token, p_student_id: c.id });
+          el.innerHTML = list.length ? list.map((e) => `
+            <div style="padding:8px 0;border-bottom:1px dashed var(--line)">
+              <span class="badge ${e.status === "paid" ? "" : e.status === "due" ? "off" : "warn"}">${EV_STATUS[e.status] || e.status}</span>
+              <span class="name-font">${esc(e.title)}</span> — <strong>${taka(e.amount)}</strong>
+              <div class="muted">${e.due_date ? `শেষ তারিখ: ${bnDate(e.due_date)}` : ""}
+              ${e.note ? `<br>${esc(e.note)}` : ""}
+              ${e.receipt_no ? `<br>রসিদ নম্বর: ${esc(e.receipt_no)}${e.method ? " · মাধ্যম: " + esc(METHOD[e.method] || e.method) : ""}` : ""}</div>
+              ${e.status === "due" && e.is_open && moduleOn("bkash") ? `
+              <form data-ev-form="${e.claim_id}" style="margin-top:8px">
+                <div class="grid2">
+                  <div><label>Transaction ID *</label><input name="trx_id" required placeholder="যেমন: ABC123XYZ"></div>
+                  <div><label>স্ক্রিনশট *</label><input name="screenshot" type="file" accept="image/*" required></div>
+                </div>
+                <div class="btn-row"><button class="btn small" type="submit">বিকাশে জমা দিন</button></div>
+              </form>` : ""}
+            </div>`).join("")
+            : `<p class="muted">এখন কোনো ইভেন্ট ফি নেই।</p>`;
+          el.querySelectorAll("[data-ev-form]").forEach((form) => {
+            form.onsubmit = async (ev) => {
+              ev.preventDefault();
+              const fd = new FormData(form);
+              const file = form.querySelector("[name=screenshot]").files[0];
+              const btn = form.querySelector("button[type=submit]");
+              btn.disabled = true; btn.textContent = "জমা হচ্ছে…";
+              try {
+                const shot = await compressImage(file, 900, 300000);
+                await API.rpc("guardian_submit_event_bkash",
+                  { p_token: store.guardian.token, p: {
+                    student_id: c.id, claim_id: form.dataset.evForm,
+                    trx_id: fd.get("trx_id"), screenshot_data: shot } });
+                msg.innerHTML = alertBox("ok",
+                  "জমা হয়েছে। মাদ্রাসা যাচাই করে অনুমোদন করলে রসিদ এখানেই দেখতে পাবেন।");
+                loadEvents();
+              } catch (e) {
+                msg.innerHTML = alertBox("error", e.message);
+                btn.disabled = false; btn.textContent = "বিকাশে জমা দিন";
+              }
+            };
+          });
+        } catch (e) { el.innerHTML = alertBox("error", e.message); }
+      };
+      document.getElementById("g-event-load-" + c.id).onclick = loadEvents;
+    }
     if (moduleOn("leave")) {
       const el = document.getElementById("g-leave-" + c.id);
       const msg = document.getElementById("g-leave-msg-" + c.id);
@@ -5103,7 +5163,8 @@
       || (Array.isArray(a.duties) && a.duties.includes(key))));
   }
   const DUTY_MENU_KEYS = { students: ["students", "applications", "classes"],
-    attendance: ["attendance"], fees: ["fees"], donors: ["donors"],
+    attendance: ["attendance"], fees: ["fees", "event-fees"],
+    donors: ["donors"],
     accounts: ["accounts"], bkash: ["bkash"], exams: ["exams"],
     routine: ["routine"], leave: ["leave"], library: ["library"],
     gallery: ["gallery"], files: ["files"], notices: ["notices"] };
@@ -5125,6 +5186,7 @@
     ["assistant", "সহকারী শেখান", true],
     ["duty", "দায়িত্ব দিন", true],
     ["attendance", "হাজিরা", true], ["fees", "ফি ও রসিদ", true],
+    ["event-fees", "ইভেন্ট ফি", true, "fees"],
     ["donors", "দাতা ও যাকাত", true], ["accounts", "আয়-ব্যয়", true],
     ["exams", "পরীক্ষা ও ফলাফল", true], ["routine", "রুটিন", true],
     ["leave", "ছুটির আবেদন", true], ["files", "ফাইল / পিডিএফ", true],
@@ -5304,6 +5366,9 @@
       ...(moduleOn("accounts") && (["muhtamim", "accountant"].includes(a.role)
           || hasDuty("accounts"))
         ? [["accounts", "আয়-ব্যয়"]] : []),
+      ...(moduleOn("fees") && (["muhtamim", "accountant"].includes(a.role)
+          || hasDuty("fees"))
+        ? [["event-fees", "ইভেন্ট ফি"]] : []),
       ...(moduleOn("routine") ? [["routine", "রুটিন"]] : []),
     ];
     shell(`<nav class="admin-topnav" aria-label="অ্যাডমিন মেনু">
@@ -6278,7 +6343,7 @@
               <div><label>পরিমাণ (টাকা) *</label><input name="amount" type="number" min="1" step="any" required inputmode="decimal"></div>
               <div><label>তারিখ</label><input name="paid_on" type="date" value="${todayStr()}"></div>
               <div><label>মাধ্যম</label><select name="method">
-                <option value="cash">নগদ</option><option value="bkash">বিকাশ</option><option value="bank">ব্যাংক</option>
+                <option value="cash">ক্যাশ</option><option value="nagad">নগদ</option><option value="bkash">বিকাশ</option><option value="bank">ব্যাংক</option>
               </select></div>
             </div>
             <div class="btn-row"><button class="btn" type="submit">টাকা গ্রহণ করে রসিদ দিন</button></div>
@@ -6408,7 +6473,7 @@
               <div><label>পরিমাণ (টাকা)</label><input name="amount" type="number" min="1" step="any" required inputmode="decimal"></div>
               <div><label>তারিখ</label><input name="paid_on" type="date" value="${todayStr()}"></div>
               <div><label>মাধ্যম</label><select name="method">
-                <option value="cash">নগদ</option><option value="bkash">বিকাশ</option><option value="bank">ব্যাংক</option>
+                <option value="cash">ক্যাশ</option><option value="nagad">নগদ</option><option value="bkash">বিকাশ</option><option value="bank">ব্যাংক</option>
               </select></div>
             </div>
             <div id="pay-due" class="muted" style="margin-top:8px"></div>
@@ -6718,7 +6783,7 @@
               <div><label>পরিমাণ (টাকা) *</label><input name="amount" type="number" min="1" step="any" required inputmode="decimal"></div>
               <div><label>তারিখ</label><input name="donated_on" type="date" value="${todayStr()}"></div>
               <div><label>মাধ্যম</label><select name="method">
-                <option value="cash">নগদ</option><option value="bkash">বিকাশ</option><option value="bank">ব্যাংক</option>
+                <option value="cash">ক্যাশ</option><option value="nagad">নগদ</option><option value="bkash">বিকাশ</option><option value="bank">ব্যাংক</option>
               </select></div>
             </div>
             <label>নোট (থাকলে)</label><input name="note">
@@ -8754,6 +8819,137 @@
       };
       document.getElementById("bk-status").onchange = load;
       load();
+    } catch (e) { adminError(e); }
+  }
+
+  // ---------- অ্যাডমিন: ইভেন্ট ফি ----------
+  async function pageAdminEventFees() {
+    if (!adminGuard()) return;
+    if (!moduleOn("fees")) { location.hash = "#/admin/students"; return; }
+    if (!["muhtamim", "accountant"].includes(store.admin.role)
+        && !hasDuty("fees")) {
+      adminShell("event-fees", `<section class="card">${alertBox("error",
+        "ইভেন্ট ফির অনুমতি শুধু মুহতামিম ও হিসাবরক্ষকের আছে।")}</section>`);
+      return;
+    }
+    adminShell("event-fees", `<div class="spinner">লোড হচ্ছে…</div>`);
+    try {
+      const data = await API.rpc("admin_event_fee_list",
+        { p_token: store.admin.token });
+      const EV_STATUS = { due: "বাকি", pending: "যাচাই হচ্ছে",
+        paid: "দিয়েছে", waived: "মওকুফ" };
+      adminShell("event-fees", `<section class="card"><h2>ইভেন্ট ফি</h2>
+        <p class="muted">সফর, অনুষ্ঠান ইত্যাদির জন্য আলাদা ফি। জামাত বাছলে ওই
+        জামাতের, না বাছলে সব ছাত্রের নামে দাবি তৈরি হবে। অভিভাবক বিকাশে
+        জমা দিলে বিকাশ পেমেন্ট পেজ থেকে অনুমোদন করলেই রসিদ হয়ে যাবে।</p>
+        <div id="ev-msg"></div>
+        <form id="ev-form"><input type="hidden" name="id">
+          <div class="grid2">
+            <div><label>ইভেন্টের নাম *</label><input name="title" required placeholder="যেমন: শিক্ষা সফর"></div>
+            <div><label>টাকা (প্রতি ছাত্র) *</label><input name="amount" type="number" min="1" step="any" required inputmode="decimal"></div>
+            <div><label>শেষ তারিখ</label><input name="due_date" type="date"></div>
+            <div><label>কোন জামাত</label><select name="class_id">
+              <option value="">সব জামাত</option>
+              ${data.classes.map((c) => `<option value="${c.id}">${esc(c.name)}${c.section ? " (" + esc(c.section) + ")" : ""}</option>`).join("")}
+            </select></div>
+          </div>
+          <label>নোট (অভিভাবক দেখবেন)</label>
+          <input name="note" placeholder="যেমন: সফরের বাস ভাড়াসহ">
+          <div class="btn-row"><button class="btn" type="submit">ইভেন্ট তৈরি করুন</button></div>
+        </form>
+        <div id="ev-list" style="margin-top:16px">
+        ${data.events.length ? data.events.map((e) => `
+          <div style="padding:12px 0;border-bottom:1px dashed var(--line)">
+            <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px">
+              <span class="name-font" style="font-size:1.1rem">${esc(e.title)}</span>
+              <span class="badge ${e.is_open ? "" : "off"}">${e.is_open ? "চলছে" : "বন্ধ"}</span>
+            </div>
+            <div class="muted">প্রতি ছাত্র ${taka(e.amount)}${e.class_name ? ` · জামাত: ${esc(e.class_name)}` : " · সব জামাত"}
+            ${e.due_date ? ` · শেষ তারিখ: ${bnDate(e.due_date)}` : ""}<br>
+            মোট ${bnNum(e.total)} জন · দিয়েছে ${bnNum(e.paid)} · যাচাই হচ্ছে ${bnNum(e.pending)}
+            · বাকি ${bnNum(e.due)} · উঠেছে ${taka(e.collected)}</div>
+            <div class="btn-row">
+              <button class="btn plain small" data-ev-claims="${e.id}">কে দিল কে বাকি</button>
+              <button class="btn plain small" data-ev-toggle="${e.id}" data-open="${e.is_open ? "0" : "1"}">${e.is_open ? "বন্ধ করুন" : "আবার চালু করুন"}</button>
+              <button class="btn danger small" data-ev-del="${e.id}">মুছুন</button>
+            </div>
+            <div id="ev-claims-${e.id}"></div>
+          </div>`).join("")
+          : `<p class="muted">এখনো কোনো ইভেন্ট তৈরি হয়নি।</p>`}
+        </div></section>`);
+      const msg = document.getElementById("ev-msg");
+      document.getElementById("ev-form").onsubmit = async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target);
+        try {
+          const r = await API.rpc("admin_event_fee_save",
+            { p_token: store.admin.token, p: {
+              title: fd.get("title"), amount: fd.get("amount"),
+              due_date: fd.get("due_date") || null,
+              class_id: fd.get("class_id") || null,
+              note: fd.get("note") || "" } });
+          msg.innerHTML = alertBox("ok",
+            `ইভেন্ট তৈরি হয়েছে। ${bnNum(r.claims)} জন ছাত্রের নামে দাবি গেছে।`);
+          setTimeout(pageAdminEventFees, 600);
+        } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+      };
+      document.querySelectorAll("[data-ev-toggle]").forEach((btn) =>
+        btn.onclick = async () => {
+          const e = data.events.find((x) => x.id === btn.dataset.evToggle);
+          try {
+            await API.rpc("admin_event_fee_save",
+              { p_token: store.admin.token, p: {
+                id: e.id, title: e.title, amount: e.amount,
+                due_date: e.due_date, note: e.note,
+                is_open: btn.dataset.open === "1" } });
+            pageAdminEventFees();
+          } catch (err) { msg.innerHTML = alertBox("error", err.message); }
+        });
+      document.querySelectorAll("[data-ev-del]").forEach((btn) =>
+        btn.onclick = async () => {
+          if (!confirm("ইভেন্টটা মুছে ফেলবেন?")) return;
+          try {
+            await API.rpc("admin_event_fee_delete",
+              { p_token: store.admin.token, p_id: btn.dataset.evDel });
+            pageAdminEventFees();
+          } catch (err) { msg.innerHTML = alertBox("error", err.message); }
+        });
+      document.querySelectorAll("[data-ev-claims]").forEach((btn) =>
+        btn.onclick = async () => {
+          const el = document.getElementById("ev-claims-" + btn.dataset.evClaims);
+          el.innerHTML = `<div class="spinner">লোড হচ্ছে…</div>`;
+          try {
+            const list = await API.rpc("admin_event_fee_claims",
+              { p_token: store.admin.token, p_event_id: btn.dataset.evClaims });
+            el.innerHTML = `<div class="table-scroll"><table class="list">
+              <thead><tr><th>ছাত্র</th><th>জামাত</th><th>টাকা</th><th>অবস্থা</th><th></th></tr></thead>
+              <tbody>${list.map((cl) => `<tr>
+                <td class="name-font">${esc(cl.student_name)}<br><span class="muted">${esc(cl.student_code)}${cl.roll_no ? " · রোল " + esc(cl.roll_no) : ""}</span></td>
+                <td>${esc(cl.class_name || "—")}</td><td>${taka(cl.amount)}</td>
+                <td><span class="badge ${cl.status === "paid" ? "" : cl.status === "due" ? "off" : "warn"}">${EV_STATUS[cl.status] || cl.status}</span>
+                ${cl.receipt_no ? `<br><span class="muted">${esc(cl.receipt_no)}${cl.method ? " · " + esc(METHOD[cl.method] || cl.method) : ""}</span>` : ""}</td>
+                <td style="white-space:nowrap">${cl.status === "due" || cl.status === "pending"
+                  ? `<select data-ev-method="${cl.id}" aria-label="মাধ্যম" style="width:auto;display:inline-block"><option value="cash">ক্যাশ</option><option value="nagad">নগদ</option><option value="bkash">বিকাশ</option><option value="bank">ব্যাংক</option></select> <button class="btn plain small" data-ev-collect="${cl.id}">টাকা নিন</button>
+                     <button class="btn plain small" data-ev-waive="${cl.id}">মওকুফ</button>` : ""}</td>
+              </tr>`).join("")}</tbody></table></div>`;
+            const act = async (claimId, action, text) => {
+              try {
+                const sel = el.querySelector(`[data-ev-method="${claimId}"]`);
+                const r = await API.rpc("admin_event_fee_collect",
+                  { p_token: store.admin.token, p_claim_id: claimId,
+                    p_action: action,
+                    p_method: action === "paid" && sel ? sel.value : "cash" });
+                msg.innerHTML = alertBox("ok", text +
+                  (r.receipt_no ? ` রসিদ নম্বর: ${r.receipt_no}` : ""));
+                pageAdminEventFees();
+              } catch (err) { msg.innerHTML = alertBox("error", err.message); }
+            };
+            el.querySelectorAll("[data-ev-collect]").forEach((b) =>
+              b.onclick = () => act(b.dataset.evCollect, "paid", "আদায় হয়েছে।"));
+            el.querySelectorAll("[data-ev-waive]").forEach((b) =>
+              b.onclick = () => act(b.dataset.evWaive, "waived", "মওকুফ করা হয়েছে।"));
+          } catch (err) { el.innerHTML = alertBox("error", err.message); }
+        });
     } catch (e) { adminError(e); }
   }
 
@@ -10847,6 +11043,7 @@
     else if (h === "#/admin/classes") pageAdminClasses();
     else if (h === "#/admin/attendance") pageAdminAttendance();
     else if (h === "#/admin/fees") pageAdminFees();
+    else if (h === "#/admin/event-fees") pageAdminEventFees();
     else if (h === "#/admin/donors") pageAdminDonors();
     else if (h === "#/admin/accounts") pageAdminAccounts();
     else if (h === "#/admin/exams") pageAdminExams();
