@@ -5099,6 +5099,7 @@
     ["students", "ছাত্র", true], ["applications", "ভর্তি আবেদন", true],
     ["classes", "জামাত / ক্লাস", true], ["settings", "সেটিংস", true],
     ["sajan", "ওয়েবসাইট সাজান", true],
+    ["assistant", "সহকারী শেখান", true],
     ["attendance", "হাজিরা", true], ["fees", "ফি ও রসিদ", true],
     ["donors", "দাতা ও যাকাত", true], ["accounts", "আয়-ব্যয়", true],
     ["exams", "পরীক্ষা ও ফলাফল", true], ["routine", "রুটিন", true],
@@ -5295,7 +5296,7 @@
         ${ADMIN_MENU.filter(([k, t, ready, mod]) => moduleOn(mod || k) &&
           (!isTeacher || ["home", "attendance", "exams", "routine",
             "leave", "notices"].includes(k)) &&
-          ((k !== "subscription" && k !== "sajan") || isInstitutionAdmin())).map(([k, t, ready]) => ready
+          ((k !== "subscription" && k !== "sajan" && k !== "assistant") || isInstitutionAdmin())).map(([k, t, ready]) => ready
           ? `<a href="#/admin/${k}" class="${k === active ? "active" : ""}">${t}</a>`
           : `<span class="soon">${t}<span class="soon-tag">পরের ধাপে</span></span>`).join("")}
         <a href="#" id="a-logout">লগআউট</a>
@@ -5746,7 +5747,7 @@
       const f = d.fees;
       const quick = ADMIN_MENU.filter(([k, t, ready, mod]) => k !== "home"
         && moduleOn(mod || k)
-        && ((k !== "subscription" && k !== "sajan") || isInstitutionAdmin()));
+        && ((k !== "subscription" && k !== "sajan" && k !== "assistant") || isInstitutionAdmin()));
       adminShell("home", `
         <section class="card"><h2>হোম</h2>
           <div class="stat-grid">
@@ -7770,6 +7771,172 @@
   // AI নয় — প্রতিষ্ঠান অ্যাডমিন (muhtamim) নিজে অংশ ধরে সাজাবেন,
   // সব ডেটাবেসে save হবে। শিক্ষক/নোটিশ/গ্যালারি/জামাতের ডেটা
   // বিদ্যমান পেজগুলোর একই ডেটা (ডুপ্লিকেট নয়)।
+  // ---------- অ্যাডমিন: সহকারী শেখান (শুধু প্রতিষ্ঠান অ্যাডমিন) ----------
+  // ওয়েবসাইটের সহকারী এই প্রতিষ্ঠানেরই কথা বলবে। অ্যাডমিন লিখে
+  // দিয়েও শেখাতে পারবেন, আবার সহকারীর সঙ্গে চ্যাট করে করেও —
+  // চ্যাটে শেখানো কথা সংরক্ষিত হয়ে ভিজিটরদের কাছে সেভাবেই যাবে।
+  // শেখানো কথা দেখা/মোছা এখানেই। সার্ভারেও muhtamim যাচাই হয়।
+  async function pageAdminAssistant() {
+    if (!adminGuard()) return;
+    if (!isInstitutionAdmin()) { location.hash = "#/admin/students"; return; }
+    adminShell("assistant", `<div class="spinner">লোড হচ্ছে…</div>`);
+    const tok = store.admin.token;
+    let notes = [];
+    try {
+      notes = await API.rpc("admin_assistant_notes", { p_token: tok });
+    } catch (e) { adminError(e); return; }
+    const apiBase = location.hostname === "pathangon.com" ||
+      location.hostname === "www.pathangon.com"
+      ? "" : "https://pathangon.com";
+    const noteRow = (n) => `
+      <div class="pa-note-row">
+        <div>${esc(n.body)}
+          <div class="muted" style="font-size:.85rem">
+            ${n.source === "chat" ? "চ্যাটে শেখানো" : "লিখে শেখানো"} ·
+            ${bnDate(n.created_at)}</div></div>
+        <button class="btn danger small" type="button"
+          data-note-del="${n.id}">মুছুন</button>
+      </div>`;
+    adminShell("assistant", `
+      <section class="card">
+        <h2>সহকারী শেখান</h2>
+        <p class="muted">আপনার ওয়েবসাইটের সহকারী ভিজিটরদের এই
+          প্রতিষ্ঠানের নিয়ম-শৃঙ্খলা, সুবিধা আর ভর্তির কথা বলবে।
+          প্রতিষ্ঠানের নাম, ঠিকানা, ভর্তির তথ্য, নোটিশ সে নিজে থেকেই
+          জানে। এর বাইরে যা শেখাতে চান, এখানে লিখে দিন বা নিচে
+          চ্যাট করে শেখান — শেখানো কথা সঙ্গে সঙ্গে কার্যকর হবে।</p>
+        <div id="pa-note-msg"></div>
+        <form id="pa-note-form">
+          <label>লিখে শেখান</label>
+          <textarea name="body" rows="3" maxlength="2000"
+            placeholder="যেমন: ভর্তি চলবে ১৫ জানুয়ারি পর্যন্ত। আবাসিক ছাত্রদের মাসিক খরচ ৩,৫০০ টাকা।"></textarea>
+          <div class="btn-row"><button class="btn" type="submit">
+            শেখান</button></div>
+        </form>
+        <h3 style="margin:18px 0 6px">শেখানো কথা (${notes.length})</h3>
+        <div id="pa-note-list">
+          ${notes.length ? notes.map(noteRow).join("")
+            : `<p class="muted">এখনো কিছু শেখানো হয়নি।</p>`}
+        </div>
+      </section>
+      <section class="card">
+        <h2>চ্যাট করে শেখান</h2>
+        <p class="muted">সহকারীর সঙ্গে কথা বলে শেখান। যেমন বলুন:
+          "মনে রেখো, শুক্রবার অফিস বন্ধ থাকে" — সে বুঝে মনে রাখবে,
+          তারপর ভিজিটরদের সেভাবেই বলবে।</p>
+        <div class="pa-teach-chat" id="pa-teach-chat"></div>
+        <form id="pa-teach-form" class="pa-chat-form"
+          style="border:0;padding:10px 0 0">
+          <input id="pa-teach-input" type="text" maxlength="2000"
+            placeholder="সহকারীকে শেখান…" autocomplete="off">
+          <button type="submit">পাঠান</button>
+        </form>
+      </section>`);
+    const msg = document.getElementById("pa-note-msg");
+    const list = document.getElementById("pa-note-list");
+    async function reloadNotes() {
+      notes = await API.rpc("admin_assistant_notes", { p_token: tok });
+      list.innerHTML = notes.length ? notes.map(noteRow).join("")
+        : `<p class="muted">এখনো কিছু শেখানো হয়নি।</p>`;
+      bindDelete();
+    }
+    function bindDelete() {
+      list.querySelectorAll("[data-note-del]").forEach((b) => {
+        b.onclick = async () => {
+          if (!confirm("এই শেখানো কথাটা মুছে ফেলবেন?")) return;
+          b.disabled = true;
+          try {
+            await API.rpc("admin_assistant_delete_note",
+              { p_token: tok, p_id: b.dataset.noteDel });
+            msg.innerHTML = alertBox("ok", "মুছে ফেলা হয়েছে।");
+            await reloadNotes();
+          } catch (e) {
+            msg.innerHTML = alertBox("error", e.message);
+            b.disabled = false;
+          }
+        };
+      });
+    }
+    bindDelete();
+    document.getElementById("pa-note-form").onsubmit = async (ev) => {
+      ev.preventDefault();
+      const body = ev.target.body.value.trim();
+      if (!body) {
+        msg.innerHTML = alertBox("error", "শেখানোর কথা লিখুন।");
+        return;
+      }
+      const btn = ev.target.querySelector("button");
+      btn.disabled = true;
+      try {
+        await API.rpc("admin_assistant_add_note",
+          { p_token: tok, p_body: body, p_source: "written" });
+        ev.target.reset();
+        msg.innerHTML = alertBox("ok",
+          "শেখানো হয়েছে। এখন থেকে সহকারী ভিজিটরদের এভাবেই বলবে।");
+        await reloadNotes();
+      } catch (e) {
+        msg.innerHTML = alertBox("error", e.message);
+      } finally { btn.disabled = false; }
+    };
+    // চ্যাট করে শেখানো
+    const chatBox = document.getElementById("pa-teach-chat");
+    const teachHistory = [];
+    let teachBusy = false;
+    const addTeachMsg = (text, cls) => {
+      const div = document.createElement("div");
+      div.className = "pa-msg " + cls;
+      div.textContent = text;
+      chatBox.appendChild(div);
+      chatBox.scrollTop = chatBox.scrollHeight;
+      return div;
+    };
+    addTeachMsg("আসসালামু আলাইকুম। আমি আপনার প্রতিষ্ঠানের সহকারী। " +
+      "আমাকে যা শেখাতে চান বলুন, আমি মনে রেখে ভিজিটরদের সেভাবেই বলব।",
+      "bot");
+    document.getElementById("pa-teach-form").onsubmit = async (ev) => {
+      ev.preventDefault();
+      const input = document.getElementById("pa-teach-input");
+      const text = input.value.trim();
+      if (!text || teachBusy) return;
+      teachBusy = true;
+      input.value = "";
+      addTeachMsg(text, "user");
+      const typing = addTeachMsg("লিখছে…", "bot typing");
+      try {
+        const r = await fetch(apiBase + "/api/institute-teach", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            slug: API.slug, token: tok, message: text,
+            history: teachHistory
+          })
+        });
+        const data = await r.json().catch(() => ({}));
+        typing.remove();
+        if (r.status === 200 && data.reply) {
+          addTeachMsg(data.reply, "bot");
+          teachHistory.push(
+            { role: "user", text },
+            { role: "model", text: data.reply });
+          if (data.saved) await reloadNotes();
+        } else if (data.error === "daily_limit") {
+          addTeachMsg("দুঃখিত, আজকের শেখানোর সীমা শেষ। কাল আবার " +
+            "চেষ্টা করুন, অথবা উপরে লিখে শেখান।", "bot");
+        } else {
+          addTeachMsg("দুঃখিত, এখন উত্তর দেওয়া যাচ্ছে না। উপরে " +
+            "লিখে শেখাতে পারবেন।", "bot");
+        }
+      } catch (_) {
+        typing.remove();
+        addTeachMsg("দুঃখিত, সংযোগে সমস্যা হচ্ছে। উপরে লিখে " +
+          "শেখাতে পারবেন।", "bot");
+      } finally {
+        teachBusy = false;
+        input.focus();
+      }
+    };
+  }
+
   async function pageAdminSajan() {
     if (!adminGuard()) return;
     if (!isInstitutionAdmin()) { location.hash = "#/admin/students"; return; }
@@ -10486,6 +10653,11 @@
       site = await API.rpc(full ? "public_site" : "site_core",
         { p_slug: API.slug });
       if (site) site._full = !!full;
+      window.PA_SITE = site ? {
+        name: (site.settings && site.settings.name) || site.name || "",
+        active: site.active !== false && site.found !== false,
+        type: site.institution_type || ""
+      } : null;
     } catch (_) { site = null; }
   }
   function needsFullSite(h) {
@@ -10537,6 +10709,7 @@
     else if (h === "#/admin/subscription") pageAdminSubscription();
     else if (h === "#/admin/settings") pageAdminSettings();
     else if (h === "#/admin/sajan") pageAdminSajan();
+    else if (h === "#/admin/assistant") pageAdminAssistant();
     else { pageHome(); applySectionVisibility(); }
   }
   window.addEventListener("hashchange", route);
