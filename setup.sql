@@ -6861,3 +6861,3955 @@ end $$;
 -- ---------- অনুমতি ----------
 revoke execute on function super_set_do_not_call(uuid, uuid, boolean) from public;
 grant execute on function super_set_do_not_call(uuid, uuid, boolean) to anon, authenticated;
+
+-- ============================================================
+-- পাঠাঙ্গন — ধাপ ১৫: পরিমাণ না মিললে সঠিক হিসাব জানানো
+-- (২০২৬-১২-২৭, রাসেল ভাইয়ের নির্দেশ)
+-- step14.sql-এর পর চালাতে হবে। idempotent: আবার চালালেও ক্ষতি নেই।
+--
+-- যা হয়: amount_mismatch হলে কাস্টমার শুধু "মেলেনি" নয়,
+-- অর্ডারের পরিমাণ, আসলে পাঠানো পরিমাণ (TrxID + পাঠানো নম্বর
+-- মিলে যাওয়া অফিসিয়াল SMS থেকে) আর কত টাকা কম/বেশি —
+-- সবই বার্তায় দেখতে পায়। অন্য সব অবস্থার বার্তা আগের মতোই।
+-- ============================================================
+
+-- অর্ডার অনুযায়ী বার্তা: amount_mismatch হলে হিসাবসহ,
+-- না হলে আগের payment_status_message-ই।
+create or replace function payment_order_message(p_order_id uuid)
+returns text language plpgsql stable security definer
+set search_path = public, extensions as $$
+declare
+  o pathangon_payment_orders;
+  v_sent int;
+begin
+  select * into o from pathangon_payment_orders where id = p_order_id;
+  if o.id is null then
+    return payment_status_message(null);
+  end if;
+  if o.status <> 'amount_mismatch' then
+    return payment_status_message(o.status);
+  end if;
+  -- পাঠানো পরিমাণ: বাঁধা SMS থেকে; না থাকলে TrxID + নম্বর মিলিয়ে
+  select s.parsed_amount into v_sent
+    from pathangon_payment_sms s
+   where s.id = o.matched_sms_id;
+  if v_sent is null and o.trx_id is not null then
+    select s.parsed_amount into v_sent
+      from pathangon_payment_sms s
+     where s.is_official and s.parsed_trx_id = o.trx_id
+       and s.parsed_sender_number = o.sender_number;
+  end if;
+  if v_sent is null then
+    return 'পাঠানো টাকার পরিমাণ অর্ডারের পরিমাণের সঙ্গে মেলেনি। '
+      || 'অর্ডারের পরিমাণ ৳' || o.amount || '। আমাদের সঙ্গে যোগাযোগ করুন।';
+  end if;
+  if v_sent < o.amount then
+    return 'পাঠানো টাকার পরিমাণ মেলেনি। অর্ডারের পরিমাণ ৳' || o.amount
+      || ', আপনি পাঠিয়েছেন ৳' || v_sent
+      || ' — ৳' || (o.amount - v_sent) || ' কম পাঠানো হয়েছে। '
+      || 'বাকি টাকা পাঠিয়ে নতুন TrxID জমা দিন, অথবা আমাদের সঙ্গে যোগাযোগ করুন।';
+  elsif v_sent > o.amount then
+    return 'পাঠানো টাকার পরিমাণ মেলেনি। অর্ডারের পরিমাণ ৳' || o.amount
+      || ', আপনি পাঠিয়েছেন ৳' || v_sent
+      || ' — ৳' || (v_sent - o.amount) || ' বেশি পাঠানো হয়েছে। '
+      || 'আমাদের সঙ্গে যোগাযোগ করুন, আমরা চালু করে দেব।';
+  else
+    return payment_status_message(o.status);
+  end if;
+end $$;
+
+revoke execute on function payment_order_message(uuid)
+  from public, anon, authenticated;
+
+-- ---------- পাবলিক RPC: TrxID জমা (বার্তা হিসাবসহ) ----------
+create or replace function payment_submit_trx(
+  p_order_id uuid, p_trx_id text, p_sender_number text default null)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  o pathangon_payment_orders;
+  v_trx text := upper(regexp_replace(coalesce(p_trx_id, ''),
+                                     '[^A-Za-z0-9]', '', 'g'));
+  v_sender text := payment_normalize_number(p_sender_number);
+  v_status text;
+begin
+  if v_trx !~ '^[A-Z0-9]{6,20}$' then
+    raise exception 'সঠিক TrxID দিন।';
+  end if;
+  if v_sender is null then
+    raise exception
+      'যে নম্বর থেকে টাকা পাঠিয়েছেন সেই সঠিক মোবাইল নম্বর দিন (01 দিয়ে শুরু, ১১ সংখ্যা)।';
+  end if;
+  select * into o from pathangon_payment_orders
+   where id = p_order_id for update;
+  if o.id is null then
+    raise exception 'অর্ডার পাওয়া যায়নি।';
+  end if;
+
+  -- একই নম্বর + একই TrxID আবার দিলে আগের অবস্থাই ফেরত
+  -- (নতুন করে কিছু হয় না); নম্বর বদলে আবার জমা দেওয়া যায়
+  if o.trx_id = v_trx and o.sender_number = v_sender
+     and o.status in ('matched', 'approved',
+                      'amount_mismatch', 'sender_mismatch') then
+    return jsonb_build_object(
+      'order_id', o.id, 'status', o.status, 'amount', o.amount,
+      'sender_number', o.sender_number,
+      'message_bn', payment_order_message(o.id));
+  end if;
+  if o.status in ('matched', 'approved') then
+    raise exception 'এই অর্ডারের পেমেন্ট ইতিমধ্যে যাচাই হয়ে গেছে।';
+  end if;
+  if o.status = 'rejected' then
+    raise exception 'এই অর্ডারটি বাতিল করা হয়েছে। নতুন অর্ডার করুন।';
+  end if;
+
+  -- একই TrxID অন্য অর্ডারে চলমান/মিলে যাওয়া/অনুমোদিত থাকলে নয়।
+  -- sender_mismatch অর্ডার এই তালিকায় নেই: অন্যের TrxID ভুল নম্বরে
+  -- বসানো অর্ডার আসল মালিকের জমা আটকাতে পারবে না।
+  if exists (select 1 from pathangon_payment_orders
+              where trx_id = v_trx and id <> o.id
+                and status in ('submitted', 'matched',
+                               'amount_mismatch', 'approved')) then
+    raise exception 'এই TrxID ইতিমধ্যে অন্য অর্ডারে ব্যবহৃত হয়েছে।';
+  end if;
+  -- অফিসিয়াল SMS-টা অন্য অর্ডারে বাঁধা থাকলেও নয়
+  if exists (select 1 from pathangon_payment_sms
+              where is_official and parsed_trx_id = v_trx
+                and matched_order_id is not null
+                and matched_order_id <> o.id) then
+    raise exception 'এই TrxID ইতিমধ্যে অন্য অর্ডারে ব্যবহৃত হয়েছে।';
+  end if;
+
+  -- আগের ভুল TrxID বদলে নতুনটা বসানো যায় (submitted/amount_mismatch
+  -- অবস্থায়); আগের SMS-এর বাঁধন ছাড়িয়ে দেওয়া হয়
+  if o.matched_sms_id is not null then
+    update pathangon_payment_sms set matched_order_id = null
+     where id = o.matched_sms_id and matched_order_id = o.id;
+  end if;
+  update pathangon_payment_orders
+     set trx_id = v_trx, sender_number = v_sender,
+         status = 'submitted', matched_sms_id = null,
+         updated_at = now()
+   where id = o.id;
+
+  v_status := payment_try_match(o.id);
+  select subscription_extended_until into o.subscription_extended_until
+    from pathangon_payment_orders where id = o.id;
+  return jsonb_build_object(
+    'order_id', o.id, 'status', v_status, 'amount', o.amount,
+    'sender_number', v_sender,
+    'subscription_extended_until', o.subscription_extended_until,
+    'message_bn', payment_order_message(o.id));
+end $$;
+
+-- ---------- পাবলিক RPC: অর্ডারের অবস্থা (বার্তা হিসাবসহ) ----------
+create or replace function payment_order_status(p_order_id uuid)
+returns jsonb language plpgsql stable security definer
+set search_path = public, extensions as $$
+declare o pathangon_payment_orders;
+begin
+  select * into o from pathangon_payment_orders where id = p_order_id;
+  if o.id is null then
+    raise exception 'অর্ডার পাওয়া যায়নি।';
+  end if;
+  return jsonb_build_object(
+    'order_id', o.id,
+    'order_code', o.order_code,
+    'status', o.status,
+    'amount', o.amount,
+    'package', o.package,
+    'billing', o.billing,
+    'product', o.product,
+    'order_type', o.order_type,
+    'subscription_extended_until', o.subscription_extended_until,
+    'message_bn', payment_order_message(o.id));
+end $$;
+
+revoke execute on function payment_submit_trx(uuid, text, text) from public;
+revoke execute on function payment_order_status(uuid) from public;
+grant execute on function payment_submit_trx(uuid, text, text)
+  to anon, authenticated;
+grant execute on function payment_order_status(uuid)
+  to anon, authenticated;
+
+-- ===== ধাপ ১৬: নিজের সিম থেকে SMS পাঠানো (step16.sql) =====
+-- ============================================================
+-- পাঠাঙ্গন — ধাপ ১৬: নিজের সিম থেকে SMS পাঠানো (আউটবক্স)
+-- (২০২৬-১২-২৭, রাসেল ভাইয়ের নির্দেশ)
+-- step15.sql-এর পর চালাতে হবে। idempotent: আবার চালালেও ক্ষতি নেই।
+--
+-- যা হয়:
+--  * pathangon_sms_outbox টেবিলে পাঠানোর SMS জমে (queued)।
+--  * পেমেন্ট ফোনের অ্যাপ (v1.2) ডিভাইস সিক্রেট দিয়ে sms_claim
+--    ডেকে ব্যাচে SMS নেয়, নিজের সিম (Cirkle প্যাক) থেকে পাঠায়,
+--    তারপর sms_report দিয়ে সফল/ব্যর্থ জানায়।
+--  * sms_enqueue শুধু লগইন করা অ্যাডমিন/সুপার অ্যাডমিনের সেশন
+--    টোকেন দিয়ে ডাকা যায় — anon-এর জন্য খোলা নয়।
+--  * sms_enqueue_test ডিভাইস সিক্রেট দিয়ে শুধু পরীক্ষার SMS
+--    কিউতে রাখে (দিনে সর্বোচ্চ ১০টি), যাতে অ্যাপ থেকেই
+--    পাঠানো পরীক্ষা করা যায়।
+--  * টেবিলে সরাসরি অ্যাক্সেস কারো নয় (RLS + revoke), RPC only।
+-- ============================================================
+
+-- ---------- টেবিল: SMS আউটবক্স ----------
+create table if not exists pathangon_sms_outbox (
+  id uuid primary key default gen_random_uuid(),
+  institution_id uuid references madrasas(id) on delete set null,
+  to_number text not null,
+  body text not null,
+  status text not null default 'queued'
+    check (status in ('queued', 'sending', 'sent', 'failed')),
+  purpose text not null default 'general',
+  attempts int not null default 0,
+  error text,
+  device_id uuid references pathangon_payment_devices(id) on delete set null,
+  created_at timestamptz not null default now(),
+  claimed_at timestamptz,
+  sent_at timestamptz
+);
+alter table pathangon_sms_outbox
+  add column if not exists institution_id uuid
+    references madrasas(id) on delete set null;
+alter table pathangon_sms_outbox
+  add column if not exists purpose text not null default 'general';
+alter table pathangon_sms_outbox
+  add column if not exists attempts int not null default 0;
+alter table pathangon_sms_outbox
+  add column if not exists error text;
+alter table pathangon_sms_outbox
+  add column if not exists device_id uuid
+    references pathangon_payment_devices(id) on delete set null;
+alter table pathangon_sms_outbox
+  add column if not exists claimed_at timestamptz;
+alter table pathangon_sms_outbox
+  add column if not exists sent_at timestamptz;
+create index if not exists pathangon_sms_outbox_queue_idx
+  on pathangon_sms_outbox (status, created_at);
+
+alter table pathangon_sms_outbox enable row level security;
+revoke all on pathangon_sms_outbox from public, anon, authenticated;
+
+-- ---------- সাহায্যকারী: ডিভাইস সিক্রেট যাচাই ----------
+-- পেমেন্ট SMS-এর মতোই hash মিলিয়ে; active ডিভাইসই শুধু।
+-- বাইরে থেকে ডাকা যাবে না।
+create or replace function sms_device_by_secret(p_secret text)
+returns pathangon_payment_devices
+language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  d pathangon_payment_devices;
+begin
+  if coalesce(p_secret, '') = '' then
+    raise exception 'ডিভাইস যাচাই ব্যর্থ।';
+  end if;
+  select * into d from pathangon_payment_devices
+   where secret_hash = encode(digest(p_secret, 'sha256'), 'hex')
+     and active;
+  if d.id is null then
+    raise exception 'ডিভাইস যাচাই ব্যর্থ।';
+  end if;
+  update pathangon_payment_devices set last_seen_at = now() where id = d.id;
+  return d;
+end $$;
+revoke execute on function sms_device_by_secret(text)
+  from public, anon, authenticated;
+
+-- ---------- SMS কিউতে রাখা (অ্যাডমিন/সুপার অ্যাডমিন সেশন) ----------
+-- সুপার অ্যাডমিন যেকোনো প্রতিষ্ঠানের (বা প্রতিষ্ঠান ছাড়া) SMS
+-- রাখতে পারবে; প্রতিষ্ঠানের অ্যাডমিন (muhtamim) শুধু নিজের
+-- প্রতিষ্ঠানের। অন্য ভূমিকা পারবে না।
+create or replace function sms_enqueue(
+  p_token uuid, p_to text, p_body text,
+  p_institution uuid default null, p_purpose text default 'general')
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  a admin_users;
+  v_to text := payment_normalize_number(p_to);
+  v_body text := trim(coalesce(p_body, ''));
+  v_inst uuid := p_institution;
+  v_id uuid;
+begin
+  a := session_admin(p_token);
+  if a.id is null then
+    raise exception 'লগইন মেয়াদ শেষ। আবার লগইন করুন।';
+  end if;
+  if a.role = 'super_admin' then
+    null; -- যেকোনো প্রতিষ্ঠান বা প্রতিষ্ঠান ছাড়া
+  elsif a.role = 'muhtamim' then
+    if v_inst is not null and v_inst <> a.madrasa_id then
+      raise exception 'শুধু নিজের প্রতিষ্ঠানের SMS পাঠানো যাবে।';
+    end if;
+    v_inst := a.madrasa_id;
+  else
+    raise exception 'SMS পাঠানোর অনুমতি নেই।';
+  end if;
+  if v_to is null then
+    raise exception 'সঠিক মোবাইল নম্বর দিন (01 দিয়ে শুরু, ১১ সংখ্যা)।';
+  end if;
+  if v_body = '' or length(v_body) > 1000 then
+    raise exception 'SMS-এর লেখা ঠিক নেই।';
+  end if;
+  insert into pathangon_sms_outbox
+    (institution_id, to_number, body, purpose)
+  values (v_inst, v_to, v_body,
+          coalesce(nullif(trim(coalesce(p_purpose, '')), ''), 'general'))
+  returning id into v_id;
+  return jsonb_build_object('id', v_id, 'to_number', v_to, 'status', 'queued');
+end $$;
+
+-- ---------- পরীক্ষার SMS কিউতে রাখা (ডিভাইস সিক্রেট) ----------
+-- অ্যাপ থেকে পাঠানো পরীক্ষার জন্য। দিনে সর্বোচ্চ ১০টি টেস্ট SMS,
+-- যাতে সিক্রেট ফাঁস হলেও সিমের ব্যালান্স শেষ না হয়।
+create or replace function sms_enqueue_test(
+  p_secret text, p_to text, p_body text)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  d pathangon_payment_devices;
+  v_to text := payment_normalize_number(p_to);
+  v_body text := trim(coalesce(p_body, ''));
+  v_today int;
+  v_id uuid;
+begin
+  d := sms_device_by_secret(p_secret);
+  if v_to is null then
+    raise exception 'সঠিক মোবাইল নম্বর দিন (01 দিয়ে শুরু, ১১ সংখ্যা)।';
+  end if;
+  if v_body = '' or length(v_body) > 1000 then
+    raise exception 'SMS-এর লেখা ঠিক নেই।';
+  end if;
+  select count(*) into v_today from pathangon_sms_outbox
+   where purpose = 'test'
+     and (created_at at time zone 'Asia/Dhaka')::date
+         = (now() at time zone 'Asia/Dhaka')::date;
+  if v_today >= 10 then
+    raise exception 'আজকের টেস্ট SMS-এর সীমা (১০টি) শেষ। কাল আবার চেষ্টা করুন।';
+  end if;
+  insert into pathangon_sms_outbox (to_number, body, purpose)
+  values (v_to, v_body, 'test')
+  returning id into v_id;
+  return jsonb_build_object('id', v_id, 'to_number', v_to, 'status', 'queued');
+end $$;
+
+-- ---------- অ্যাপের জন্য ব্যাচে SMS নেওয়া (ডিভাইস সিক্রেট) ----------
+-- queued SMS সর্বোচ্চ p_limitটি (১–৫০, ডিফল্ট ২০) sending করে
+-- ফেরত দেয়। ৫ মিনিটের বেশি sending পড়ে থাকলে (অ্যাপ মরে
+-- গেলে/নেট গেলে) আবার queued হয়ে যায়, যাতে SMS হারিয়ে না যায়।
+create or replace function sms_claim(
+  p_secret text, p_limit int default 20)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  d pathangon_payment_devices;
+  v_limit int := least(greatest(coalesce(p_limit, 20), 1), 50);
+  v_items jsonb;
+begin
+  d := sms_device_by_secret(p_secret);
+
+  update pathangon_sms_outbox
+     set status = 'queued', claimed_at = null, device_id = null
+   where status = 'sending'
+     and claimed_at < now() - interval '5 minutes';
+
+  with picked as (
+    select id from pathangon_sms_outbox
+     where status = 'queued'
+     order by created_at
+     limit v_limit
+     for update skip locked
+  ), claimed as (
+    update pathangon_sms_outbox o
+       set status = 'sending', claimed_at = now(),
+           device_id = d.id, attempts = o.attempts + 1
+      from picked p
+     where o.id = p.id
+    returning o.id, o.to_number, o.body, o.created_at
+  )
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'id', id, 'to_number', to_number, 'body', body)
+           order by created_at), '[]'::jsonb)
+    into v_items
+    from claimed;
+
+  return jsonb_build_object('items', v_items);
+end $$;
+
+-- ---------- পাঠানোর ফল জানানো (ডিভাইস সিক্রেট) ----------
+create or replace function sms_report(
+  p_secret text, p_id uuid, p_ok boolean, p_error text default null)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  d pathangon_payment_devices;
+  o pathangon_sms_outbox;
+begin
+  d := sms_device_by_secret(p_secret);
+  select * into o from pathangon_sms_outbox where id = p_id;
+  if o.id is null then
+    raise exception 'SMS পাওয়া যায়নি।';
+  end if;
+  if o.status in ('sent', 'failed') then
+    -- আগেই ফল জানানো হয়েছে; আবার জানালে আগেরটাই থাকবে
+    return jsonb_build_object('id', o.id, 'status', o.status);
+  end if;
+  if coalesce(p_ok, false) then
+    update pathangon_sms_outbox
+       set status = 'sent', sent_at = now(), error = null,
+           device_id = d.id
+     where id = p_id;
+    return jsonb_build_object('id', p_id, 'status', 'sent');
+  else
+    update pathangon_sms_outbox
+       set status = 'failed',
+           error = left(coalesce(nullif(trim(coalesce(p_error, '')), ''),
+                                 'পাঠানো যায়নি'), 500),
+           device_id = d.id
+     where id = p_id;
+    return jsonb_build_object('id', p_id, 'status', 'failed');
+  end if;
+end $$;
+
+-- ---------- আউটবক্সের অবস্থা (সুপার অ্যাডমিন) ----------
+create or replace function sms_outbox_status(p_token uuid)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  a admin_users;
+begin
+  a := session_admin(p_token);
+  if a.id is null or a.role <> 'super_admin' then
+    raise exception 'অনুমতি নেই।';
+  end if;
+  return jsonb_build_object(
+    'queued',  (select count(*) from pathangon_sms_outbox where status = 'queued'),
+    'sending', (select count(*) from pathangon_sms_outbox where status = 'sending'),
+    'sent_today', (select count(*) from pathangon_sms_outbox
+                    where status = 'sent'
+                      and (sent_at at time zone 'Asia/Dhaka')::date
+                          = (now() at time zone 'Asia/Dhaka')::date),
+    'failed_today', (select count(*) from pathangon_sms_outbox
+                      where status = 'failed'
+                        and (created_at at time zone 'Asia/Dhaka')::date
+                            = (now() at time zone 'Asia/Dhaka')::date));
+end $$;
+
+-- ---------- অনুমতি: RPC ডাকা যাবে, ভেতরে টোকেন/সিক্রেট যাচাই ----------
+revoke execute on function
+  sms_enqueue(uuid, text, text, uuid, text) from public;
+revoke execute on function sms_enqueue_test(text, text, text) from public;
+revoke execute on function sms_claim(text, int) from public;
+revoke execute on function sms_report(text, uuid, boolean, text) from public;
+revoke execute on function sms_outbox_status(uuid) from public;
+
+grant execute on function
+  sms_enqueue(uuid, text, text, uuid, text) to anon, authenticated;
+grant execute on function sms_enqueue_test(text, text, text)
+  to anon, authenticated;
+grant execute on function sms_claim(text, int) to anon, authenticated;
+grant execute on function sms_report(text, uuid, boolean, text)
+  to anon, authenticated;
+grant execute on function sms_outbox_status(uuid) to anon, authenticated;
+-- ============================================================
+-- পাঠাঙ্গন — ধাপ ১৭: অ্যাডমিন প্যানেল থেকে SMS + পাসওয়ার্ড কোড
+-- (২০২৬-১২-২৭, রাসেল ভাইয়ের নির্দেশ)
+-- step16.sql-এর পর চালাতে হবে। idempotent: আবার চালালেও ক্ষতি নেই।
+--
+-- যা হয়:
+--  * অ্যাডমিনের মোবাইল নম্বর (admin_users.mobile) — একজনের একটাই
+--    username, লগইন username অথবা মোবাইল নম্বর + PIN দুটোতেই।
+--  * অভিভাবকদের SMS: sms_recipient_count (আগে সংখ্যা দেখা) ও
+--    sms_enqueue_bulk (সবাই / শ্রেণি-জামাত অনুযায়ী, একই নম্বরে
+--    একবারই)। শুধু প্রতিষ্ঠান অ্যাডমিন (muhtamim), নিজের প্রতিষ্ঠান।
+--  * পাসওয়ার্ড ভুলে গেলে: username বা মোবাইল দিলে নম্বর আংশিক
+--    ঢাকা দেখায় (017*****548), তারপর ওই নম্বরে ৬ সংখ্যার কোড
+--    SMS যায় (নিজের সিমের আউটবক্স দিয়ে), কোড মিললে নতুন PIN।
+--    কোডের মেয়াদ ১০ মিনিট, ভুল চেষ্টা সর্বোচ্চ ৫ বার, কোড
+--    পাঠানো সর্বোচ্চ ৩ বার (মাঝে ১ মিনিট বিরতি), একই নম্বরে
+--    ঘণ্টায় সর্বোচ্চ ৫ বার শুরু করা যাবে।
+--  * একই মোবাইল একাধিক প্রতিষ্ঠানে থাকলে: লগইন/রিসেট সবসময়
+--    ওই প্রতিষ্ঠানের সাইট (slug) অনুযায়ী হয়, তাই গুলিয়ে যায় না।
+--    অ্যাডমিনের মোবাইল সারা সিস্টেমে একটাই (unique), যাতে
+--    মোবাইল দিয়ে লগইনে দ্বিধা না থাকে।
+--  * ট্রায়াল শেষ প্রতিষ্ঠানে রিসেট পথও বন্ধ (step13-এর নিয়ম)।
+-- ============================================================
+
+-- ---------- অ্যাডমিনের মোবাইল নম্বর ----------
+alter table admin_users add column if not exists mobile text;
+create unique index if not exists admin_users_mobile_unique
+  on admin_users (mobile) where mobile is not null and mobile <> '';
+
+-- নিজের মোবাইল দেখা/বসানো (লগইন সেশন দিয়ে)
+create or replace function admin_my_mobile(p_token uuid)
+returns jsonb language plpgsql stable security definer
+set search_path = public, extensions as $$
+declare a admin_users;
+begin
+  a := session_admin(p_token);
+  if a.id is null then raise exception 'লগইন মেয়াদ শেষ। আবার লগইন করুন।'; end if;
+  return jsonb_build_object('mobile', coalesce(a.mobile, ''),
+                            'username', a.username);
+end $$;
+
+create or replace function admin_set_own_mobile(p_token uuid, p_mobile text)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  a admin_users;
+  v_mobile text := payment_normalize_number(p_mobile);
+begin
+  a := session_admin(p_token);
+  if a.id is null then raise exception 'লগইন মেয়াদ শেষ। আবার লগইন করুন।'; end if;
+  if v_mobile is null then
+    raise exception 'সঠিক মোবাইল নম্বর দিন (01 দিয়ে শুরু, ১১ সংখ্যা)।';
+  end if;
+  update admin_users set mobile = v_mobile where id = a.id;
+  return jsonb_build_object('mobile', v_mobile);
+exception when unique_violation then
+  raise exception 'এই মোবাইল নম্বর অন্য অ্যাকাউন্টে বসানো আছে।';
+end $$;
+
+-- ---------- লগইন: username অথবা মোবাইল + PIN ----------
+-- step13-এর ট্রায়াল নিয়ম হুবহু রাখা হয়েছে।
+create or replace function login_admin(p_slug text, p_username text, p_pin text) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare
+  m madrasas; a admin_users; v_token uuid;
+  v_id text := lower(trim(coalesce(p_username, '')));
+  v_mobile text := payment_normalize_number(p_username);
+begin
+  if p_slug is null or p_slug = '' then
+    select * into a from admin_users
+     where madrasa_id is null and is_active
+       and (username = v_id or (v_mobile is not null and mobile = v_mobile));
+  else
+    m := madrasa_by_slug(p_slug);
+    if m.id is null then raise exception 'মাদ্রাসা পাওয়া যায়নি।'; end if;
+    if not m.is_active then raise exception 'এই মাদ্রাসার সাইট এখন বন্ধ আছে।'; end if;
+    select * into a from admin_users
+     where madrasa_id = m.id and is_active
+       and (username = v_id or (v_mobile is not null and mobile = v_mobile));
+  end if;
+  if a.id is null or a.pin_hash <> crypt(normalize_pin(p_pin), a.pin_hash) then
+    raise exception 'নাম বা পিন ভুল হয়েছে।';
+  end if;
+  if m.id is not null and coalesce(m.is_trial, false)
+     and (m.subscription_status = 'expired'
+          or (m.subscription_until is not null
+              and m.subscription_until < (now() at time zone 'Asia/Dhaka')::date)) then
+    raise exception 'আপনার ফ্রি ট্রায়ালের মেয়াদ পূর্ণ হয়েছে। আপনি এখনো কোনো প্যাকেজ কেনেননি। প্যাকেজ কিনে আবার চালু করুন।';
+  end if;
+  insert into sessions (kind, admin_user_id, madrasa_id) values ('admin', a.id, a.madrasa_id)
+  returning token into v_token;
+  return jsonb_build_object('token', v_token, 'role', a.role,
+                            'display_name', a.display_name, 'madrasa_id', a.madrasa_id);
+end $$;
+
+-- ---------- অভিভাবকদের SMS: আগে সংখ্যা, তারপর পাঠানো ----------
+create or replace function sms_recipient_count(
+  p_token uuid, p_class_id uuid default null)
+returns jsonb language plpgsql stable security definer
+set search_path = public, extensions as $$
+declare
+  a admin_users; v_count int; v_bad int;
+begin
+  a := session_admin(p_token);
+  if a.id is null or a.role <> 'muhtamim' then
+    raise exception 'SMS পাঠানোর অনুমতি নেই।';
+  end if;
+  select count(distinct payment_normalize_number(guardian_mobile)),
+         count(distinct guardian_mobile)
+           - count(distinct payment_normalize_number(guardian_mobile))
+    into v_count, v_bad
+    from students
+   where madrasa_id = a.madrasa_id and is_active
+     and (p_class_id is null or class_id = p_class_id);
+  return jsonb_build_object('recipients', v_count, 'invalid', v_bad);
+end $$;
+
+create or replace function sms_enqueue_bulk(
+  p_token uuid, p_body text, p_class_id uuid default null,
+  p_purpose text default 'guardian_notice')
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  a admin_users;
+  v_body text := trim(coalesce(p_body, ''));
+  v_count int;
+begin
+  a := session_admin(p_token);
+  if a.id is null or a.role <> 'muhtamim' then
+    raise exception 'SMS পাঠানোর অনুমতি নেই।';
+  end if;
+  if v_body = '' or length(v_body) > 1000 then
+    raise exception 'SMS-এর লেখা ঠিক নেই।';
+  end if;
+  insert into pathangon_sms_outbox (institution_id, to_number, body, purpose)
+  select a.madrasa_id, n, v_body,
+         coalesce(nullif(trim(coalesce(p_purpose, '')), ''), 'guardian_notice')
+    from (select distinct payment_normalize_number(guardian_mobile) as n
+            from students
+           where madrasa_id = a.madrasa_id and is_active
+             and (p_class_id is null or class_id = p_class_id)) s
+   where n is not null;
+  get diagnostics v_count = row_count;
+  if v_count = 0 then
+    raise exception 'পাঠানোর মতো কোনো সঠিক মোবাইল নম্বর পাওয়া যায়নি।';
+  end if;
+  return jsonb_build_object('queued', v_count);
+end $$;
+
+-- ---------- পাসওয়ার্ড রিসেট কোড ----------
+create table if not exists password_resets (
+  id uuid primary key default gen_random_uuid(),
+  kind text not null check (kind in ('admin', 'guardian')),
+  admin_user_id uuid references admin_users(id) on delete cascade,
+  madrasa_id uuid references madrasas(id) on delete cascade,
+  mobile text not null,
+  code_hash text,
+  code_expires_at timestamptz,
+  attempts int not null default 0,
+  send_count int not null default 0,
+  last_sent_at timestamptz,
+  used_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index if not exists password_resets_mobile_idx
+  on password_resets (mobile, created_at);
+alter table password_resets enable row level security;
+revoke all on password_resets from public, anon, authenticated;
+
+-- নম্বর আংশিক ঢাকা: 017*****548
+create or replace function mask_mobile(p text) returns text
+language sql immutable as $$
+  select case when p ~ '^01[0-9]{9}$'
+              then left(p, 3) || '*****' || right(p, 3) else '***********' end
+$$;
+revoke execute on function mask_mobile(text) from public, anon, authenticated;
+
+-- ধাপ ১: username/মোবাইল দিয়ে খোঁজা, ঢাকা নম্বর দেখানো
+create or replace function password_reset_lookup(
+  p_slug text, p_kind text, p_identifier text)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  m madrasas; a admin_users;
+  v_id text := lower(trim(coalesce(p_identifier, '')));
+  v_mobile text := payment_normalize_number(p_identifier);
+  v_target text; v_recent int; v_reset uuid;
+begin
+  if p_kind not in ('admin', 'guardian') then
+    raise exception 'তথ্য ঠিক নেই।';
+  end if;
+  m := madrasa_by_slug(p_slug);
+  if m.id is null or not m.is_active then
+    raise exception 'প্রতিষ্ঠান পাওয়া যায়নি।';
+  end if;
+  if coalesce(m.is_trial, false)
+     and (m.subscription_status = 'expired'
+          or (m.subscription_until is not null
+              and m.subscription_until < (now() at time zone 'Asia/Dhaka')::date)) then
+    raise exception 'আপনার ফ্রি ট্রায়ালের মেয়াদ পূর্ণ হয়েছে। আপনি এখনো কোনো প্যাকেজ কেনেননি। প্যাকেজ কিনে আবার চালু করুন।';
+  end if;
+
+  if p_kind = 'admin' then
+    select * into a from admin_users
+     where madrasa_id = m.id and is_active
+       and (username = v_id or (v_mobile is not null and mobile = v_mobile));
+    if a.id is null then
+      raise exception 'এই নাম বা নম্বরে কোনো অ্যাকাউন্ট পাওয়া যায়নি।';
+    end if;
+    if a.mobile is null or a.mobile = '' then
+      raise exception 'এই অ্যাকাউন্টে মোবাইল নম্বর বসানো নেই। প্রতিষ্ঠানের অ্যাডমিন বা পাঠাঙ্গনের সঙ্গে যোগাযোগ করুন।';
+    end if;
+    v_target := a.mobile;
+  else
+    if v_mobile is null then
+      raise exception 'সঠিক মোবাইল নম্বর দিন (01 দিয়ে শুরু, ১১ সংখ্যা)।';
+    end if;
+    if not exists (select 1 from students
+                    where madrasa_id = m.id and is_active
+                      and payment_normalize_number(guardian_mobile) = v_mobile) then
+      raise exception 'এই নম্বরে কোনো অভিভাবক পাওয়া যায়নি।';
+    end if;
+    v_target := v_mobile;
+  end if;
+
+  select count(*) into v_recent from password_resets
+   where mobile = v_target and created_at > now() - interval '1 hour';
+  if v_recent >= 5 then
+    raise exception 'অনেকবার চেষ্টা হয়েছে। এক ঘণ্টা পর আবার চেষ্টা করুন।';
+  end if;
+
+  insert into password_resets (kind, admin_user_id, madrasa_id, mobile)
+  values (p_kind, a.id, m.id, v_target)
+  returning id into v_reset;
+  return jsonb_build_object('reset_id', v_reset,
+                            'masked_mobile', mask_mobile(v_target));
+end $$;
+
+-- ধাপ ২: ওই নম্বরে কোড SMS পাঠানো (আউটবক্স দিয়ে)
+create or replace function password_reset_send(p_reset_id uuid)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  r password_resets;
+  v_code text;
+begin
+  select * into r from password_resets where id = p_reset_id for update;
+  if r.id is null or r.used_at is not null
+     or r.created_at < now() - interval '30 minutes' then
+    raise exception 'সময় শেষ। আবার শুরু করুন।';
+  end if;
+  if r.send_count >= 3 then
+    raise exception 'কোড পাঠানোর সীমা শেষ। পরে আবার চেষ্টা করুন।';
+  end if;
+  if r.last_sent_at is not null
+     and r.last_sent_at > now() - interval '1 minute' then
+    raise exception 'এক মিনিট পর আবার কোড পাঠান।';
+  end if;
+  v_code := lpad((floor(random() * 1000000))::int::text, 6, '0');
+  update password_resets
+     set code_hash = crypt(v_code, gen_salt('bf')),
+         code_expires_at = now() + interval '10 minutes',
+         attempts = 0, send_count = send_count + 1, last_sent_at = now()
+   where id = r.id;
+  insert into pathangon_sms_outbox (institution_id, to_number, body, purpose)
+  values (r.madrasa_id, r.mobile,
+          'পাঠাঙ্গন: আপনার পাসওয়ার্ড বদলের কোড ' || v_code ||
+          '। মেয়াদ ১০ মিনিট। কোডটি কাউকে বলবেন না।',
+          'password_reset');
+  return jsonb_build_object('sent', true,
+                            'masked_mobile', mask_mobile(r.mobile));
+end $$;
+
+-- ধাপ ৩: কোড মিলিয়ে নতুন PIN বসানো
+create or replace function password_reset_confirm(
+  p_reset_id uuid, p_code text, p_new_pin text)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  r password_resets;
+  v_pin text := normalize_pin(coalesce(p_new_pin, ''));
+  v_code text := normalize_pin(trim(coalesce(p_code, '')));
+begin
+  select * into r from password_resets where id = p_reset_id for update;
+  if r.id is null or r.used_at is not null or r.code_hash is null then
+    raise exception 'আগে কোড পাঠান।';
+  end if;
+  if r.code_expires_at < now() then
+    raise exception 'কোডের মেয়াদ শেষ। আবার কোড পাঠান।';
+  end if;
+  if r.attempts >= 5 then
+    raise exception 'অনেকবার ভুল কোড দেওয়া হয়েছে। আবার শুরু করুন।';
+  end if;
+  if v_pin !~ '^[0-9]{4,}$' then
+    raise exception 'নতুন PIN কমপক্ষে ৪ সংখ্যার দিন।';
+  end if;
+  if r.code_hash <> crypt(v_code, r.code_hash) then
+    update password_resets set attempts = attempts + 1 where id = r.id;
+    raise exception 'কোড ভুল হয়েছে।';
+  end if;
+
+  if r.kind = 'admin' then
+    update admin_users set pin_hash = crypt(v_pin, gen_salt('bf'))
+     where id = r.admin_user_id;
+    delete from sessions where admin_user_id = r.admin_user_id;
+  else
+    update students set guardian_pin_hash = crypt(v_pin, gen_salt('bf'))
+     where madrasa_id = r.madrasa_id and is_active
+       and payment_normalize_number(guardian_mobile) = r.mobile;
+    delete from sessions
+     where kind = 'guardian' and madrasa_id = r.madrasa_id
+       and guardian_mobile = r.mobile;
+  end if;
+  update password_resets set used_at = now() where id = r.id;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- ---------- অনুমতি ----------
+revoke execute on function admin_my_mobile(uuid) from public;
+revoke execute on function admin_set_own_mobile(uuid, text) from public;
+revoke execute on function sms_recipient_count(uuid, uuid) from public;
+revoke execute on function sms_enqueue_bulk(uuid, text, uuid, text) from public;
+revoke execute on function password_reset_lookup(text, text, text) from public;
+revoke execute on function password_reset_send(uuid) from public;
+revoke execute on function password_reset_confirm(uuid, text, text) from public;
+
+grant execute on function admin_my_mobile(uuid) to anon, authenticated;
+grant execute on function admin_set_own_mobile(uuid, text) to anon, authenticated;
+grant execute on function sms_recipient_count(uuid, uuid) to anon, authenticated;
+grant execute on function sms_enqueue_bulk(uuid, text, uuid, text) to anon, authenticated;
+grant execute on function password_reset_lookup(text, text, text) to anon, authenticated;
+grant execute on function password_reset_send(uuid) to anon, authenticated;
+grant execute on function password_reset_confirm(uuid, text, text) to anon, authenticated;
+
+-- ============================================================
+-- পাঠাঙ্গন — ধাপ ১৮: pgcrypto search_path বাগ ঠিক করা
+-- (২০২৬-১২-২৭, সুপার অ্যাডমিন থেকে নতুন মাদ্রাসা যোগ করতে গিয়ে
+--  এরর: "function gen_salt(unknown) does not exist")
+-- step17.sql-এর পর চালাতে হবে। idempotent: আবার চালালেও ক্ষতি নেই।
+--
+-- কারণ: Supabase-এ pgcrypto (crypt / gen_salt / digest /
+-- gen_random_bytes) extensions স্কিমায় থাকে। যেসব ফাংশনে
+-- "set search_path = public" আছে (extensions নেই), তারা ওগুলো
+-- খুঁজে পায় না।
+--
+-- শুরুর দিকে ৪টি ফাংশনে alter করে extensions যোগ করা হয়েছিল
+-- (login_admin, login_guardian, admin_save_student,
+-- super_create_admin)। কিন্তু পরে create or replace দিয়ে ফাংশন
+-- আবার বানালে আগের alter মুছে যায়:
+--   * step9:  super_create_institution, super_create_admin,
+--             super_create_super_admin, super_reset_admin_pin
+--             — এগুলোতে extensions কখনো যোগই হয়নি / মুছে গেছে।
+--   * step13: login_guardian ও super_create_institution আবার
+--             বানানোয় search_path আবার শুধু public হয়ে গেছে।
+--   * step17: login_admin ঠিকভাবে public, extensions দিয়ে
+--             বানানো, তাই অ্যাডমিন লগইন চলছিল।
+-- ফলে নতুন প্রতিষ্ঠান তৈরি (super_create_institution-এর
+-- crypt/gen_salt) ভেঙে পড়ছিল; একই কারণে অভিভাবক লগইন,
+-- অ্যাডমিন তৈরি, সুপার অ্যাডমিন তৈরি ও PIN রিসেটও ভাঙার কথা।
+--
+-- এই ধাপে public স্কিমার যেসব ফাংশনের ভেতরে সরাসরি
+-- crypt / gen_salt / digest / hmac / gen_random_bytes /
+-- gen_random_uuid / pgp_* / armor / dearmor ব্যবহার আছে,
+-- সবগুলোর search_path = public, extensions করে দেওয়া হয়।
+-- তালিকা হাতে না লিখে pg_proc থেকে খুঁজে করা হয়, যাতে
+-- কোনোটা বাদ না পড়ে এবং পরে নতুন ফাংশন এলেও ধরা পড়ে।
+-- বর্তমান setup.sql অনুযায়ী আক্রান্ত ফাংশন:
+--   login_admin(text, text, text)                [আগেই ঠিক ছিল]
+--   login_guardian(text, text, text)             [ভাঙা ছিল]
+--   admin_save_student(uuid, jsonb)              [alter-এ ঠিক ছিল]
+--   admin_restore_data(uuid, jsonb)              [gen_random_uuid]
+--   super_create_institution(uuid, jsonb)        [ভাঙা ছিল — এই এরর]
+--   super_create_admin(uuid, jsonb)              [ভাঙা ছিল]
+--   super_create_super_admin(uuid, jsonb)        [ভাঙা ছিল]
+--   super_reset_admin_pin(uuid, uuid, text)      [ভাঙা ছিল]
+--   payment_insert_order(uuid, text, text, text, text, text,
+--                        text, text, text)       [আগেই ঠিক ছিল]
+--   payment_ingest_sms(text, text, text, timestamptz)
+--                                                [আগেই ঠিক ছিল]
+--   super_payment_device_create(uuid, text)      [আগেই ঠিক ছিল]
+--   payment_create_test_transaction(text, text, int)
+--                                                [আগেই ঠিক ছিল]
+--   sms_device_by_secret(text)                   [আগেই ঠিক ছিল]
+--   password_reset_send(uuid)                    [আগেই ঠিক ছিল]
+--   password_reset_confirm(uuid, text, text)     [আগেই ঠিক ছিল]
+--
+-- সতর্কতা (ভবিষ্যতের জন্য): কোনো ফাংশন create or replace দিয়ে
+-- আবার বানালে তার সংজ্ঞাতেই
+-- "set search_path = public, extensions" লিখতে হবে, নইলে
+-- এই বাগ আবার ফিরবে।
+-- ============================================================
+
+-- pgcrypto extensions স্কিমাতেই থাকুক (আগে থেকে থাকলে কিছু হয় না)
+create extension if not exists pgcrypto with schema extensions;
+
+-- pgcrypto ব্যবহারকারী সব public ফাংশনের search_path ঠিক করা
+do $$
+declare
+  r record;
+begin
+  for r in
+    select p.proname as fname,
+           pg_get_function_identity_arguments(p.oid) as fargs
+    from pg_proc p
+    join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public'
+      and p.prokind = 'f'
+      and p.prosrc ~ '\m(crypt|gen_salt|digest|hmac|gen_random_bytes|gen_random_uuid|pgp_sym_encrypt|pgp_sym_decrypt|pgp_pub_encrypt|pgp_pub_decrypt|armor|dearmor)[[:space:]]*\('
+  loop
+    execute format(
+      'alter function public.%I(%s) set search_path = public, extensions',
+      r.fname, r.fargs);
+  end loop;
+end $$;
+
+-- যাচাই: pgcrypto ব্যবহারকারী ফাংশনগুলোর বর্তমান search_path
+-- (সবগুলোতে search_path=public, extensions দেখানোর কথা)
+select p.proname as function_name,
+       pg_get_function_identity_arguments(p.oid) as arguments,
+       p.proconfig as settings
+from pg_proc p
+join pg_namespace n on n.oid = p.pronamespace
+where n.nspname = 'public'
+  and p.prokind = 'f'
+  and p.prosrc ~ '\m(crypt|gen_salt|digest|hmac|gen_random_bytes|gen_random_uuid|pgp_sym_encrypt|pgp_sym_decrypt|pgp_pub_encrypt|pgp_pub_decrypt|armor|dearmor)[[:space:]]*\('
+order by p.proname;
+
+-- ============================================================
+-- ধাপ ১৯: pathangon.com/<slug> routing-এর জন্য সংরক্ষিত slug নিষেধ
+-- দোকানের নিজের পেজ/ফাইলের নাম (school, payment, preview-* ইত্যাদি)
+-- প্রতিষ্ঠানের slug হলে ওই ঠিকানায় প্রতিষ্ঠান পাওয়া যাবে না,
+-- তাই ডেটাবেসেই বাধা। idempotent: আবার চালালেও ক্ষতি নেই।
+-- ============================================================
+
+alter table madrasas drop constraint if exists madrasas_slug_not_reserved;
+alter table madrasas add constraint madrasas_slug_not_reserved
+  check (slug not in ('school', 'madrasa', 'id-card', 'payment', 'preview', 'super-admin', 'api', 'images', 'css', 'js', 'fonts', 'img', 'assets', 'admin', 'superadmin', 'porichalona', 'index', 'robots', 'sitemap', 'favicon', 'config', 'app', 'style', 'voice', 'lang', 'lang-dict', 'id-cards', 'login', 'register', 'about', 'contact', 'help', 'support', 'www', 'mail', 'ftp', 'blog', 'news', 'shop', 'store', 'pricing', 'packages', 'features', 'templates', 'template', 'demo', 'sample', 'namuna', 'test', 'pathangon', 'institute', 'account', 'accounts', 'dashboard', 'super', 'guardian', 'teacher', 'student', 'students', 'admission', 'notice', 'notices', 'gallery', 'routine', 'result', 'results', 'exam', 'exams', 'library', 'donation', 'zakat', 'fee', 'fees', 'attendance', 'settings', 'profile', 'home', 'main', 'public', 'private', 'static', 'media', 'files', 'file', 'upload', 'uploads', 'download', 'downloads', 'vercel')
+         and slug not like 'preview-%');
+
+-- যাচাই: constraint আছে কিনা
+select conname from pg_constraint where conname = 'madrasas_slug_not_reserved';
+-- ============================================================
+-- ধাপ ২০: "ওয়েবসাইট সাজান" পেজের ডেটা
+-- প্রতিষ্ঠান অ্যাডমিন (muhtamim) নিজে manually ওয়েবসাইট সাজাবেন:
+-- হিরোর শিরোনাম/লেখা/ছবি, মুহতামিম/প্রধান শিক্ষকের বার্তা ও ছবি,
+-- অফিস সময়/ম্যাপ/সোশ্যাল লিংক, হোমপেজের অংশ দেখানো/লুকানো,
+-- নিজের ধরনের টেমপ্লেট বাছাই, শিক্ষকের ছবি ও ক্রম।
+-- idempotent: আবার চালালেও ক্ষতি নেই। setup.sql-এও এই অংশ আছে,
+-- তাই নতুন প্রজেক্টে আলাদা করে চালাতে হবে না।
+-- ============================================================
+
+-- ---------- institution_settings: সাজানোর নতুন ঘর ----------
+alter table institution_settings
+  add column if not exists hero_title text not null default '';
+alter table institution_settings
+  add column if not exists hero_text text not null default '';
+alter table institution_settings
+  add column if not exists hero_photo_data text;
+alter table institution_settings
+  add column if not exists principal_name text not null default '';
+alter table institution_settings
+  add column if not exists principal_designation text not null default '';
+alter table institution_settings
+  add column if not exists principal_message text not null default '';
+alter table institution_settings
+  add column if not exists principal_photo_data text;
+alter table institution_settings
+  add column if not exists office_hours text not null default '';
+alter table institution_settings
+  add column if not exists map_url text not null default '';
+alter table institution_settings
+  add column if not exists facebook_url text not null default '';
+alter table institution_settings
+  add column if not exists youtube_url text not null default '';
+-- হোমপেজের অংশ দেখানো/লুকানো: {"notices": false, ...} — ঘর না থাকলে দেখাবে
+alter table institution_settings
+  add column if not exists site_sections jsonb not null default '{}'::jsonb;
+
+-- ---------- teachers: ছবি ও সাজানোর ক্রম ----------
+alter table teachers add column if not exists photo_data text;
+alter table teachers
+  add column if not exists sort_order int not null default 0;
+
+-- ---------- অ্যাডমিন: সেটিংস সেভ (সাজানোর ঘরসহ) ----------
+-- আগের সব ঘর আগের মতোই; নতুন ঘরগুলো p-তে থাকলেই বদলাবে
+-- (আংশিক সেভে বাকি ঘর ছোঁয়া হয় না)। টেমপ্লেট বাছাই এখন
+-- প্রতিষ্ঠান অ্যাডমিনও পারবেন, তবে শুধু নিজের ধরনের (স্কুল/মাদ্রাসা)।
+create or replace function admin_save_settings(p_token uuid, p jsonb) returns void
+language plpgsql security definer set search_path = public as $$
+declare a admin_users; v_type text;
+begin
+  a := require_admin(p_token, array['muhtamim']);
+  if nullif(p->>'id_card_template','') is not null then
+    perform require_module(a.madrasa_id, 'id_card');
+  end if;
+  if coalesce(nullif(p->>'opening_balance','')::numeric, 0) < 0
+     or coalesce(nullif(p->>'opening_zakat_balance','')::numeric, 0) < 0 then
+    raise exception 'শুরুর ব্যালান্স ঋণাত্মক হতে পারে না।';
+  end if;
+  if nullif(p->>'site_template','') is not null then
+    select institution_type into v_type from madrasas where id = a.madrasa_id;
+    if not valid_site_template(coalesce(v_type, 'madrasa'), p->>'site_template') then
+      raise exception 'এই ধরনের প্রতিষ্ঠানের জন্য টেমপ্লেট ঠিক বেছে নিন।';
+    end if;
+  end if;
+  if (p ? 'site_sections') and jsonb_typeof(p->'site_sections') <> 'object' then
+    raise exception 'অংশের সেটিং ঠিকমতো আসেনি। আবার চেষ্টা করুন।';
+  end if;
+  update institution_settings set
+    name = coalesce(nullif(trim(p->>'name'),''), name),
+    slogan = coalesce(p->>'slogan', slogan),
+    logo_data = case when p ? 'logo_data' then nullif(p->>'logo_data','') else logo_data end,
+    address = coalesce(p->>'address', address), phone = coalesce(p->>'phone', phone),
+    email = coalesce(p->>'email', email), website = coalesce(p->>'website', website),
+    about = coalesce(p->>'about', about), departments = coalesce(p->>'departments', departments),
+    admission_info = coalesce(p->>'admission_info', admission_info),
+    bkash_number = coalesce(p->>'bkash_number', bkash_number),
+    id_card_template = coalesce(nullif(p->>'id_card_template',''), id_card_template),
+    opening_balance = coalesce(nullif(p->>'opening_balance','')::numeric, opening_balance),
+    opening_zakat_balance = coalesce(nullif(p->>'opening_zakat_balance','')::numeric,
+                                     opening_zakat_balance),
+    hero_title = coalesce(p->>'hero_title', hero_title),
+    hero_text = coalesce(p->>'hero_text', hero_text),
+    hero_photo_data = case when p ? 'hero_photo_data'
+                           then nullif(p->>'hero_photo_data','') else hero_photo_data end,
+    principal_name = coalesce(p->>'principal_name', principal_name),
+    principal_designation = coalesce(p->>'principal_designation', principal_designation),
+    principal_message = coalesce(p->>'principal_message', principal_message),
+    principal_photo_data = case when p ? 'principal_photo_data'
+                                then nullif(p->>'principal_photo_data','')
+                                else principal_photo_data end,
+    office_hours = coalesce(p->>'office_hours', office_hours),
+    map_url = coalesce(p->>'map_url', map_url),
+    facebook_url = coalesce(p->>'facebook_url', facebook_url),
+    youtube_url = coalesce(p->>'youtube_url', youtube_url),
+    site_sections = case when p ? 'site_sections' then p->'site_sections'
+                         else site_sections end,
+    site_template = coalesce(nullif(p->>'site_template',''), site_template),
+    updated_at = now()
+  where madrasa_id = a.madrasa_id;
+  update madrasas set name = coalesce(nullif(trim(p->>'name'),''), name) where id = a.madrasa_id;
+end $$;
+
+-- ---------- পাবলিক ওয়েবসাইট: শিক্ষকের ছবি ও ক্রম ----------
+create or replace function public_site(p_slug text) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare m madrasas; s institution_settings;
+begin
+  m := madrasa_by_slug(lower(trim(coalesce(p_slug, ''))));
+  if m.id is null then return jsonb_build_object('found', false); end if;
+  if not m.is_active then
+    return jsonb_build_object('found', true, 'active', false, 'name', m.name,
+                              'slug', m.slug, 'institution_type', m.institution_type);
+  end if;
+  select * into s from institution_settings where madrasa_id = m.id;
+  return jsonb_build_object(
+    'found', true, 'active', true,
+    'slug', m.slug, 'institution_type', m.institution_type,
+    'settings', to_jsonb(s) - 'madrasa_id',
+    'modules', coalesce((select jsonb_object_agg(module_key, is_enabled)
+                          from madrasa_modules where madrasa_id = m.id), '{}'::jsonb),
+    'classes', coalesce((select jsonb_agg(jsonb_build_object('id', id, 'name', name, 'section', section)
+                                           order by sort_order, created_at)
+                          from classes where madrasa_id = m.id), '[]'::jsonb),
+    'teachers', case when module_enabled(m.id, 'teachers') then coalesce((
+      select jsonb_agg(jsonb_build_object('name', name, 'designation', designation,
+                                          'photo_data', photo_data)
+                       order by sort_order, created_at)
+        from teachers where madrasa_id = m.id and is_active), '[]'::jsonb)
+      else '[]'::jsonb end,
+    'notices', case when module_enabled(m.id, 'notices') then coalesce((
+      select jsonb_agg(jsonb_build_object('title', title, 'body', body,
+                                          'notice_date', notice_date, 'created_at', created_at)
+                       order by notice_date desc, created_at desc)
+        from (select * from notices where madrasa_id = m.id and is_public
+              order by notice_date desc, created_at desc limit 20) n), '[]'::jsonb)
+      else '[]'::jsonb end,
+    'files', case when module_enabled(m.id, 'files') then coalesce((
+      select jsonb_agg(jsonb_build_object('title', title, 'file_url', file_url,
+                                          'file_name', file_name,
+                                          'category_name', coalesce(c.name,''))
+                       order by f.sort_order, f.created_at)
+        from files f left join categories c on c.id = f.category_id
+       where f.madrasa_id = m.id and f.is_public), '[]'::jsonb)
+      else '[]'::jsonb end,
+    'gallery', case when module_enabled(m.id, 'gallery') then coalesce((
+      select jsonb_agg(jsonb_build_object('photo_data', photo_data, 'caption', caption)
+                       order by sort_order, created_at)
+        from (select * from gallery_photos where madrasa_id = m.id
+              order by sort_order, created_at limit 60) g), '[]'::jsonb)
+      else '[]'::jsonb end
+  );
+end $$;
+
+-- ---------- অ্যাডমিন: শিক্ষক তালিকা (ছবি ও ক্রমসহ) ----------
+create or replace function admin_list_teachers(p_token uuid) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare a admin_users;
+begin
+  a := require_admin(p_token, array['muhtamim','accountant']);
+  perform require_module(a.madrasa_id, 'teachers');
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'id', t.id, 'name', t.name, 'designation', t.designation,
+      'mobile', t.mobile, 'joining_date', t.joining_date,
+      'monthly_salary', t.monthly_salary, 'is_active', t.is_active,
+      'photo_data', t.photo_data, 'sort_order', t.sort_order,
+      'last_paid_month', x.last_month, 'last_paid_on', x.last_on)
+      order by t.is_active desc, t.sort_order, t.created_at)
+    from teachers t
+    left join (select teacher_id, max(month) as last_month,
+                      max(paid_on) as last_on
+                 from salary_payments where madrasa_id = a.madrasa_id
+                group by teacher_id) x on x.teacher_id = t.id
+    where t.madrasa_id = a.madrasa_id
+  ), '[]'::jsonb);
+end $$;
+
+-- ---------- অ্যাডমিন: শিক্ষক সেভ (ছবি ও ক্রমসহ) ----------
+-- photo_data/sort_order p-তে না থাকলে আগেরটাই থাকবে, তাই
+-- বেতন-পেজের পুরনো ফর্ম থেকে সেভেও ছবি/ক্রম মুছবে না।
+create or replace function admin_save_teacher(p_token uuid, p jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare a admin_users; v_id uuid; v_salary numeric;
+begin
+  a := require_admin(p_token, array['muhtamim']);
+  perform require_module(a.madrasa_id, 'teachers');
+  if coalesce(trim(p->>'name'),'') = '' then raise exception 'শিক্ষকের নাম দিন।'; end if;
+  v_salary := coalesce(nullif(p->>'monthly_salary','')::numeric, 0);
+  if v_salary < 0 then raise exception 'বেতনের পরিমাণ ঠিক দিন।'; end if;
+  if nullif(p->>'id','') is null then
+    insert into teachers (madrasa_id, name, designation, mobile,
+                          joining_date, monthly_salary, is_active,
+                          photo_data, sort_order)
+    values (a.madrasa_id, trim(p->>'name'), coalesce(p->>'designation',''),
+            normalize_mobile(p->>'mobile'),
+            nullif(p->>'joining_date','')::date, v_salary,
+            coalesce((p->>'is_active')::boolean, true),
+            case when p ? 'photo_data' then nullif(p->>'photo_data','') end,
+            coalesce(nullif(p->>'sort_order','')::int, 0))
+    returning id into v_id;
+  else
+    update teachers set name = trim(p->>'name'),
+      designation = coalesce(p->>'designation',''),
+      mobile = normalize_mobile(p->>'mobile'),
+      joining_date = nullif(p->>'joining_date','')::date,
+      monthly_salary = v_salary,
+      is_active = coalesce((p->>'is_active')::boolean, is_active),
+      photo_data = case when p ? 'photo_data' then nullif(p->>'photo_data','')
+                        else photo_data end,
+      sort_order = coalesce(nullif(p->>'sort_order','')::int, sort_order)
+     where id = (p->>'id')::uuid and madrasa_id = a.madrasa_id
+    returning id into v_id;
+    if v_id is null then raise exception 'শিক্ষক পাওয়া যায়নি।'; end if;
+  end if;
+  return jsonb_build_object('id', v_id);
+end $$;
+
+-- যাচাই: নতুন ঘরগুলো আছে কিনা
+select table_name, column_name from information_schema.columns
+where table_schema = 'public'
+  and ((table_name = 'institution_settings' and column_name in
+        ('hero_title','hero_text','hero_photo_data','principal_name',
+         'principal_designation','principal_message','principal_photo_data',
+         'office_hours','map_url','facebook_url','youtube_url','site_sections'))
+       or (table_name = 'teachers' and column_name in ('photo_data','sort_order')))
+order by table_name, column_name;
+
+-- ============================================================
+-- ধাপ ২১: অ্যাপ লগইন (slug ছাড়া এক ঘরে), লগইনে rate limit,
+-- শিক্ষকের ক্লাসভিত্তিক অনুমতি
+--
+-- ১) app_login(p_identifier, p_pin, p_choice):
+--    অ্যাপের একটাই ঘর — username অথবা মোবাইল + PIN।
+--    অ্যাডমিন (muhtamim/accountant/teacher/super) ও অভিভাবক
+--    দুটোই এই এক RPC দিয়ে ঢুকবে। ফেরতে টোকেন, ভূমিকা,
+--    প্রতিষ্ঠান ও ধরন, slug, চালু মডিউল, সেশনের মেয়াদ।
+--    একই username/মোবাইল একাধিক প্রতিষ্ঠানে PINসহ মিললে
+--    আগে প্রতিষ্ঠান বেছে নেওয়ার তালিকা ফেরত আসবে
+--    (code = 'choose_institution'); অ্যাপ choice_id বসিয়ে
+--    আবার একই RPC ডাকবে, PIN আবার যাচাই হবে।
+--    ট্রায়াল শেষ হলে code = 'trial_expired' + বার্তা +
+--    payment_url; মেয়াদের তথ্য (subscription) শুধু
+--    muhtamim-এর ফেরতে থাকবে, অন্য কারো নয়।
+--    ভুল PIN-এ সাধারণ বার্তা — কোন প্রতিষ্ঠান/অ্যাকাউন্ট
+--    আছে তা ফাঁস হয় না (তালিকা আসে PIN মেলার পরেই)।
+--
+-- ২) Rate limit: একই পরিচয়ে ১৫ মিনিটে ৫ বার ভুল হলে
+--    কিছুক্ষণ লগইন বন্ধ (code = 'locked')। app_login,
+--    login_admin, login_guardian — তিনটাতেই প্রযোজ্য।
+--    এজন্য login_admin/login_guardian এখন ভুল হলে exception
+--    না দিয়ে {ok:false, error:...} ফেরত দেয় (exception
+--    দিলে ভুল চেষ্টার রেকর্ডটাই rollback হয়ে যেত)।
+--    ওয়েবসাইটের js/api.js এই ok:false দেখে আগের মতোই
+--    error দেখায়। ডিপ্লয়ের ক্রম: আগে js/api.js, তারপর
+--    এই SQL — উল্টো করলে পুরনো ওয়েব লগইন ভাঙবে।
+--
+-- ৩) শিক্ষক অনুমতি: teacher_classes টেবিলে মুহতামিম ঠিক
+--    করে দেবেন কোন শিক্ষক কোন ক্লাস/জামাতের। শিক্ষক শুধু
+--    নিজের ক্লাসের হাজিরা ও নম্বর দেখতে/বসাতে পারবেন;
+--    ফি/হিসাব আগের মতোই শিক্ষকের জন্য বন্ধ। মুহতামিম ও
+--    হিসাবরক্ষকের কাজ আগের মতোই, কিছু বদলায়নি।
+--    খেয়াল: ক্লাস বসানো না থাকলে শিক্ষক কোনো ক্লাসের
+--    হাজিরা/নম্বরেই ঢুকতে পারবেন না — আগে মুহতামিমকে
+--    admin_set_teacher_classes দিয়ে ক্লাস বসাতে হবে।
+--
+-- idempotent: আবার চালালেও ক্ষতি নেই। setup.sql-এও এই
+-- অংশ আছে, তাই নতুন প্রজেক্টে আলাদা করে চালাতে হবে না।
+-- ============================================================
+
+-- ---------- লগইন ভুল চেষ্টার রেকর্ড ----------
+create table if not exists login_attempts (
+  id bigint generated always as identity primary key,
+  identifier_key text not null,
+  failed_at timestamptz not null default now()
+);
+create index if not exists login_attempts_key_idx
+  on login_attempts (identifier_key, failed_at);
+alter table login_attempts enable row level security;
+revoke all on login_attempts from public, anon, authenticated;
+
+-- ১৫ মিনিটে ৫ বার ভুল হলে বাকি অপেক্ষার সেকেন্ড, নইলে ০
+create or replace function login_lock_retry_after(p_key text)
+returns int language plpgsql stable security definer
+set search_path = public, extensions as $$
+declare v_count int; v_oldest timestamptz;
+begin
+  select count(*), min(failed_at) into v_count, v_oldest
+    from login_attempts
+   where identifier_key = p_key
+     and failed_at > now() - interval '15 minutes';
+  if v_count >= 5 then
+    return greatest(1,
+      ceil(extract(epoch from (v_oldest + interval '15 minutes' - now())))::int);
+  end if;
+  return 0;
+end $$;
+revoke execute on function login_lock_retry_after(text)
+  from public, anon, authenticated;
+
+create or replace function login_record_failure(p_key text)
+returns void language plpgsql security definer
+set search_path = public, extensions as $$
+begin
+  insert into login_attempts (identifier_key) values (p_key);
+  -- পুরনো রেকর্ড জমতে দেওয়া হবে না
+  delete from login_attempts
+   where identifier_key = p_key
+     and failed_at < now() - interval '1 day';
+end $$;
+revoke execute on function login_record_failure(text)
+  from public, anon, authenticated;
+
+create or replace function login_clear_failures(p_key text)
+returns void language sql security definer
+set search_path = public, extensions as $$
+  delete from login_attempts where identifier_key = p_key
+$$;
+revoke execute on function login_clear_failures(text)
+  from public, anon, authenticated;
+
+-- বন্ধ থাকলে ফেরতের আকার একটাই
+create or replace function login_locked_json(p_retry int)
+returns jsonb language sql immutable as $$
+  select jsonb_build_object(
+    'ok', false, 'code', 'locked', 'retry_after_seconds', p_retry,
+    'error', 'অনেকবার ভুল চেষ্টা হয়েছে। কিছুক্ষণ পরে আবার চেষ্টা করুন।')
+$$;
+revoke execute on function login_locked_json(int)
+  from public, anon, authenticated;
+
+-- ---------- ট্রায়াল শেষ কিনা (আগের নিয়ম হুবহু) ----------
+create or replace function institution_trial_expired(m madrasas)
+returns boolean language sql stable as $$
+  select m.id is not null and coalesce(m.is_trial, false)
+     and (m.subscription_status = 'expired'
+          or (m.subscription_until is not null
+              and m.subscription_until < (now() at time zone 'Asia/Dhaka')::date))
+$$;
+revoke execute on function institution_trial_expired(madrasas)
+  from public, anon, authenticated;
+
+-- ---------- প্রতিষ্ঠানের সব মডিউলের অবস্থা ----------
+-- madrasa_modules-এ সারি না থাকলে চালু ধরা হয় (require_module-এর নিয়ম)
+create or replace function institution_modules_json(p_madrasa uuid)
+returns jsonb language sql stable security definer
+set search_path = public, extensions as $$
+  select coalesce(jsonb_object_agg(k, coalesce(mm.is_enabled, true)), '{}'::jsonb)
+    from unnest(all_module_keys()) as k
+    left join madrasa_modules mm
+      on mm.madrasa_id = p_madrasa and mm.module_key = k
+$$;
+revoke execute on function institution_modules_json(uuid)
+  from public, anon, authenticated;
+
+-- ============================================================
+-- অ্যাপ লগইন: username অথবা মোবাইল + PIN, slug লাগবে না
+-- ============================================================
+create or replace function app_login(
+  p_identifier text, p_pin text, p_choice text default null)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  v_id text := lower(trim(coalesce(p_identifier, '')));
+  v_mobile text := payment_normalize_number(p_identifier);
+  v_key text := 'app:' || coalesce(v_mobile, v_id);
+  v_retry int;
+  v_matches jsonb := '[]'::jsonb;
+  v_choice jsonb;
+  r record; g record; v_m madrasas;
+  v_token uuid; v_expires timestamptz;
+begin
+  if v_id = '' or coalesce(p_pin, '') = '' then
+    return jsonb_build_object('ok', false, 'code', 'invalid_credentials',
+      'error', 'নাম/মোবাইল বা পিন ভুল হয়েছে।');
+  end if;
+  v_retry := login_lock_retry_after(v_key);
+  if v_retry > 0 then return login_locked_json(v_retry); end if;
+
+  -- অ্যাডমিন প্রার্থী: username (প্রতিষ্ঠানভেদে একই হতে পারে)
+  -- অথবা মোবাইল (সারা সিস্টেমে unique)। সুপার অ্যাডমিনসহ।
+  for r in
+    select a.id, a.madrasa_id, a.display_name, a.role, a.pin_hash,
+           m.slug as m_slug, m.name as m_name,
+           m.institution_type as m_type, m.public_code as m_code
+      from admin_users a
+      left join madrasas m on m.id = a.madrasa_id
+     where a.is_active
+       and (a.username = v_id
+            or (v_mobile is not null and a.mobile = v_mobile))
+  loop
+    if r.pin_hash = crypt(normalize_pin(p_pin), r.pin_hash) then
+      v_matches := v_matches || jsonb_build_object(
+        'kind', 'admin',
+        'admin_user_id', r.id,
+        'role', case when r.role = 'super_admin' then 'super' else r.role end,
+        'display_name', r.display_name,
+        'madrasa_id', r.madrasa_id,
+        'choice_id', 'admin:' || coalesce(r.madrasa_id::text, 'super'),
+        'institution_name', r.m_name,
+        'slug', r.m_slug,
+        'institution_type', r.m_type,
+        'public_code', r.m_code);
+    end if;
+  end loop;
+
+  -- অভিভাবক প্রার্থী: শুধু মোবাইল দিয়ে; একই মোবাইল একাধিক
+  -- প্রতিষ্ঠানে থাকতে পারে, প্রতিটায় আলাদা PIN।
+  if v_mobile is not null then
+    for g in
+      select m.id as madrasa_id, m.slug, m.name, m.institution_type,
+             m.public_code,
+             (select coalesce(st.guardian_name, '')
+                from students st
+               where st.madrasa_id = m.id and st.is_active
+                 and right(normalize_mobile(st.guardian_mobile), 11) = v_mobile
+                 and st.guardian_pin_hash is not null
+                 and st.guardian_pin_hash
+                     = crypt(normalize_pin(p_pin), st.guardian_pin_hash)
+               order by st.created_at limit 1) as guardian_name
+        from madrasas m
+       where exists (select 1 from students st
+                      where st.madrasa_id = m.id and st.is_active
+                        and right(normalize_mobile(st.guardian_mobile), 11) = v_mobile
+                        and st.guardian_pin_hash is not null)
+    loop
+      if g.guardian_name is not null then
+        v_matches := v_matches || jsonb_build_object(
+          'kind', 'guardian',
+          'admin_user_id', null,
+          'role', 'guardian',
+          'display_name', g.guardian_name,
+          'madrasa_id', g.madrasa_id,
+          'choice_id', 'guardian:' || g.madrasa_id::text,
+          'institution_name', g.name,
+          'slug', g.slug,
+          'institution_type', g.institution_type,
+          'public_code', g.public_code);
+      end if;
+    end loop;
+  end if;
+
+  -- একটাও PIN মেলেনি: সাধারণ বার্তা, ভুল চেষ্টা গোনা হবে
+  if jsonb_array_length(v_matches) = 0 then
+    perform login_record_failure(v_key);
+    return jsonb_build_object('ok', false, 'code', 'invalid_credentials',
+      'error', 'নাম/মোবাইল বা পিন ভুল হয়েছে।');
+  end if;
+
+  -- কোনটা নেওয়া হবে: choice দেওয়া থাকলে সেটা, একটাই মিললে সেটা
+  if nullif(trim(coalesce(p_choice, '')), '') is not null then
+    select e into v_choice
+      from jsonb_array_elements(v_matches) e
+     where e->>'choice_id' = trim(p_choice)
+     limit 1;
+  elsif jsonb_array_length(v_matches) = 1 then
+    v_choice := v_matches -> 0;
+  end if;
+
+  if v_choice is null then
+    return jsonb_build_object(
+      'ok', false, 'code', 'choose_institution',
+      'error', 'একাধিক প্রতিষ্ঠানে আপনার অ্যাকাউন্ট আছে। প্রতিষ্ঠান বেছে নিন।',
+      'choices', coalesce((
+        select jsonb_agg(jsonb_build_object(
+                 'choice_id', e->>'choice_id',
+                 'institution_name', e->'institution_name',
+                 'institution_type', e->'institution_type',
+                 'slug', e->'slug',
+                 'role', e->'role',
+                 'display_name', e->'display_name')
+               order by e->>'institution_name', e->>'role')
+          from jsonb_array_elements(v_matches) e), '[]'::jsonb));
+  end if;
+
+  -- প্রতিষ্ঠান বন্ধ / ট্রায়াল শেষ (PIN মেলার পরেই জানানো হয়)
+  if (v_choice->>'madrasa_id') is not null then
+    select * into v_m from madrasas
+     where id = (v_choice->>'madrasa_id')::uuid;
+    if not v_m.is_active then
+      return jsonb_build_object('ok', false, 'code', 'institution_inactive',
+        'error', 'এই প্রতিষ্ঠানের সাইট এখন বন্ধ আছে।');
+    end if;
+    if institution_trial_expired(v_m) then
+      return jsonb_build_object(
+        'ok', false, 'code', 'trial_expired',
+        'error', 'আপনার ফ্রি ট্রায়ালের মেয়াদ পূর্ণ হয়েছে। আপনি এখনো কোনো প্যাকেজ কেনেননি। প্যাকেজ কিনে আবার চালু করুন।',
+        'payment_url', 'https://pathangon.com/payment',
+        'show_payment_button', (v_choice->>'role' = 'muhtamim'));
+    end if;
+  end if;
+
+  perform login_clear_failures(v_key);
+
+  if v_choice->>'kind' = 'admin' then
+    insert into sessions (kind, admin_user_id, madrasa_id)
+    values ('admin', (v_choice->>'admin_user_id')::uuid,
+            nullif(v_choice->>'madrasa_id', '')::uuid)
+    returning token, expires_at into v_token, v_expires;
+  else
+    insert into sessions (kind, madrasa_id, guardian_mobile)
+    values ('guardian', (v_choice->>'madrasa_id')::uuid, v_mobile)
+    returning token, expires_at into v_token, v_expires;
+  end if;
+
+  return jsonb_build_object(
+    'ok', true,
+    'token', v_token,
+    'token_expires_at', v_expires,
+    'role', v_choice->>'role',
+    'display_name', v_choice->>'display_name',
+    'user', jsonb_build_object(
+      'id', v_choice->'admin_user_id',
+      'display_name', v_choice->'display_name',
+      'role', v_choice->'role'),
+    'madrasa_id', v_choice->'madrasa_id',
+    'slug', v_choice->'slug',
+    'institution_type', v_choice->'institution_type',
+    'institution', case when v_m.id is null then null
+      else jsonb_build_object(
+        'id', v_m.id, 'name', v_m.name, 'slug', v_m.slug,
+        'type', v_m.institution_type,
+        'institution_type', v_m.institution_type,
+        'public_code', v_m.public_code) end,
+    'modules', case when v_m.id is null then null
+      else institution_modules_json(v_m.id) end,
+    -- মেয়াদের তথ্য শুধু প্রতিষ্ঠান অ্যাডমিনের জন্য
+    'subscription', case
+      when v_choice->>'role' = 'muhtamim' and v_m.id is not null
+      then jsonb_build_object(
+        'is_trial', coalesce(v_m.is_trial, false),
+        'subscription_until', v_m.subscription_until,
+        'days_left', case when v_m.subscription_until is null then null
+          else v_m.subscription_until
+               - (now() at time zone 'Asia/Dhaka')::date end,
+        'status', case
+          when v_m.subscription_status = 'expired'
+               or (v_m.subscription_until is not null
+                   and v_m.subscription_until
+                       < (now() at time zone 'Asia/Dhaka')::date)
+          then 'expired' else 'active' end)
+      else null end);
+end $$;
+grant execute on function app_login(text, text, text) to anon, authenticated;
+
+-- ============================================================
+-- ওয়েব লগইন: আগের নিয়ম হুবহু, সঙ্গে rate limit।
+-- ভুল হলে exception-এর বদলে {ok:false, error:...} ফেরত
+-- (js/api.js এটা দেখে আগের মতোই error দেখাবে)।
+-- ============================================================
+create or replace function login_admin(p_slug text, p_username text, p_pin text)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  m madrasas; a admin_users; v_token uuid;
+  v_id text := lower(trim(coalesce(p_username, '')));
+  v_mobile text := payment_normalize_number(p_username);
+  v_key text := 'admin:' || coalesce(nullif(trim(coalesce(p_slug, '')), ''), 'super')
+                || ':' || coalesce(v_mobile, v_id);
+  v_retry int;
+begin
+  v_retry := login_lock_retry_after(v_key);
+  if v_retry > 0 then return login_locked_json(v_retry); end if;
+  if p_slug is null or p_slug = '' then
+    select * into a from admin_users
+     where madrasa_id is null and is_active
+       and (username = v_id or (v_mobile is not null and mobile = v_mobile));
+  else
+    m := madrasa_by_slug(p_slug);
+    if m.id is null then
+      return jsonb_build_object('ok', false, 'code', 'not_found',
+        'error', 'মাদ্রাসা পাওয়া যায়নি।');
+    end if;
+    if not m.is_active then
+      return jsonb_build_object('ok', false, 'code', 'institution_inactive',
+        'error', 'এই মাদ্রাসার সাইট এখন বন্ধ আছে।');
+    end if;
+    select * into a from admin_users
+     where madrasa_id = m.id and is_active
+       and (username = v_id or (v_mobile is not null and mobile = v_mobile));
+  end if;
+  if a.id is null or a.pin_hash <> crypt(normalize_pin(p_pin), a.pin_hash) then
+    perform login_record_failure(v_key);
+    return jsonb_build_object('ok', false, 'code', 'invalid_credentials',
+      'error', 'নাম বা পিন ভুল হয়েছে।');
+  end if;
+  if institution_trial_expired(m) then
+    return jsonb_build_object('ok', false, 'code', 'trial_expired',
+      'error', 'আপনার ফ্রি ট্রায়ালের মেয়াদ পূর্ণ হয়েছে। আপনি এখনো কোনো প্যাকেজ কেনেননি। প্যাকেজ কিনে আবার চালু করুন।');
+  end if;
+  perform login_clear_failures(v_key);
+  insert into sessions (kind, admin_user_id, madrasa_id)
+  values ('admin', a.id, a.madrasa_id)
+  returning token into v_token;
+  return jsonb_build_object('ok', true, 'token', v_token, 'role', a.role,
+                            'display_name', a.display_name,
+                            'madrasa_id', a.madrasa_id);
+end $$;
+grant execute on function login_admin(text, text, text) to anon, authenticated;
+
+create or replace function login_guardian(p_slug text, p_mobile text, p_pin text)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  m madrasas; v_mobile text; v_token uuid; v_ok boolean;
+  v_key text; v_retry int;
+begin
+  m := madrasa_by_slug(p_slug);
+  if m.id is null or not m.is_active then
+    return jsonb_build_object('ok', false, 'code', 'not_found',
+      'error', 'মাদ্রাসা পাওয়া যায়নি।');
+  end if;
+  v_mobile := normalize_mobile(p_mobile);
+  if right(v_mobile, 11) <> v_mobile then v_mobile := right(v_mobile, 11); end if;
+  v_key := 'guardian:' || m.slug || ':' || v_mobile;
+  v_retry := login_lock_retry_after(v_key);
+  if v_retry > 0 then return login_locked_json(v_retry); end if;
+  select exists (
+    select 1 from students
+     where madrasa_id = m.id and is_active
+       and right(normalize_mobile(guardian_mobile), 11) = v_mobile
+       and guardian_pin_hash is not null
+       and guardian_pin_hash = crypt(normalize_pin(p_pin), guardian_pin_hash)
+  ) into v_ok;
+  if not v_ok then
+    perform login_record_failure(v_key);
+    return jsonb_build_object('ok', false, 'code', 'invalid_credentials',
+      'error', 'মোবাইল নম্বর বা পিন ভুল হয়েছে।');
+  end if;
+  if institution_trial_expired(m) then
+    return jsonb_build_object('ok', false, 'code', 'trial_expired',
+      'error', 'আপনার ফ্রি ট্রায়ালের মেয়াদ পূর্ণ হয়েছে। আপনি এখনো কোনো প্যাকেজ কেনেননি। প্যাকেজ কিনে আবার চালু করুন।');
+  end if;
+  perform login_clear_failures(v_key);
+  insert into sessions (kind, madrasa_id, guardian_mobile)
+  values ('guardian', m.id, v_mobile)
+  returning token into v_token;
+  return jsonb_build_object('ok', true, 'token', v_token);
+end $$;
+grant execute on function login_guardian(text, text, text) to anon, authenticated;
+
+-- ============================================================
+-- শিক্ষকের ক্লাসভিত্তিক অনুমতি
+-- ============================================================
+create table if not exists teacher_classes (
+  admin_user_id uuid not null references admin_users(id) on delete cascade,
+  class_id uuid not null references classes(id) on delete cascade,
+  madrasa_id uuid not null references madrasas(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (admin_user_id, class_id)
+);
+create index if not exists teacher_classes_class_idx
+  on teacher_classes (class_id);
+alter table teacher_classes enable row level security;
+revoke all on teacher_classes from public, anon, authenticated;
+
+-- শিক্ষক হলে ওই ক্লাস তার দায়িত্বে থাকতে হবে; অন্য ভূমিকায় বাধা নেই
+create or replace function require_teacher_class(a admin_users, p_class_id uuid)
+returns void language plpgsql stable security definer
+set search_path = public, extensions as $$
+begin
+  if a.role = 'teacher' and not exists (
+    select 1 from teacher_classes
+     where admin_user_id = a.id and class_id = p_class_id
+       and madrasa_id = a.madrasa_id
+  ) then
+    raise exception 'এই ক্লাস/জামাতের অনুমতি আপনার নেই।';
+  end if;
+end $$;
+revoke execute on function require_teacher_class(admin_users, uuid)
+  from public, anon, authenticated;
+
+-- মুহতামিম শিক্ষকের ক্লাস বসাবেন/বদলাবেন (পুরো তালিকা একবারে)
+create or replace function admin_set_teacher_classes(
+  p_token uuid, p_admin_user_id uuid, p_class_ids uuid[])
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare a admin_users; t admin_users; v_bad int;
+begin
+  a := require_admin(p_token, array['muhtamim']);
+  select * into t from admin_users
+   where id = p_admin_user_id and madrasa_id = a.madrasa_id
+     and role = 'teacher';
+  if t.id is null then raise exception 'শিক্ষক পাওয়া যায়নি।'; end if;
+  select count(*) into v_bad
+    from unnest(coalesce(p_class_ids, '{}'::uuid[])) as cid
+   where not exists (select 1 from classes
+                      where id = cid and madrasa_id = a.madrasa_id);
+  if v_bad > 0 then raise exception 'ক্লাস/জামাত পাওয়া যায়নি।'; end if;
+  delete from teacher_classes where admin_user_id = t.id;
+  insert into teacher_classes (admin_user_id, class_id, madrasa_id)
+  select t.id, cid, a.madrasa_id
+    from unnest(coalesce(p_class_ids, '{}'::uuid[])) as cid
+  on conflict do nothing;
+  return jsonb_build_object('admin_user_id', t.id,
+    'class_ids', coalesce((
+      select jsonb_agg(class_id) from teacher_classes
+       where admin_user_id = t.id), '[]'::jsonb));
+end $$;
+grant execute on function admin_set_teacher_classes(uuid, uuid, uuid[])
+  to anon, authenticated;
+
+-- শিক্ষকের ক্লাসের তালিকা: মুহতামিম যেকোনো শিক্ষকেরটা,
+-- শিক্ষক নিজেরটা (p_admin_user_id খালি দিলে নিজের)
+create or replace function admin_teacher_classes(
+  p_token uuid, p_admin_user_id uuid default null)
+returns jsonb language plpgsql stable security definer
+set search_path = public, extensions as $$
+declare a admin_users; v_target uuid;
+begin
+  a := require_admin(p_token, array['muhtamim', 'teacher']);
+  v_target := coalesce(p_admin_user_id, a.id);
+  if a.role = 'teacher' and v_target <> a.id then
+    raise exception 'এই কাজের অনুমতি আপনার নেই।';
+  end if;
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+             'id', c.id, 'name', c.name, 'section', c.section)
+           order by c.sort_order, c.created_at)
+      from teacher_classes tc
+      join classes c on c.id = tc.class_id
+     where tc.admin_user_id = v_target
+       and tc.madrasa_id = a.madrasa_id), '[]'::jsonb);
+end $$;
+grant execute on function admin_teacher_classes(uuid, uuid)
+  to anon, authenticated;
+
+-- ---------- হাজিরা ও নম্বর: শিক্ষক শুধু নিজের ক্লাস ----------
+-- নিচের ফাংশনগুলো আগেরটাই, শুধু require_teacher_class যাচাই
+-- আর শিক্ষকের জন্য তালিকা ছাঁকনি যোগ হয়েছে। ফি/হিসাবের RPC
+-- আগের মতোই muhtamim+accountant — শিক্ষকের জন্য বন্ধই ছিল।
+
+create or replace function admin_attendance_day(p_token uuid, p_class_id uuid, p_date date)
+returns jsonb language plpgsql stable security definer set search_path = public, extensions as $$
+declare a admin_users;
+begin
+  a := require_admin(p_token);
+  perform require_module(a.madrasa_id, 'attendance');
+  perform require_teacher_class(a, p_class_id);
+  return jsonb_build_object(
+    'date', p_date,
+    'students', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', st.id, 'name', st.name, 'student_code', st.student_code,
+        'roll_no', st.roll_no, 'photo_data', st.photo_data,
+        'status', at.status)
+        order by (case when st.roll_no ~ '^[0-9]+$' then st.roll_no::int end) nulls last, st.name)
+      from students st
+      left join attendance at on at.student_id = st.id and at.att_date = p_date
+      where st.madrasa_id = a.madrasa_id and st.is_active and st.class_id = p_class_id
+    ), '[]'::jsonb));
+end $$;
+
+-- একবারে পুরো জামাতের হাজিরা সেভ; status 'none' হলে ওই দিনের হাজিরা মুছে যাবে
+
+
+create or replace function admin_save_attendance(p_token uuid, p_class_id uuid, p_date date, p_marks jsonb)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare a admin_users; m jsonb; v_saved int := 0;
+begin
+  a := require_admin(p_token, array['muhtamim','teacher']);
+  perform require_module(a.madrasa_id, 'attendance');
+  perform require_teacher_class(a, p_class_id);
+  if p_date is null then raise exception 'তারিখ দিন।'; end if;
+  if p_date > current_date then raise exception 'ভবিষ্যতের তারিখে হাজিরা দেওয়া যাবে না।'; end if;
+  for m in select * from jsonb_array_elements(coalesce(p_marks, '[]'::jsonb)) loop
+    -- ছাত্র এই মাদ্রাসার ও এই জামাতেরই হতে হবে
+    if not exists (select 1 from students
+                    where id = (m->>'student_id')::uuid
+                      and madrasa_id = a.madrasa_id and class_id = p_class_id) then
+      continue;
+    end if;
+    if coalesce(m->>'status','') in ('present','absent','leave') then
+      insert into attendance (madrasa_id, student_id, att_date, status, marked_by)
+      values (a.madrasa_id, (m->>'student_id')::uuid, p_date, m->>'status', a.id)
+      on conflict (student_id, att_date)
+      do update set status = excluded.status, marked_by = excluded.marked_by;
+      v_saved := v_saved + 1;
+    elsif coalesce(m->>'status','') = 'none' then
+      delete from attendance
+       where student_id = (m->>'student_id')::uuid and att_date = p_date
+         and madrasa_id = a.madrasa_id;
+    end if;
+  end loop;
+  return jsonb_build_object('saved', v_saved);
+end $$;
+
+-- মাসিক হাজিরা রিপোর্ট: ছাত্রপ্রতি উপস্থিত/অনুপস্থিত/ছুটি
+
+
+create or replace function admin_attendance_month(p_token uuid, p_class_id uuid, p_month text)
+returns jsonb language plpgsql stable security definer set search_path = public, extensions as $$
+declare a admin_users; v_from date; v_to date;
+begin
+  a := require_admin(p_token);
+  perform require_module(a.madrasa_id, 'attendance');
+  perform require_teacher_class(a, p_class_id);
+  begin
+    v_from := (p_month || '-01')::date;
+  exception when others then
+    raise exception 'মাস ঠিকমতো দিন।';
+  end;
+  v_to := (v_from + interval '1 month')::date;
+  return jsonb_build_object(
+    'month', p_month,
+    'days_marked', (select count(distinct att_date) from attendance
+                     where madrasa_id = a.madrasa_id
+                       and att_date >= v_from and att_date < v_to
+                       and student_id in (select id from students
+                                           where madrasa_id = a.madrasa_id
+                                             and class_id = p_class_id)),
+    'students', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', x.id, 'name', x.name, 'student_code', x.student_code, 'roll_no', x.roll_no,
+        'present', x.present, 'absent', x.absent, 'leave', x.leave)
+        order by (case when x.roll_no ~ '^[0-9]+$' then x.roll_no::int end) nulls last, x.name)
+      from (
+        select st.id, st.name, st.student_code, st.roll_no,
+          count(at.id) filter (where at.status = 'present') as present,
+          count(at.id) filter (where at.status = 'absent') as absent,
+          count(at.id) filter (where at.status = 'leave') as leave
+        from students st
+        left join attendance at on at.student_id = st.id
+          and at.att_date >= v_from and at.att_date < v_to
+        where st.madrasa_id = a.madrasa_id and st.is_active and st.class_id = p_class_id
+        group by st.id, st.name, st.student_code, st.roll_no
+      ) x
+    ), '[]'::jsonb));
+end $$;
+
+-- ---------- অ্যাডমিন: ফি খাত (জামাতভিত্তিক) ----------
+
+
+create or replace function admin_list_classes(p_token uuid) returns jsonb
+language plpgsql stable security definer set search_path = public, extensions as $$
+declare a admin_users;
+begin
+  a := require_admin(p_token);
+  return coalesce((select jsonb_agg(to_jsonb(c) order by c.sort_order, c.created_at)
+                    from classes c where c.madrasa_id = a.madrasa_id
+                      and (a.role <> 'teacher' or exists (
+                        select 1 from teacher_classes tc
+                         where tc.admin_user_id = a.id and tc.class_id = c.id))),
+                  '[]'::jsonb);
+end $$;
+
+
+
+create or replace function admin_list_students(p_token uuid, p_search text default '') returns jsonb
+language plpgsql stable security definer set search_path = public, extensions as $$
+declare a admin_users;
+begin
+  a := require_admin(p_token);
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'id', st.id, 'student_code', st.student_code, 'name', st.name,
+      'father_name', st.father_name, 'mother_name', st.mother_name,
+      'class_id', st.class_id, 'roll_no', st.roll_no,
+      'date_of_birth', st.date_of_birth, 'blood_group', st.blood_group,
+      'guardian_name', st.guardian_name, 'guardian_mobile', st.guardian_mobile,
+      'address', st.address, 'photo_data', st.photo_data,
+      'card_expiry', st.card_expiry, 'is_active', st.is_active,
+      'has_pin', st.guardian_pin_hash is not null,
+      'class_name', coalesce(c.name,'') || case when coalesce(c.section,'')<>'' then ' ('||c.section||')' else '' end)
+      order by c.sort_order, st.roll_no, st.name)
+    from students st left join classes c on c.id = st.class_id
+    where st.madrasa_id = a.madrasa_id
+      and (a.role <> 'teacher' or exists (
+        select 1 from teacher_classes tc
+         where tc.admin_user_id = a.id and tc.class_id = st.class_id))
+      and (coalesce(p_search,'') = '' or st.name ilike '%'||p_search||'%'
+           or st.student_code ilike '%'||p_search||'%'
+           or st.guardian_mobile ilike '%'||p_search||'%')
+  ), '[]'::jsonb);
+end $$;
+
+
+
+create or replace function admin_list_exams(p_token uuid, p_class_id uuid default null)
+returns jsonb language plpgsql stable security definer set search_path = public, extensions as $$
+declare a admin_users;
+begin
+  a := require_admin(p_token);
+  perform require_module(a.madrasa_id, 'exams');
+  return coalesce((
+    select jsonb_agg(exam_json(e) || jsonb_build_object(
+      'subject_count', (select count(*) from exam_subjects es where es.exam_id = e.id),
+      'full_total', coalesce((select sum(full_marks) from exam_subjects es
+                               where es.exam_id = e.id), 0))
+      order by e.exam_date desc nulls last, e.created_at desc)
+    from exams e
+    where e.madrasa_id = a.madrasa_id
+      and (a.role <> 'teacher' or exists (
+        select 1 from teacher_classes tc
+         where tc.admin_user_id = a.id and tc.class_id = e.class_id))
+      and (p_class_id is null or e.class_id = p_class_id)
+  ), '[]'::jsonb);
+end $$;
+
+
+
+create or replace function admin_save_exam(p_token uuid, p jsonb) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare a admin_users; v_id uuid; v_date date;
+begin
+  a := require_admin(p_token, array['muhtamim','teacher']);
+  perform require_module(a.madrasa_id, 'exams');
+  if coalesce(trim(p->>'name'),'') = '' then raise exception 'পরীক্ষার নাম দিন।'; end if;
+  if nullif(p->>'class_id','') is null then raise exception 'জামাত বেছে নিন।'; end if;
+  if not exists (select 1 from classes
+                  where id = (p->>'class_id')::uuid and madrasa_id = a.madrasa_id) then
+    raise exception 'জামাত পাওয়া যায়নি।';
+  end if;
+  perform require_teacher_class(a, (p->>'class_id')::uuid);
+  if nullif(p->>'id','') is not null and a.role = 'teacher' then
+    perform require_teacher_class(a,
+      (select class_id from exams
+        where id = (p->>'id')::uuid and madrasa_id = a.madrasa_id));
+  end if;
+  v_date := nullif(p->>'exam_date','')::date;
+  if nullif(p->>'id','') is null then
+    insert into exams (madrasa_id, name, class_id, exam_date, exam_year)
+    values (a.madrasa_id, trim(p->>'name'), (p->>'class_id')::uuid, v_date,
+            coalesce(extract(year from v_date)::int, extract(year from current_date)::int))
+    returning id into v_id;
+  else
+    update exams set name = trim(p->>'name'), class_id = (p->>'class_id')::uuid,
+           exam_date = v_date,
+           exam_year = coalesce(extract(year from v_date)::int, exam_year)
+     where id = (p->>'id')::uuid and madrasa_id = a.madrasa_id
+    returning id into v_id;
+    if v_id is null then raise exception 'পরীক্ষা পাওয়া যায়নি।'; end if;
+    -- বিষয়গুলোর জামাতও পরীক্ষার জামাতের সঙ্গে মিলিয়ে রাখা
+    update exam_subjects set class_id = (p->>'class_id')::uuid where exam_id = v_id;
+  end if;
+  return jsonb_build_object('id', v_id);
+end $$;
+
+-- পরীক্ষা মোছা: শুধু মুহতামিম (বিষয় ও নম্বরও সঙ্গে মুছে যাবে)
+
+
+create or replace function admin_save_exam_subject(p_token uuid, p jsonb) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare a admin_users; e exams; v_id uuid; v_full numeric;
+begin
+  a := require_admin(p_token, array['muhtamim','teacher']);
+  perform require_module(a.madrasa_id, 'exams');
+  select * into e from exams
+   where id = nullif(p->>'exam_id','')::uuid and madrasa_id = a.madrasa_id;
+  if e.id is null then raise exception 'পরীক্ষা পাওয়া যায়নি।'; end if;
+  perform require_teacher_class(a, e.class_id);
+  if coalesce(trim(p->>'subject'),'') = '' then raise exception 'বিষয়ের নাম দিন।'; end if;
+  v_full := coalesce(nullif(p->>'full_marks','')::numeric, 0);
+  if v_full <= 0 then raise exception 'পূর্ণমান ঠিক দিন।'; end if;
+  if exists (select 1 from exam_subjects
+              where exam_id = e.id and lower(subject) = lower(trim(p->>'subject'))
+                and id is distinct from nullif(p->>'id','')::uuid) then
+    raise exception 'এই বিষয় আগেই আছে।';
+  end if;
+  if nullif(p->>'id','') is null then
+    insert into exam_subjects (madrasa_id, exam_id, class_id, subject, full_marks, sort_order)
+    values (a.madrasa_id, e.id, e.class_id, trim(p->>'subject'), v_full,
+            coalesce((select max(sort_order)+1 from exam_subjects where exam_id = e.id), 0))
+    returning id into v_id;
+  else
+    if exists (select 1 from marks
+                where exam_subject_id = (p->>'id')::uuid and obtained > v_full) then
+      raise exception 'কোনো ছাত্রের নম্বর নতুন পূর্ণমানের চেয়ে বেশি আছে। আগে নম্বর ঠিক করুন।';
+    end if;
+    update exam_subjects set subject = trim(p->>'subject'), full_marks = v_full
+     where id = (p->>'id')::uuid and exam_id = e.id and madrasa_id = a.madrasa_id
+    returning id into v_id;
+    if v_id is null then raise exception 'বিষয় পাওয়া যায়নি।'; end if;
+  end if;
+  return jsonb_build_object('id', v_id);
+end $$;
+
+-- বিষয় মোছা: শুধু মুহতামিম (ওই বিষয়ের নম্বরও মুছে যাবে)
+
+
+create or replace function admin_exam_results(p_token uuid, p_exam_id uuid) returns jsonb
+language plpgsql stable security definer set search_path = public, extensions as $$
+declare a admin_users; e exams;
+begin
+  a := require_admin(p_token);
+  perform require_module(a.madrasa_id, 'exams');
+  select * into e from exams where id = p_exam_id and madrasa_id = a.madrasa_id;
+  if e.id is null then raise exception 'পরীক্ষা পাওয়া যায়নি।'; end if;
+  if e.class_id is null then raise exception 'এই পরীক্ষায় জামাত বসানো হয়নি। সম্পাদনা করে জামাত বসান।'; end if;
+  perform require_teacher_class(a, e.class_id);
+  return jsonb_build_object('exam', exam_json(e)) || exam_result_rows(e);
+end $$;
+
+-- একবারে অনেক নম্বর সেভ: পুরো জামাতের এক বিষয় হোক বা এক ছাত্রের
+-- সব বিষয় — একই ফাংশন। obtained খালি (null) দিলে ওই নম্বর মুছে যাবে।
+-- একটা ভুল থাকলে পুরোটাই বাতিল হবে, আংশিক সেভ হবে না।
+
+
+create or replace function admin_save_marks(p_token uuid, p_exam_id uuid, p_marks jsonb)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare a admin_users; e exams; m jsonb; es exam_subjects; v_obt numeric; v_saved int := 0;
+begin
+  a := require_admin(p_token, array['muhtamim','teacher']);
+  perform require_module(a.madrasa_id, 'exams');
+  select * into e from exams where id = p_exam_id and madrasa_id = a.madrasa_id;
+  if e.id is null then raise exception 'পরীক্ষা পাওয়া যায়নি।'; end if;
+  perform require_teacher_class(a, e.class_id);
+  for m in select * from jsonb_array_elements(coalesce(p_marks, '[]'::jsonb)) loop
+    select * into es from exam_subjects
+     where id = nullif(m->>'exam_subject_id','')::uuid
+       and exam_id = e.id and madrasa_id = a.madrasa_id;
+    if es.id is null then raise exception 'বিষয় পাওয়া যায়নি।'; end if;
+    if not exists (select 1 from students
+                    where id = nullif(m->>'student_id','')::uuid
+                      and madrasa_id = a.madrasa_id and class_id = e.class_id) then
+      raise exception 'ছাত্র এই জামাতের নয়।';
+    end if;
+    if m->'obtained' is null or m->>'obtained' is null or m->>'obtained' = '' then
+      delete from marks
+       where exam_subject_id = es.id and student_id = (m->>'student_id')::uuid;
+    else
+      v_obt := (m->>'obtained')::numeric;
+      if v_obt < 0 or v_obt > es.full_marks then
+        raise exception 'নম্বর পূর্ণমানের মধ্যে দিন (% বিষয়ে পূর্ণমান % )।', es.subject, es.full_marks;
+      end if;
+      insert into marks (madrasa_id, exam_subject_id, student_id, obtained, entered_by)
+      values (a.madrasa_id, es.id, (m->>'student_id')::uuid, v_obt, a.id)
+      on conflict (exam_subject_id, student_id)
+      do update set obtained = excluded.obtained, entered_by = excluded.entered_by;
+      v_saved := v_saved + 1;
+    end if;
+  end loop;
+  return jsonb_build_object('saved', v_saved);
+end $$;
+
+
+
+create or replace function admin_marksheet(p_token uuid, p_exam_id uuid, p_student_id uuid)
+returns jsonb language plpgsql stable security definer set search_path = public, extensions as $$
+declare a admin_users; e exams; st students;
+begin
+  a := require_admin(p_token);
+  perform require_module(a.madrasa_id, 'exams');
+  select * into e from exams where id = p_exam_id and madrasa_id = a.madrasa_id;
+  if e.id is null then raise exception 'পরীক্ষা পাওয়া যায়নি।'; end if;
+  perform require_teacher_class(a, e.class_id);
+  select * into st from students
+   where id = p_student_id and madrasa_id = a.madrasa_id and class_id = e.class_id;
+  if st.id is null then raise exception 'ছাত্র পাওয়া যায়নি।'; end if;
+  return marksheet_json(e, st);
+end $$;
+
+-- ---------- অ্যাডমিন: ক্লাস রুটিন ----------
+
+
+create or replace function admin_list_applications(p_token uuid, p_status text default 'pending')
+returns jsonb language plpgsql stable security definer set search_path = public, extensions as $$
+declare a admin_users;
+begin
+  a := require_admin(p_token, array['muhtamim','accountant']);
+  return coalesce((
+    select jsonb_agg(to_jsonb(x) order by x.created_at desc)
+    from (select ap.*, coalesce(c.name,'') as class_label
+            from admission_applications ap left join classes c on c.id = ap.class_id
+           where ap.madrasa_id = a.madrasa_id
+             and (coalesce(p_status,'') = '' or ap.status = p_status)) x
+  ), '[]'::jsonb);
+end $$;
+
+
+
+-- যাচাই: নতুন টেবিল/ফাংশন আছে কিনা
+select 'step21' as step,
+       to_regclass('public.login_attempts') is not null as login_attempts,
+       to_regclass('public.teacher_classes') is not null as teacher_classes,
+       to_regprocedure('public.app_login(text,text,text)') is not null as app_login;
+
+-- ============================================================
+-- ধাপ ২২: রাসেল ভাইয়ের ৯ বিষয়ের ঘাটতি ঠিক করা (সব প্রতিষ্ঠান)
+--
+-- ২) ছাত্র যোগ করলেই অভিভাবকের অ্যাকাউন্ট: মোবাইলই username,
+--    পিন অ্যাডমিন নিজে দেবেন (বাধ্যতামূলক)। একই মোবাইলের
+--    আরেক সন্তান থাকলে আগের পিনই চলবে। অভিভাবক লগইন করে
+--    নিজে পিন বদলাতে পারবেন (guardian_change_pin)।
+--    ভর্তি আবেদন অনুমোদনের সময়ও পিন দিতে হবে।
+-- ৩) ছাত্রের ছবি: বকেয়া তালিকা, মাসিক হাজিরা, রসিদ ও
+--    ছাত্রের ফি হিসাবে photo_data যোগ।
+-- ৪) fetch শুধু যা চাওয়া হবে: public_site থেকে ভেতরের
+--    ব্যালান্স বাদ; site_core (শুধু সেটিংস+মডিউল, গ্যালারি/
+--    নোটিশ/শিক্ষকের ছবি নয়) অ্যাডমিন/লগইন পেজের জন্য;
+--    admin_list_students-এর হালকা রূপ (p_light) ফি পেজের
+--    ড্রপডাউনের জন্য — ছবি/ঠিকানা আসবে না।
+-- ৭) টেমপ্লেট বদলানো যাবে না: admin_save_settings-এ
+--    site_template বদলাতে গেলে error (সুপার অ্যাডমিনের
+--    বাছাইই শেষ)। নাম/স্লোগান/লোগো আগের মতোই বদলানো যাবে।
+-- ৯) সাবস্ক্রিপশন: কোন প্যাকেজ, কত টাকায়, ট্রায়াল কিনা —
+--    admin_subscription_status-এ যোগ। নোটিশ শিক্ষকও
+--    মুছতে পারবেন (আগে শুধু মুহতামিম পারতেন)।
+--
+-- idempotent: আবার চালালেও ক্ষতি নেই। setup.sql-এও এই
+-- অংশ আছে। pgcrypto ব্যবহার করা ফাংশনে search_path
+-- public, extensions রাখা হয়েছে (step18-এর শিক্ষা)।
+-- ডিপ্লয়ের ক্রম: আগে এই SQL, তারপর js/app.js
+-- (নতুন app.js guardian_change_pin/site_core ডাকে)।
+-- ============================================================
+
+-- ---------- ৪) হালকা সাইট তথ্য: অ্যাডমিন/লগইন পেজের জন্য ----------
+-- শুধু সেটিংস (ব্যালান্স ছাড়া) + মডিউল; গ্যালারি/নোটিশ/
+-- শিক্ষকের ছবি আসবে না — যা চাওয়া হবে শুধু তাই fetch।
+create or replace function site_core(p_slug text) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare m madrasas; s institution_settings;
+begin
+  m := madrasa_by_slug(lower(trim(coalesce(p_slug, ''))));
+  if m.id is null then return jsonb_build_object('found', false); end if;
+  if not m.is_active then
+    return jsonb_build_object('found', true, 'active', false, 'name', m.name,
+                              'slug', m.slug, 'institution_type', m.institution_type);
+  end if;
+  select * into s from institution_settings where madrasa_id = m.id;
+  return jsonb_build_object(
+    'found', true, 'active', true, 'core', true,
+    'slug', m.slug, 'institution_type', m.institution_type,
+    'settings', to_jsonb(s) - 'madrasa_id'
+                - 'opening_balance' - 'opening_zakat_balance',
+    'modules', coalesce((select jsonb_object_agg(module_key, is_enabled)
+                          from madrasa_modules where madrasa_id = m.id), '{}'::jsonb),
+    'classes', '[]'::jsonb, 'teachers', '[]'::jsonb,
+    'notices', '[]'::jsonb, 'files', '[]'::jsonb, 'gallery', '[]'::jsonb);
+end $$;
+
+-- ---------- ৪) পাবলিক সাইট: ভেতরের ব্যালান্স বাইরে যাবে না ----------
+create or replace function public_site(p_slug text) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare m madrasas; s institution_settings;
+begin
+  m := madrasa_by_slug(lower(trim(coalesce(p_slug, ''))));
+  if m.id is null then return jsonb_build_object('found', false); end if;
+  if not m.is_active then
+    return jsonb_build_object('found', true, 'active', false, 'name', m.name,
+                              'slug', m.slug, 'institution_type', m.institution_type);
+  end if;
+  select * into s from institution_settings where madrasa_id = m.id;
+  return jsonb_build_object(
+    'found', true, 'active', true,
+    'slug', m.slug, 'institution_type', m.institution_type,
+    'settings', to_jsonb(s) - 'madrasa_id'
+                - 'opening_balance' - 'opening_zakat_balance',
+    'modules', coalesce((select jsonb_object_agg(module_key, is_enabled)
+                          from madrasa_modules where madrasa_id = m.id), '{}'::jsonb),
+    'classes', coalesce((select jsonb_agg(jsonb_build_object('id', id, 'name', name, 'section', section)
+                                           order by sort_order, created_at)
+                          from classes where madrasa_id = m.id), '[]'::jsonb),
+    'teachers', case when module_enabled(m.id, 'teachers') then coalesce((
+      select jsonb_agg(jsonb_build_object('name', name, 'designation', designation,
+                                          'photo_data', photo_data)
+                       order by sort_order, created_at)
+        from teachers where madrasa_id = m.id and is_active), '[]'::jsonb)
+      else '[]'::jsonb end,
+    'notices', case when module_enabled(m.id, 'notices') then coalesce((
+      select jsonb_agg(jsonb_build_object('title', title, 'body', body,
+                                          'notice_date', notice_date, 'created_at', created_at)
+                       order by notice_date desc, created_at desc)
+        from (select * from notices where madrasa_id = m.id and is_public
+              order by notice_date desc, created_at desc limit 20) n), '[]'::jsonb)
+      else '[]'::jsonb end,
+    'files', case when module_enabled(m.id, 'files') then coalesce((
+      select jsonb_agg(jsonb_build_object('title', title, 'file_url', file_url,
+                                          'file_name', file_name,
+                                          'category_name', coalesce(c.name,''))
+                       order by f.sort_order, f.created_at)
+        from files f left join categories c on c.id = f.category_id
+       where f.madrasa_id = m.id and f.is_public), '[]'::jsonb)
+      else '[]'::jsonb end,
+    'gallery', case when module_enabled(m.id, 'gallery') then coalesce((
+      select jsonb_agg(jsonb_build_object('photo_data', photo_data, 'caption', caption)
+                       order by sort_order, created_at)
+        from (select * from gallery_photos where madrasa_id = m.id
+              order by sort_order, created_at limit 60) g), '[]'::jsonb)
+      else '[]'::jsonb end
+  );
+end $$;
+
+-- ---------- ৭) সেটিংস সেভ: টেমপ্লেট বদলানো যাবে না ----------
+-- step20-এর ফাংশন হুবহু, শুধু site_template বদলের চেষ্টায়
+-- error, আর ID কার্ডের টেমপ্লেট বাছতে মডিউল লাগবে না
+-- (আইডি কার্ড সবসময় দেখা যাবে)।
+create or replace function admin_save_settings(p_token uuid, p jsonb) returns void
+language plpgsql security definer set search_path = public as $$
+declare a admin_users; v_current text;
+begin
+  a := require_admin(p_token, array['muhtamim']);
+  if coalesce(nullif(p->>'opening_balance','')::numeric, 0) < 0
+     or coalesce(nullif(p->>'opening_zakat_balance','')::numeric, 0) < 0 then
+    raise exception 'শুরুর ব্যালান্স ঋণাত্মক হতে পারে না।';
+  end if;
+  if nullif(p->>'site_template','') is not null then
+    select site_template into v_current
+      from institution_settings where madrasa_id = a.madrasa_id;
+    if p->>'site_template' is distinct from v_current then
+      raise exception 'টেমপ্লেট বদলানো যাবে না। প্রথমে যেটা বেছে নেওয়া হয়েছে সেটাই থাকবে।';
+    end if;
+  end if;
+  if (p ? 'site_sections') and jsonb_typeof(p->'site_sections') <> 'object' then
+    raise exception 'অংশের সেটিং ঠিকমতো আসেনি। আবার চেষ্টা করুন।';
+  end if;
+  update institution_settings set
+    name = coalesce(nullif(trim(p->>'name'),''), name),
+    slogan = coalesce(p->>'slogan', slogan),
+    logo_data = case when p ? 'logo_data' then nullif(p->>'logo_data','') else logo_data end,
+    address = coalesce(p->>'address', address), phone = coalesce(p->>'phone', phone),
+    email = coalesce(p->>'email', email), website = coalesce(p->>'website', website),
+    about = coalesce(p->>'about', about), departments = coalesce(p->>'departments', departments),
+    admission_info = coalesce(p->>'admission_info', admission_info),
+    bkash_number = coalesce(p->>'bkash_number', bkash_number),
+    id_card_template = coalesce(nullif(p->>'id_card_template',''), id_card_template),
+    opening_balance = coalesce(nullif(p->>'opening_balance','')::numeric, opening_balance),
+    opening_zakat_balance = coalesce(nullif(p->>'opening_zakat_balance','')::numeric,
+                                     opening_zakat_balance),
+    hero_title = coalesce(p->>'hero_title', hero_title),
+    hero_text = coalesce(p->>'hero_text', hero_text),
+    hero_photo_data = case when p ? 'hero_photo_data'
+                           then nullif(p->>'hero_photo_data','') else hero_photo_data end,
+    principal_name = coalesce(p->>'principal_name', principal_name),
+    principal_designation = coalesce(p->>'principal_designation', principal_designation),
+    principal_message = coalesce(p->>'principal_message', principal_message),
+    principal_photo_data = case when p ? 'principal_photo_data'
+                                then nullif(p->>'principal_photo_data','')
+                                else principal_photo_data end,
+    office_hours = coalesce(p->>'office_hours', office_hours),
+    map_url = coalesce(p->>'map_url', map_url),
+    facebook_url = coalesce(p->>'facebook_url', facebook_url),
+    youtube_url = coalesce(p->>'youtube_url', youtube_url),
+    site_sections = case when p ? 'site_sections' then p->'site_sections'
+                         else site_sections end,
+    updated_at = now()
+  where madrasa_id = a.madrasa_id;
+  update madrasas set name = coalesce(nullif(trim(p->>'name'),''), name) where id = a.madrasa_id;
+end $$;
+
+-- ---------- ২) ছাত্র সেভ: অভিভাবকের পিন বাধ্যতামূলক ----------
+-- নতুন ছাত্রে পিন না দিলে একই মোবাইলের আগের সন্তানের পিন
+-- চলবে; তাও না থাকলে error — অ্যাকাউন্ট ছাড়া ছাত্র হবে না।
+-- পিন দিলে একই মোবাইলের সব সন্তানে একই পিন বসবে
+-- (অভিভাবকের একটাই অ্যাকাউন্ট)।
+create or replace function admin_save_student(p_token uuid, p jsonb) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare a admin_users; v_id uuid; v_code text;
+        v_mobile text; v_pin text; v_hash text;
+begin
+  a := require_admin(p_token, array['muhtamim','accountant']);
+  if coalesce(trim(p->>'name'),'') = '' then raise exception 'ছাত্রের নাম দিন।'; end if;
+  v_mobile := normalize_mobile(p->>'guardian_mobile');
+  if length(v_mobile) < 11 then
+    raise exception 'অভিভাবকের সঠিক মোবাইল নম্বর দিন।';
+  end if;
+  v_pin := coalesce(p->>'guardian_pin','');
+  if v_pin <> '' and length(normalize_pin(v_pin)) < 4 then
+    raise exception 'অভিভাবকের পিন কমপক্ষে ৪ সংখ্যার দিন।';
+  end if;
+  -- একই মোবাইলের আগের সন্তানের পিন (থাকলে)
+  select guardian_pin_hash into v_hash from students
+   where madrasa_id = a.madrasa_id and guardian_pin_hash is not null
+     and right(normalize_mobile(guardian_mobile), 11) = right(v_mobile, 11)
+     and id is distinct from nullif(p->>'id','')::uuid
+   order by created_at limit 1;
+  if v_pin = '' and v_hash is null
+     and (nullif(p->>'id','') is null
+          or not exists (select 1 from students
+                          where id = (p->>'id')::uuid
+                            and madrasa_id = a.madrasa_id
+                            and guardian_pin_hash is not null)) then
+    raise exception 'অভিভাবকের পিন দিন। মোবাইল নম্বরটাই অভিভাবকের username, পিনটা আপনি বসিয়ে দিন।';
+  end if;
+  v_code := nullif(trim(coalesce(p->>'student_code','')),'');
+  if v_code is null then
+    -- সম্পাদনায় আইডি খালি রাখলে আগেরটাই থাকবে
+    select student_code into v_code from students
+     where id = nullif(p->>'id','')::uuid and madrasa_id = a.madrasa_id;
+  end if;
+  if v_code is null then
+    v_code := 'S' || lpad((coalesce((select count(*) from students where madrasa_id = a.madrasa_id),0)+1)::text, 4, '0');
+  end if;
+  if nullif(p->>'id','') is null then
+    insert into students (madrasa_id, student_code, name, father_name, mother_name, class_id,
+        roll_no, date_of_birth, blood_group, guardian_name, guardian_mobile, guardian_pin_hash,
+        address, photo_data, card_expiry)
+    values (a.madrasa_id, v_code, trim(p->>'name'), coalesce(p->>'father_name',''),
+        coalesce(p->>'mother_name',''), nullif(p->>'class_id','')::uuid,
+        coalesce(p->>'roll_no',''), nullif(p->>'date_of_birth','')::date,
+        coalesce(p->>'blood_group',''), coalesce(p->>'guardian_name',''),
+        v_mobile,
+        case when v_pin <> '' then crypt(normalize_pin(v_pin), gen_salt('bf'))
+             else v_hash end,
+        coalesce(p->>'address',''), nullif(p->>'photo_data',''),
+        nullif(p->>'card_expiry','')::date)
+    returning id into v_id;
+  else
+    update students set
+        student_code = v_code, name = trim(p->>'name'),
+        father_name = coalesce(p->>'father_name',''), mother_name = coalesce(p->>'mother_name',''),
+        class_id = nullif(p->>'class_id','')::uuid, roll_no = coalesce(p->>'roll_no',''),
+        date_of_birth = nullif(p->>'date_of_birth','')::date,
+        blood_group = coalesce(p->>'blood_group',''),
+        guardian_name = coalesce(p->>'guardian_name',''),
+        guardian_mobile = v_mobile,
+        guardian_pin_hash = case when v_pin <> ''
+                                 then crypt(normalize_pin(v_pin), gen_salt('bf'))
+                                 when guardian_pin_hash is null then v_hash
+                                 else guardian_pin_hash end,
+        address = coalesce(p->>'address',''),
+        photo_data = case when p ? 'photo_data' then nullif(p->>'photo_data','') else photo_data end,
+        card_expiry = nullif(p->>'card_expiry','')::date,
+        is_active = coalesce((p->>'is_active')::boolean, is_active)
+     where id = (p->>'id')::uuid and madrasa_id = a.madrasa_id
+    returning id into v_id;
+    if v_id is null then raise exception 'ছাত্র পাওয়া যায়নি।'; end if;
+  end if;
+  -- পিন বসালে একই মোবাইলের সব সন্তানে একই পিন (এক অ্যাকাউন্ট)
+  if v_pin <> '' then
+    update students
+       set guardian_pin_hash = (select guardian_pin_hash from students where id = v_id)
+     where madrasa_id = a.madrasa_id
+       and right(normalize_mobile(guardian_mobile), 11) = right(v_mobile, 11);
+  end if;
+  return jsonb_build_object('id', v_id, 'student_code', v_code);
+exception when unique_violation then
+  raise exception 'এই আইডি নম্বর আগেই আছে। অন্য আইডি নম্বর দিন।';
+end $$;
+
+-- ---------- ২) ভর্তি আবেদন অনুমোদন: পিনসহ ----------
+-- পুরনো ৩-আর্গুমেন্ট রূপ বাদ; নতুনটায় p_guardian_pin
+-- ঐচ্ছিক (না দিলে একই মোবাইলের আগের পিন, তাও না থাকলে
+-- error — অনুমোদন হবে না, আগে পিন দিতে হবে)।
+drop function if exists admin_decide_application(uuid, uuid, boolean);
+create or replace function admin_decide_application(
+  p_token uuid, p_id uuid, p_approve boolean, p_guardian_pin text default null)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare a admin_users; ap admission_applications; v_student uuid; v_code text;
+        v_hash text;
+begin
+  a := require_admin(p_token, array['muhtamim','accountant']);
+  select * into ap from admission_applications
+   where id = p_id and madrasa_id = a.madrasa_id and status = 'pending';
+  if ap.id is null then raise exception 'আবেদন পাওয়া যায়নি বা আগেই সিদ্ধান্ত হয়ে গেছে।'; end if;
+  if p_approve then
+    if coalesce(p_guardian_pin,'') <> '' then
+      if length(normalize_pin(p_guardian_pin)) < 4 then
+        raise exception 'অভিভাবকের পিন কমপক্ষে ৪ সংখ্যার দিন।';
+      end if;
+      v_hash := crypt(normalize_pin(p_guardian_pin), gen_salt('bf'));
+    else
+      select guardian_pin_hash into v_hash from students
+       where madrasa_id = a.madrasa_id and guardian_pin_hash is not null
+         and right(normalize_mobile(guardian_mobile), 11)
+             = right(normalize_mobile(ap.guardian_mobile), 11)
+       order by created_at limit 1;
+      if v_hash is null then
+        raise exception 'অভিভাবকের পিন দিন। মোবাইল নম্বরটাই অভিভাবকের username, পিনটা আপনি বসিয়ে দিন।';
+      end if;
+    end if;
+    v_code := 'S' || lpad((coalesce((select count(*) from students where madrasa_id = a.madrasa_id),0)+1)::text, 4, '0');
+    insert into students (madrasa_id, student_code, name, father_name, mother_name, class_id,
+        date_of_birth, blood_group, guardian_name, guardian_mobile, guardian_pin_hash,
+        address, photo_data)
+    values (a.madrasa_id, v_code, ap.student_name, ap.father_name, ap.mother_name, ap.class_id,
+        ap.date_of_birth, ap.blood_group, ap.guardian_name, ap.guardian_mobile, v_hash,
+        ap.address, ap.photo_data)
+    returning id into v_student;
+    if coalesce(p_guardian_pin,'') <> '' then
+      update students set guardian_pin_hash = v_hash
+       where madrasa_id = a.madrasa_id
+         and right(normalize_mobile(guardian_mobile), 11)
+             = right(normalize_mobile(ap.guardian_mobile), 11);
+    end if;
+    update admission_applications set status = 'approved', decided_by = a.id,
+           decided_at = now(), created_student_id = v_student where id = p_id;
+    return jsonb_build_object('status','approved','student_id',v_student,'student_code',v_code);
+  else
+    update admission_applications set status = 'rejected', decided_by = a.id,
+           decided_at = now() where id = p_id;
+    return jsonb_build_object('status','rejected');
+  end if;
+end $$;
+
+-- ---------- ২) অভিভাবক নিজে পিন বদলাবেন (লগইন অবস্থায়) ----------
+create or replace function guardian_change_pin(
+  p_token uuid, p_old_pin text, p_new_pin text)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare s sessions; v_hash text;
+begin
+  s := require_guardian(p_token);
+  if length(normalize_pin(coalesce(p_new_pin,''))) < 4 then
+    raise exception 'নতুন পিন কমপক্ষে ৪ সংখ্যার দিন।';
+  end if;
+  select guardian_pin_hash into v_hash from students
+   where madrasa_id = s.madrasa_id and is_active
+     and right(normalize_mobile(guardian_mobile), 11)
+         = right(normalize_mobile(s.guardian_mobile), 11)
+     and guardian_pin_hash is not null
+   order by created_at limit 1;
+  if v_hash is null
+     or v_hash <> crypt(normalize_pin(coalesce(p_old_pin,'')), v_hash) then
+    raise exception 'আগের পিন ঠিক হয়নি।';
+  end if;
+  update students
+     set guardian_pin_hash = crypt(normalize_pin(p_new_pin), gen_salt('bf'))
+   where madrasa_id = s.madrasa_id
+     and right(normalize_mobile(guardian_mobile), 11)
+         = right(normalize_mobile(s.guardian_mobile), 11);
+  -- অন্য জায়গার লগইন বন্ধ, এই লগইনটা থাকবে
+  delete from sessions
+   where kind = 'guardian' and madrasa_id = s.madrasa_id
+     and right(normalize_mobile(guardian_mobile), 11)
+         = right(normalize_mobile(s.guardian_mobile), 11)
+     and token <> p_token;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- ---------- ৪) ছাত্র তালিকা: হালকা রূপ (ড্রপডাউনের জন্য) ----------
+drop function if exists admin_list_students(uuid, text);
+create or replace function admin_list_students(
+  p_token uuid, p_search text default '', p_light boolean default false)
+returns jsonb language plpgsql stable security definer
+set search_path = public, extensions as $$
+declare a admin_users;
+begin
+  a := require_admin(p_token);
+  return coalesce((
+    select jsonb_agg(
+      case when coalesce(p_light, false) then jsonb_build_object(
+        'id', st.id, 'student_code', st.student_code, 'name', st.name,
+        'class_id', st.class_id, 'is_active', st.is_active,
+        'class_name', coalesce(c.name,'') || case when coalesce(c.section,'')<>'' then ' ('||c.section||')' else '' end)
+      else jsonb_build_object(
+        'id', st.id, 'student_code', st.student_code, 'name', st.name,
+        'father_name', st.father_name, 'mother_name', st.mother_name,
+        'class_id', st.class_id, 'roll_no', st.roll_no,
+        'date_of_birth', st.date_of_birth, 'blood_group', st.blood_group,
+        'guardian_name', st.guardian_name, 'guardian_mobile', st.guardian_mobile,
+        'address', st.address, 'photo_data', st.photo_data,
+        'card_expiry', st.card_expiry, 'is_active', st.is_active,
+        'has_pin', st.guardian_pin_hash is not null,
+        'class_name', coalesce(c.name,'') || case when coalesce(c.section,'')<>'' then ' ('||c.section||')' else '' end)
+      end
+      order by c.sort_order, st.roll_no, st.name)
+    from students st left join classes c on c.id = st.class_id
+    where st.madrasa_id = a.madrasa_id
+      and (a.role <> 'teacher' or exists (
+        select 1 from teacher_classes tc
+         where tc.admin_user_id = a.id and tc.class_id = st.class_id))
+      and (coalesce(p_search,'') = '' or st.name ilike '%'||p_search||'%'
+           or st.student_code ilike '%'||p_search||'%'
+           or st.guardian_mobile ilike '%'||p_search||'%')
+  ), '[]'::jsonb);
+end $$;
+
+-- ---------- ৩) বকেয়া তালিকায় ছাত্রের ছবি ----------
+create or replace function admin_fee_dues(p_token uuid, p_class_id uuid default null)
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare a admin_users;
+begin
+  a := require_admin(p_token, array['muhtamim','accountant']);
+  perform require_module(a.madrasa_id, 'fees');
+  return coalesce((
+    select jsonb_agg(t.x order by t.class_sort, t.roll_sort nulls last, t.name)
+    from (
+      select jsonb_build_object(
+        'id', st.id, 'name', st.name, 'student_code', st.student_code,
+        'roll_no', st.roll_no, 'guardian_mobile', st.guardian_mobile,
+        'photo_data', st.photo_data,
+        'class_name', coalesce(c.name,'') ||
+                      case when coalesce(c.section,'')<>'' then ' ('||c.section||')' else '' end,
+        'total_due', student_fee_total(st),
+        'total_paid', student_fee_paid(st.id),
+        'balance', greatest(student_fee_total(st) - student_fee_paid(st.id), 0)) as x,
+        coalesce(c.sort_order, 9999) as class_sort,
+        (case when st.roll_no ~ '^[0-9]+$' then st.roll_no::int end) as roll_sort, st.name as name
+      from students st left join classes c on c.id = st.class_id
+      where st.madrasa_id = a.madrasa_id and st.is_active
+        and (p_class_id is null or st.class_id = p_class_id)
+    ) t
+  ), '[]'::jsonb);
+end $$;
+
+-- ---------- ৩) মাসিক হাজিরায় ছাত্রের ছবি ----------
+create or replace function admin_attendance_month(p_token uuid, p_class_id uuid, p_month text)
+returns jsonb language plpgsql stable security definer set search_path = public, extensions as $$
+declare a admin_users; v_from date; v_to date;
+begin
+  a := require_admin(p_token);
+  perform require_module(a.madrasa_id, 'attendance');
+  perform require_teacher_class(a, p_class_id);
+  begin
+    v_from := (p_month || '-01')::date;
+  exception when others then
+    raise exception 'মাস ঠিকমতো দিন।';
+  end;
+  v_to := (v_from + interval '1 month')::date;
+  return jsonb_build_object(
+    'month', p_month,
+    'days_marked', (select count(distinct att_date) from attendance
+                     where madrasa_id = a.madrasa_id
+                       and att_date >= v_from and att_date < v_to
+                       and student_id in (select id from students
+                                           where madrasa_id = a.madrasa_id
+                                             and class_id = p_class_id)),
+    'students', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', x.id, 'name', x.name, 'student_code', x.student_code, 'roll_no', x.roll_no,
+        'photo_data', x.photo_data,
+        'present', x.present, 'absent', x.absent, 'leave', x.leave)
+        order by (case when x.roll_no ~ '^[0-9]+$' then x.roll_no::int end) nulls last, x.name)
+      from (
+        select st.id, st.name, st.student_code, st.roll_no, st.photo_data,
+          count(at.id) filter (where at.status = 'present') as present,
+          count(at.id) filter (where at.status = 'absent') as absent,
+          count(at.id) filter (where at.status = 'leave') as leave
+        from students st
+        left join attendance at on at.student_id = st.id
+          and at.att_date >= v_from and at.att_date < v_to
+        where st.madrasa_id = a.madrasa_id and st.is_active and st.class_id = p_class_id
+        group by st.id, st.name, st.student_code, st.roll_no, st.photo_data
+      ) x
+    ), '[]'::jsonb));
+end $$;
+
+-- ---------- ৩+৮) রসিদে ছাত্রের ছবি ----------
+create or replace function admin_record_fee_payment(p_token uuid, p jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare a admin_users; st students; v_id uuid; v_receipt text; v_amount numeric;
+        v_total numeric; v_paid numeric;
+begin
+  a := require_admin(p_token, array['muhtamim','accountant']);
+  perform require_module(a.madrasa_id, 'fees');
+  select * into st from students
+   where id = nullif(p->>'student_id','')::uuid and madrasa_id = a.madrasa_id;
+  if st.id is null then raise exception 'ছাত্র পাওয়া যায়নি।'; end if;
+  if coalesce(trim(p->>'title'),'') = '' then raise exception 'কোন খাতে টাকা নিচ্ছেন লিখুন।'; end if;
+  v_amount := coalesce(nullif(p->>'amount','')::numeric, 0);
+  if v_amount <= 0 then raise exception 'টাকার পরিমাণ ঠিক দিন।'; end if;
+  if coalesce(p->>'method','cash') not in ('cash','bkash','bank') then
+    raise exception 'পরিশোধের মাধ্যম ঠিক বেছে নিন।';
+  end if;
+  v_receipt := 'R-' || lpad(nextval('fee_receipt_seq')::text, 6, '0');
+  insert into fee_payments (madrasa_id, student_id, title, amount, paid_on, method,
+                            receipt_no, received_by)
+  values (a.madrasa_id, st.id, trim(p->>'title'), v_amount,
+          coalesce(nullif(p->>'paid_on','')::date, current_date),
+          coalesce(p->>'method','cash'), v_receipt, a.id)
+  returning id into v_id;
+  v_total := student_fee_total(st);
+  v_paid := student_fee_paid(st.id);
+  return jsonb_build_object(
+    'id', v_id, 'receipt_no', v_receipt,
+    'student_name', st.name, 'student_code', st.student_code,
+    'photo_data', st.photo_data,
+    'class_name', coalesce((select name || case when coalesce(section,'')<>''
+                                                  then ' ('||section||')' else '' end
+                              from classes where id = st.class_id), ''),
+    'title', trim(p->>'title'), 'amount', v_amount,
+    'paid_on', coalesce(nullif(p->>'paid_on','')::date, current_date),
+    'method', coalesce(p->>'method','cash'),
+    'total_due', v_total, 'total_paid', v_paid,
+    'balance', greatest(v_total - v_paid, 0));
+end $$;
+
+-- ---------- ৩+৮) ছাত্রের ফি হিসাবে ছবি ----------
+create or replace function admin_student_fees(p_token uuid, p_student_id uuid) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare a admin_users; st students; v_total numeric; v_paid numeric;
+begin
+  a := require_admin(p_token, array['muhtamim','accountant']);
+  perform require_module(a.madrasa_id, 'fees');
+  select * into st from students where id = p_student_id and madrasa_id = a.madrasa_id;
+  if st.id is null then raise exception 'ছাত্র পাওয়া যায়নি।'; end if;
+  v_total := student_fee_total(st);
+  v_paid := student_fee_paid(st.id);
+  return jsonb_build_object(
+    'student', jsonb_build_object(
+      'id', st.id, 'name', st.name, 'student_code', st.student_code,
+      'photo_data', st.photo_data,
+      'class_name', coalesce((select name || case when coalesce(section,'')<>''
+                                                    then ' ('||section||')' else '' end
+                                from classes where id = st.class_id), '')),
+    'fee_items', coalesce((
+      select jsonb_agg(jsonb_build_object('title', title, 'amount', amount)
+                       order by sort_order, title)
+      from class_fees where madrasa_id = a.madrasa_id
+        and (class_id is null or class_id = st.class_id)), '[]'::jsonb),
+    'total_due', v_total, 'total_paid', v_paid,
+    'balance', greatest(v_total - v_paid, 0),
+    'payments', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', fp.id, 'title', fp.title, 'amount', fp.amount, 'paid_on', fp.paid_on,
+        'method', fp.method, 'receipt_no', fp.receipt_no)
+        order by fp.paid_on desc, fp.created_at desc)
+      from fee_payments fp where fp.student_id = st.id), '[]'::jsonb));
+end $$;
+
+-- ---------- ৯) নোটিশ শিক্ষকও মুছতে পারবেন ----------
+create or replace function admin_delete_notice(p_token uuid, p_id uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare a admin_users;
+begin
+  a := require_admin(p_token, array['muhtamim','teacher']);
+  perform require_module(a.madrasa_id, 'notices');
+  delete from notices where id = p_id and madrasa_id = a.madrasa_id;
+end $$;
+
+-- ---------- ৯) সাবস্ক্রিপশন: প্যাকেজ ও টাকা ----------
+create or replace function admin_subscription_status(p_token uuid)
+returns jsonb language plpgsql stable security definer
+set search_path = public, extensions as $$
+declare
+  a admin_users;
+  m madrasas;
+  o pathangon_payment_orders;
+  v_today date := (now() at time zone 'Asia/Dhaka')::date;
+  v_status text;
+begin
+  a := require_admin(p_token, array['muhtamim']);
+  if a.madrasa_id is null then
+    raise exception 'এই কাজের অনুমতি আপনার নেই।';
+  end if;
+  select * into m from madrasas where id = a.madrasa_id;
+  if m.id is null then
+    raise exception 'প্রতিষ্ঠান পাওয়া যায়নি।';
+  end if;
+  v_status := case
+    when m.subscription_status = 'expired'
+         or (m.subscription_until is not null
+             and m.subscription_until < v_today)
+    then 'expired' else 'active' end;
+  -- সর্বশেষ মিলে-যাওয়া/অনুমোদিত অর্ডার = নেওয়া প্যাকেজ
+  select * into o from pathangon_payment_orders
+   where institution_id = m.id and status in ('matched', 'approved')
+   order by updated_at desc, created_at desc limit 1;
+  return jsonb_build_object(
+    'institution_name', m.name,
+    'institution_type', m.institution_type,
+    'public_code', m.public_code,
+    'subscription_expires_at', m.subscription_until,
+    'days_left', case when m.subscription_until is null then null
+                      else m.subscription_until - v_today end,
+    'status', v_status,
+    'is_trial', coalesce(m.is_trial, false),
+    'has_package', o.id is not null,
+    'package', o.package,
+    'billing', o.billing,
+    'product', o.product,
+    'amount', o.amount,
+    'last_payment_at', case when o.id is null then null else o.updated_at end,
+    'message_bn', case
+      when coalesce(m.is_trial, false) and o.id is null
+        then 'ফ্রি ট্রায়াল চলছে। এখনো কোনো প্যাকেজ নেওয়া হয়নি।'
+      when o.id is null
+        then 'এখনো কোনো প্যাকেজ নেওয়া হয়নি।'
+      when v_status = 'expired'
+        then 'সাবস্ক্রিপশনের মেয়াদ শেষ। নবায়ন করুন।'
+      else 'সাবস্ক্রিপশন চালু আছে।' end);
+end $$;
+
+grant execute on function site_core(text) to anon, authenticated;
+grant execute on function guardian_change_pin(uuid, text, text) to anon, authenticated;
+grant execute on function admin_decide_application(uuid, uuid, boolean, text)
+  to anon, authenticated;
+grant execute on function admin_list_students(uuid, text, boolean)
+  to anon, authenticated;
+
+-- যাচাই
+select 'step22' as step,
+       to_regprocedure('public.site_core(text)') is not null as site_core,
+       to_regprocedure('public.guardian_change_pin(uuid,text,text)') is not null
+         as guardian_change_pin,
+       to_regprocedure('public.admin_decide_application(uuid,uuid,boolean,text)')
+         is not null as decide_with_pin,
+       to_regprocedure('public.admin_list_students(uuid,text,boolean)')
+         is not null as students_light;
+-- ============================================================
+-- ধাপ ২৩: অ্যাডমিন প্যানেলের ঘাটতি পূরণ (সব প্রতিষ্ঠান)
+--
+-- ১) হোম (ড্যাশবোর্ড): admin_dashboard — মোট ছাত্র, আজকের
+--    হাজিরা, অপেক্ষমাণ ভর্তি আবেদন, শিক্ষক সংখ্যা; ফির
+--    হিসাব শুধু মুহতামিম/হিসাবরক্ষক (শিক্ষকের জন্য নয়)।
+-- ২) হাজিরা: জামাত খালি (null) দিলে সব জামাত একসঙ্গে;
+--    শিক্ষক হলে শুধু নিজের দায়িত্বের জামাতগুলো।
+-- ৩) ফি: ছাত্র যোগ/ভর্তির সময় ভর্তি ফি ও মাসিক ফি ধরা
+--    যাবে (students.admission_fee / monthly_fee)। ছাত্রের
+--    মোট নির্ধারিত = জামাতের খাত + ভর্তি ফি + মাসিক ফি।
+--    admin_fee_summary: মোট ছাত্র, মোট নির্ধারিত, আজ আদায়,
+--    এই মাসে আদায়, মাসের মাসিক ফি মোট ও বাকি, মোট বকেয়া।
+--    অভিভাবকের ফি হিসাবে ছাত্রের তথ্য যাবে, যাতে তিনি
+--    ডিজিটাল রসিদ দেখতে/ছাপতে পারেন।
+-- ৪) পরীক্ষা: ফলাফল পাবলিশ না করলে অভিভাবক দেখতে পাবেন
+--    না (exams.is_published)। আগের পরীক্ষাগুলো পাবলিশ
+--    করা ধরা হয়েছে (default true), নতুন পরীক্ষা অপাবলিশ
+--    অবস্থায় তৈরি হবে; অ্যাডমিন পাবলিশ বোতামে প্রকাশ
+--    করবেন (admin_publish_exam)।
+-- ৫) রুটিন/নোটিশ/শিক্ষক+বেতন/দাতা আগেই ছিল — বদল নেই।
+--
+-- idempotent: আবার চালালেও ক্ষতি নেই। setup.sql-এও এই
+-- অংশ আছে। pgcrypto ফাংশনে search_path public, extensions।
+-- ডিপ্লয়ের ক্রম: আগে এই SQL, তারপর js/app.js + css/app.css
+-- (নতুন app.js admin_dashboard/admin_fee_summary/
+-- admin_publish_exam ডাকে)।
+-- ============================================================
+
+alter table students add column if not exists
+  admission_fee numeric(12,2) not null default 0;
+alter table students add column if not exists
+  monthly_fee numeric(12,2) not null default 0;
+alter table exams add column if not exists
+  is_published boolean not null default true;
+
+-- ---------- ৩) ছাত্রের মোট নির্ধারিত ফি ----------
+-- জামাতের খাত + সবার খাত + নিজের ভর্তি ফি + মাসিক ফি
+create or replace function student_fee_total(p_student students) returns numeric
+language sql stable security definer set search_path = public as $$
+  select coalesce((select sum(amount) from class_fees
+                    where madrasa_id = p_student.madrasa_id
+                      and (class_id is null or class_id = p_student.class_id)), 0)
+       + coalesce(p_student.admission_fee, 0)
+       + coalesce(p_student.monthly_fee, 0)
+$$;
+
+-- ---------- ৩) ছাত্র সেভ: ভর্তি ফি ও মাসিক ফিসহ ----------
+-- step22-এর ফাংশন হুবহু, শুধু দুটি ফি যোগ। ফি না পাঠালে
+-- (পুরনো কলার) আগের মানই থাকবে, শূন্য হয়ে যাবে না।
+create or replace function admin_save_student(p_token uuid, p jsonb) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare a admin_users; v_id uuid; v_code text;
+        v_mobile text; v_pin text; v_hash text;
+        v_adm numeric; v_mon numeric;
+begin
+  a := require_admin(p_token, array['muhtamim','accountant']);
+  if coalesce(trim(p->>'name'),'') = '' then raise exception 'ছাত্রের নাম দিন।'; end if;
+  v_mobile := normalize_mobile(p->>'guardian_mobile');
+  if length(v_mobile) < 11 then
+    raise exception 'অভিভাবকের সঠিক মোবাইল নম্বর দিন।';
+  end if;
+  v_pin := coalesce(p->>'guardian_pin','');
+  if v_pin <> '' and length(normalize_pin(v_pin)) < 4 then
+    raise exception 'অভিভাবকের পিন কমপক্ষে ৪ সংখ্যার দিন।';
+  end if;
+  v_adm := coalesce(nullif(p->>'admission_fee','')::numeric, 0);
+  v_mon := coalesce(nullif(p->>'monthly_fee','')::numeric, 0);
+  if v_adm < 0 or v_mon < 0 then
+    raise exception 'ভর্তি ফি ও মাসিক ফি ঋণাত্মক হতে পারে না।';
+  end if;
+  select guardian_pin_hash into v_hash from students
+   where madrasa_id = a.madrasa_id and guardian_pin_hash is not null
+     and right(normalize_mobile(guardian_mobile), 11) = right(v_mobile, 11)
+     and id is distinct from nullif(p->>'id','')::uuid
+   order by created_at limit 1;
+  if v_pin = '' and v_hash is null
+     and (nullif(p->>'id','') is null
+          or not exists (select 1 from students
+                          where id = (p->>'id')::uuid
+                            and madrasa_id = a.madrasa_id
+                            and guardian_pin_hash is not null)) then
+    raise exception 'অভিভাবকের পিন দিন। মোবাইল নম্বরটাই অভিভাবকের username, পিনটা আপনি বসিয়ে দিন।';
+  end if;
+  v_code := nullif(trim(coalesce(p->>'student_code','')),'');
+  if v_code is null then
+    select student_code into v_code from students
+     where id = nullif(p->>'id','')::uuid and madrasa_id = a.madrasa_id;
+  end if;
+  if v_code is null then
+    v_code := 'S' || lpad((coalesce((select count(*) from students where madrasa_id = a.madrasa_id),0)+1)::text, 4, '0');
+  end if;
+  if nullif(p->>'id','') is null then
+    insert into students (madrasa_id, student_code, name, father_name, mother_name, class_id,
+        roll_no, date_of_birth, blood_group, guardian_name, guardian_mobile, guardian_pin_hash,
+        address, photo_data, card_expiry, admission_fee, monthly_fee)
+    values (a.madrasa_id, v_code, trim(p->>'name'), coalesce(p->>'father_name',''),
+        coalesce(p->>'mother_name',''), nullif(p->>'class_id','')::uuid,
+        coalesce(p->>'roll_no',''), nullif(p->>'date_of_birth','')::date,
+        coalesce(p->>'blood_group',''), coalesce(p->>'guardian_name',''),
+        v_mobile,
+        case when v_pin <> '' then crypt(normalize_pin(v_pin), gen_salt('bf'))
+             else v_hash end,
+        coalesce(p->>'address',''), nullif(p->>'photo_data',''),
+        nullif(p->>'card_expiry','')::date, v_adm, v_mon)
+    returning id into v_id;
+  else
+    update students set
+        student_code = v_code, name = trim(p->>'name'),
+        father_name = coalesce(p->>'father_name',''), mother_name = coalesce(p->>'mother_name',''),
+        class_id = nullif(p->>'class_id','')::uuid, roll_no = coalesce(p->>'roll_no',''),
+        date_of_birth = nullif(p->>'date_of_birth','')::date,
+        blood_group = coalesce(p->>'blood_group',''),
+        guardian_name = coalesce(p->>'guardian_name',''),
+        guardian_mobile = v_mobile,
+        guardian_pin_hash = case when v_pin <> ''
+                                 then crypt(normalize_pin(v_pin), gen_salt('bf'))
+                                 when guardian_pin_hash is null then v_hash
+                                 else guardian_pin_hash end,
+        address = coalesce(p->>'address',''),
+        photo_data = case when p ? 'photo_data' then nullif(p->>'photo_data','') else photo_data end,
+        card_expiry = nullif(p->>'card_expiry','')::date,
+        admission_fee = case when p ? 'admission_fee' then v_adm else admission_fee end,
+        monthly_fee = case when p ? 'monthly_fee' then v_mon else monthly_fee end,
+        is_active = coalesce((p->>'is_active')::boolean, is_active)
+     where id = (p->>'id')::uuid and madrasa_id = a.madrasa_id
+    returning id into v_id;
+    if v_id is null then raise exception 'ছাত্র পাওয়া যায়নি।'; end if;
+  end if;
+  if v_pin <> '' then
+    update students
+       set guardian_pin_hash = (select guardian_pin_hash from students where id = v_id)
+     where madrasa_id = a.madrasa_id
+       and right(normalize_mobile(guardian_mobile), 11) = right(v_mobile, 11);
+  end if;
+  return jsonb_build_object('id', v_id, 'student_code', v_code);
+exception when unique_violation then
+  raise exception 'এই আইডি নম্বর আগেই আছে। অন্য আইডি নম্বর দিন।';
+end $$;
+
+-- ---------- ৩) ভর্তি অনুমোদন: পিন + ভর্তি ফি + মাসিক ফি ----------
+drop function if exists admin_decide_application(uuid, uuid, boolean, text);
+create or replace function admin_decide_application(
+  p_token uuid, p_id uuid, p_approve boolean, p_guardian_pin text default null,
+  p_admission_fee numeric default 0, p_monthly_fee numeric default 0)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare a admin_users; ap admission_applications; v_student uuid; v_code text;
+        v_hash text;
+begin
+  a := require_admin(p_token, array['muhtamim','accountant']);
+  if coalesce(p_admission_fee,0) < 0 or coalesce(p_monthly_fee,0) < 0 then
+    raise exception 'ভর্তি ফি ও মাসিক ফি ঋণাত্মক হতে পারে না।';
+  end if;
+  select * into ap from admission_applications
+   where id = p_id and madrasa_id = a.madrasa_id and status = 'pending';
+  if ap.id is null then raise exception 'আবেদন পাওয়া যায়নি বা আগেই সিদ্ধান্ত হয়ে গেছে।'; end if;
+  if p_approve then
+    if coalesce(p_guardian_pin,'') <> '' then
+      if length(normalize_pin(p_guardian_pin)) < 4 then
+        raise exception 'অভিভাবকের পিন কমপক্ষে ৪ সংখ্যার দিন।';
+      end if;
+      v_hash := crypt(normalize_pin(p_guardian_pin), gen_salt('bf'));
+    else
+      select guardian_pin_hash into v_hash from students
+       where madrasa_id = a.madrasa_id and guardian_pin_hash is not null
+         and right(normalize_mobile(guardian_mobile), 11)
+             = right(normalize_mobile(ap.guardian_mobile), 11)
+       order by created_at limit 1;
+      if v_hash is null then
+        raise exception 'অভিভাবকের পিন দিন। মোবাইল নম্বরটাই অভিভাবকের username, পিনটা আপনি বসিয়ে দিন।';
+      end if;
+    end if;
+    v_code := 'S' || lpad((coalesce((select count(*) from students where madrasa_id = a.madrasa_id),0)+1)::text, 4, '0');
+    insert into students (madrasa_id, student_code, name, father_name, mother_name, class_id,
+        date_of_birth, blood_group, guardian_name, guardian_mobile, guardian_pin_hash,
+        address, photo_data, admission_fee, monthly_fee)
+    values (a.madrasa_id, v_code, ap.student_name, ap.father_name, ap.mother_name, ap.class_id,
+        ap.date_of_birth, ap.blood_group, ap.guardian_name, ap.guardian_mobile, v_hash,
+        ap.address, ap.photo_data,
+        coalesce(p_admission_fee,0), coalesce(p_monthly_fee,0))
+    returning id into v_student;
+    if coalesce(p_guardian_pin,'') <> '' then
+      update students set guardian_pin_hash = v_hash
+       where madrasa_id = a.madrasa_id
+         and right(normalize_mobile(guardian_mobile), 11)
+             = right(normalize_mobile(ap.guardian_mobile), 11);
+    end if;
+    update admission_applications set status = 'approved', decided_by = a.id,
+           decided_at = now(), created_student_id = v_student where id = p_id;
+    return jsonb_build_object('status','approved','student_id',v_student,'student_code',v_code);
+  else
+    update admission_applications set status = 'rejected', decided_by = a.id,
+           decided_at = now() where id = p_id;
+    return jsonb_build_object('status','rejected');
+  end if;
+end $$;
+
+-- ---------- ৩) ছাত্র তালিকা: ফি দুটি + হালকা রূপে রোল ----------
+create or replace function admin_list_students(
+  p_token uuid, p_search text default '', p_light boolean default false)
+returns jsonb language plpgsql stable security definer
+set search_path = public, extensions as $$
+declare a admin_users;
+begin
+  a := require_admin(p_token);
+  return coalesce((
+    select jsonb_agg(
+      case when coalesce(p_light, false) then jsonb_build_object(
+        'id', st.id, 'student_code', st.student_code, 'name', st.name,
+        'roll_no', st.roll_no,
+        'class_id', st.class_id, 'is_active', st.is_active,
+        'class_name', coalesce(c.name,'') || case when coalesce(c.section,'')<>'' then ' ('||c.section||')' else '' end)
+      else jsonb_build_object(
+        'id', st.id, 'student_code', st.student_code, 'name', st.name,
+        'father_name', st.father_name, 'mother_name', st.mother_name,
+        'class_id', st.class_id, 'roll_no', st.roll_no,
+        'date_of_birth', st.date_of_birth, 'blood_group', st.blood_group,
+        'guardian_name', st.guardian_name, 'guardian_mobile', st.guardian_mobile,
+        'address', st.address, 'photo_data', st.photo_data,
+        'card_expiry', st.card_expiry, 'is_active', st.is_active,
+        'admission_fee', st.admission_fee, 'monthly_fee', st.monthly_fee,
+        'has_pin', st.guardian_pin_hash is not null,
+        'class_name', coalesce(c.name,'') || case when coalesce(c.section,'')<>'' then ' ('||c.section||')' else '' end)
+      end
+      order by c.sort_order, st.roll_no, st.name)
+    from students st left join classes c on c.id = st.class_id
+    where st.madrasa_id = a.madrasa_id
+      and (a.role <> 'teacher' or exists (
+        select 1 from teacher_classes tc
+         where tc.admin_user_id = a.id and tc.class_id = st.class_id))
+      and (coalesce(p_search,'') = '' or st.name ilike '%'||p_search||'%'
+           or st.student_code ilike '%'||p_search||'%'
+           or st.roll_no ilike '%'||p_search||'%'
+           or st.guardian_mobile ilike '%'||p_search||'%')
+  ), '[]'::jsonb);
+end $$;
+
+-- ---------- ৩) ফি সারসংক্ষেপ: আজ / এই মাসে আদায় ও বাকি ----------
+create or replace function admin_fee_summary(p_token uuid)
+returns jsonb language plpgsql stable security definer
+set search_path = public as $$
+declare a admin_users;
+        v_today date := (now() at time zone 'Asia/Dhaka')::date;
+        v_month date := date_trunc('month',
+                          (now() at time zone 'Asia/Dhaka')::date)::date;
+        v_students int; v_due numeric; v_paid numeric;
+        v_today_paid numeric; v_month_paid numeric; v_month_fee numeric;
+begin
+  a := require_admin(p_token, array['muhtamim','accountant']);
+  perform require_module(a.madrasa_id, 'fees');
+  select count(*), coalesce(sum(student_fee_total(st)),0),
+         coalesce(sum(st.monthly_fee),0)
+    into v_students, v_due, v_month_fee
+    from students st
+   where st.madrasa_id = a.madrasa_id and st.is_active;
+  select coalesce(sum(amount),0),
+         coalesce(sum(amount) filter (where paid_on = v_today),0),
+         coalesce(sum(amount) filter (where paid_on >= v_month
+                                        and paid_on < v_month + interval '1 month'),0)
+    into v_paid, v_today_paid, v_month_paid
+    from fee_payments where madrasa_id = a.madrasa_id;
+  return jsonb_build_object(
+    'total_students', v_students,
+    'total_due', v_due, 'total_paid', v_paid,
+    'balance', greatest(v_due - v_paid, 0),
+    'today_collected', v_today_paid,
+    'month_collected', v_month_paid,
+    'month_expected', v_month_fee,
+    'month_remaining', greatest(v_month_fee - v_month_paid, 0));
+end $$;
+
+-- ---------- ১) হোম ড্যাশবোর্ড ----------
+create or replace function admin_dashboard(p_token uuid)
+returns jsonb language plpgsql stable security definer
+set search_path = public as $$
+declare a admin_users;
+        v_today date := (now() at time zone 'Asia/Dhaka')::date;
+        v_scope int; v_present int; v_absent int; v_leave int;
+begin
+  a := require_admin(p_token);
+  select count(*) into v_scope from students st
+   where st.madrasa_id = a.madrasa_id and st.is_active
+     and (a.role <> 'teacher' or exists (
+       select 1 from teacher_classes tc
+        where tc.admin_user_id = a.id and tc.class_id = st.class_id));
+  select count(*) filter (where at.status = 'present'),
+         count(*) filter (where at.status = 'absent'),
+         count(*) filter (where at.status = 'leave')
+    into v_present, v_absent, v_leave
+    from attendance at
+    join students st on st.id = at.student_id
+   where at.madrasa_id = a.madrasa_id and at.att_date = v_today
+     and st.is_active
+     and (a.role <> 'teacher' or exists (
+       select 1 from teacher_classes tc
+        where tc.admin_user_id = a.id and tc.class_id = st.class_id));
+  return jsonb_build_object(
+    'total_students', v_scope,
+    'total_classes', (select count(*) from classes c
+                       where c.madrasa_id = a.madrasa_id
+                         and (a.role <> 'teacher' or exists (
+                           select 1 from teacher_classes tc
+                            where tc.admin_user_id = a.id
+                              and tc.class_id = c.id))),
+    'total_teachers', (select count(*) from teachers
+                        where madrasa_id = a.madrasa_id and is_active),
+    'pending_applications', case
+      when a.role in ('muhtamim','accountant') then
+        (select count(*) from admission_applications
+          where madrasa_id = a.madrasa_id and status = 'pending')
+      else null end,
+    'today_present', coalesce(v_present,0),
+    'today_absent', coalesce(v_absent,0),
+    'today_leave', coalesce(v_leave,0),
+    'today_not_marked', greatest(v_scope - coalesce(v_present,0)
+                                  - coalesce(v_absent,0)
+                                  - coalesce(v_leave,0), 0),
+    'fees', case
+      when a.role in ('muhtamim','accountant')
+           and module_enabled(a.madrasa_id, 'fees')
+      then admin_fee_summary(p_token) else null end);
+end $$;
+
+-- ---------- ২) হাজিরা: সব জামাত একসঙ্গে (null = সব) ----------
+create or replace function admin_attendance_day(p_token uuid, p_class_id uuid, p_date date)
+returns jsonb language plpgsql stable security definer
+set search_path = public, extensions as $$
+declare a admin_users;
+begin
+  a := require_admin(p_token);
+  perform require_module(a.madrasa_id, 'attendance');
+  if p_class_id is not null then
+    perform require_teacher_class(a, p_class_id);
+  end if;
+  return jsonb_build_object(
+    'date', p_date,
+    'students', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', st.id, 'name', st.name, 'student_code', st.student_code,
+        'roll_no', st.roll_no, 'photo_data', st.photo_data,
+        'class_id', st.class_id,
+        'class_name', coalesce(c.name,'') ||
+                      case when coalesce(c.section,'')<>'' then ' ('||c.section||')' else '' end,
+        'status', at.status)
+        order by coalesce(c.sort_order, 9999),
+                 (case when st.roll_no ~ '^[0-9]+$' then st.roll_no::int end) nulls last,
+                 st.name)
+      from students st
+      left join classes c on c.id = st.class_id
+      left join attendance at on at.student_id = st.id and at.att_date = p_date
+      where st.madrasa_id = a.madrasa_id and st.is_active
+        and (p_class_id is null or st.class_id = p_class_id)
+        and (a.role <> 'teacher' or exists (
+          select 1 from teacher_classes tc
+           where tc.admin_user_id = a.id and tc.class_id = st.class_id))
+    ), '[]'::jsonb));
+end $$;
+
+create or replace function admin_save_attendance(p_token uuid, p_class_id uuid, p_date date, p_marks jsonb)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare a admin_users; m jsonb; v_saved int := 0;
+begin
+  a := require_admin(p_token, array['muhtamim','teacher']);
+  perform require_module(a.madrasa_id, 'attendance');
+  if p_class_id is not null then
+    perform require_teacher_class(a, p_class_id);
+  end if;
+  if p_date is null then raise exception 'তারিখ দিন।'; end if;
+  if p_date > (now() at time zone 'Asia/Dhaka')::date then raise exception 'ভবিষ্যতের তারিখে হাজিরা দেওয়া যাবে না।'; end if;
+  for m in select * from jsonb_array_elements(coalesce(p_marks, '[]'::jsonb)) loop
+    if not exists (select 1 from students st
+                    where st.id = (m->>'student_id')::uuid
+                      and st.madrasa_id = a.madrasa_id
+                      and (p_class_id is null or st.class_id = p_class_id)
+                      and (a.role <> 'teacher' or exists (
+                        select 1 from teacher_classes tc
+                         where tc.admin_user_id = a.id
+                           and tc.class_id = st.class_id))) then
+      continue;
+    end if;
+    if coalesce(m->>'status','') in ('present','absent','leave') then
+      insert into attendance (madrasa_id, student_id, att_date, status, marked_by)
+      values (a.madrasa_id, (m->>'student_id')::uuid, p_date, m->>'status', a.id)
+      on conflict (student_id, att_date)
+      do update set status = excluded.status, marked_by = excluded.marked_by;
+      v_saved := v_saved + 1;
+    elsif coalesce(m->>'status','') = 'none' then
+      delete from attendance
+       where student_id = (m->>'student_id')::uuid and att_date = p_date
+         and madrasa_id = a.madrasa_id;
+    end if;
+  end loop;
+  return jsonb_build_object('saved', v_saved);
+end $$;
+
+create or replace function admin_attendance_month(p_token uuid, p_class_id uuid, p_month text)
+returns jsonb language plpgsql stable security definer
+set search_path = public, extensions as $$
+declare a admin_users; v_from date; v_to date;
+begin
+  a := require_admin(p_token);
+  perform require_module(a.madrasa_id, 'attendance');
+  if p_class_id is not null then
+    perform require_teacher_class(a, p_class_id);
+  end if;
+  begin
+    v_from := (p_month || '-01')::date;
+  exception when others then
+    raise exception 'মাস ঠিকমতো দিন।';
+  end;
+  v_to := (v_from + interval '1 month')::date;
+  return jsonb_build_object(
+    'month', p_month,
+    'days_marked', (select count(distinct at.att_date) from attendance at
+                     join students st on st.id = at.student_id
+                     where at.madrasa_id = a.madrasa_id
+                       and at.att_date >= v_from and at.att_date < v_to
+                       and (p_class_id is null or st.class_id = p_class_id)
+                       and (a.role <> 'teacher' or exists (
+                         select 1 from teacher_classes tc
+                          where tc.admin_user_id = a.id
+                            and tc.class_id = st.class_id))),
+    'students', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', x.id, 'name', x.name, 'student_code', x.student_code, 'roll_no', x.roll_no,
+        'photo_data', x.photo_data, 'class_name', x.class_name,
+        'present', x.present, 'absent', x.absent, 'leave', x.leave)
+        order by x.class_sort,
+                 (case when x.roll_no ~ '^[0-9]+$' then x.roll_no::int end) nulls last, x.name)
+      from (
+        select st.id, st.name, st.student_code, st.roll_no, st.photo_data,
+          coalesce(c.name,'') ||
+            case when coalesce(c.section,'')<>'' then ' ('||c.section||')' else '' end
+            as class_name,
+          coalesce(c.sort_order, 9999) as class_sort,
+          count(at.id) filter (where at.status = 'present') as present,
+          count(at.id) filter (where at.status = 'absent') as absent,
+          count(at.id) filter (where at.status = 'leave') as leave
+        from students st
+        left join classes c on c.id = st.class_id
+        left join attendance at on at.student_id = st.id
+          and at.att_date >= v_from and at.att_date < v_to
+        where st.madrasa_id = a.madrasa_id and st.is_active
+          and (p_class_id is null or st.class_id = p_class_id)
+          and (a.role <> 'teacher' or exists (
+            select 1 from teacher_classes tc
+             where tc.admin_user_id = a.id and tc.class_id = st.class_id))
+        group by st.id, st.name, st.student_code, st.roll_no, st.photo_data,
+                 c.name, c.section, c.sort_order
+      ) x
+    ), '[]'::jsonb));
+end $$;
+
+-- ---------- ৩) ছাত্রের ফি হিসাব: নিজের ফি দুটিসহ ----------
+create or replace function admin_student_fees(p_token uuid, p_student_id uuid) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare a admin_users; st students; v_total numeric; v_paid numeric;
+begin
+  a := require_admin(p_token, array['muhtamim','accountant']);
+  perform require_module(a.madrasa_id, 'fees');
+  select * into st from students where id = p_student_id and madrasa_id = a.madrasa_id;
+  if st.id is null then raise exception 'ছাত্র পাওয়া যায়নি।'; end if;
+  v_total := student_fee_total(st);
+  v_paid := student_fee_paid(st.id);
+  return jsonb_build_object(
+    'student', jsonb_build_object(
+      'id', st.id, 'name', st.name, 'student_code', st.student_code,
+      'photo_data', st.photo_data,
+      'class_name', coalesce((select name || case when coalesce(section,'')<>''
+                                                    then ' ('||section||')' else '' end
+                                from classes where id = st.class_id), '')),
+    'admission_fee', st.admission_fee, 'monthly_fee', st.monthly_fee,
+    'fee_items', coalesce((
+      select jsonb_agg(jsonb_build_object('title', title, 'amount', amount)
+                       order by ord, title)
+      from (
+        select 1 as ord, 'ভর্তি ফি' as title, st.admission_fee as amount
+         where st.admission_fee > 0
+        union all
+        select 2, 'মাসিক ফি', st.monthly_fee where st.monthly_fee > 0
+        union all
+        select 3, title, amount from class_fees
+         where madrasa_id = a.madrasa_id
+           and (class_id is null or class_id = st.class_id)
+      ) items), '[]'::jsonb),
+    'total_due', v_total, 'total_paid', v_paid,
+    'balance', greatest(v_total - v_paid, 0),
+    'payments', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', fp.id, 'title', fp.title, 'amount', fp.amount, 'paid_on', fp.paid_on,
+        'method', fp.method, 'receipt_no', fp.receipt_no)
+        order by fp.paid_on desc, fp.created_at desc)
+      from fee_payments fp where fp.student_id = st.id), '[]'::jsonb));
+end $$;
+
+-- ---------- ৩) অভিভাবকের ফি ও ডিজিটাল রসিদ ----------
+create or replace function guardian_fees(p_token uuid, p_student_id uuid) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare st students; v_total numeric; v_paid numeric;
+begin
+  st := guardian_student(p_token, p_student_id);
+  perform require_module(st.madrasa_id, 'fees');
+  v_total := student_fee_total(st);
+  v_paid := student_fee_paid(st.id);
+  return jsonb_build_object(
+    'student', jsonb_build_object(
+      'id', st.id, 'name', st.name, 'student_code', st.student_code,
+      'photo_data', st.photo_data,
+      'class_name', coalesce((select name || case when coalesce(section,'')<>''
+                                                    then ' ('||section||')' else '' end
+                                from classes where id = st.class_id), '')),
+    'admission_fee', st.admission_fee, 'monthly_fee', st.monthly_fee,
+    'fee_items', coalesce((
+      select jsonb_agg(jsonb_build_object('title', title, 'amount', amount)
+                       order by ord, title)
+      from (
+        select 1 as ord, 'ভর্তি ফি' as title, st.admission_fee as amount
+         where st.admission_fee > 0
+        union all
+        select 2, 'মাসিক ফি', st.monthly_fee where st.monthly_fee > 0
+        union all
+        select 3, title, amount from class_fees
+         where madrasa_id = st.madrasa_id
+           and (class_id is null or class_id = st.class_id)
+      ) items), '[]'::jsonb),
+    'total_due', v_total, 'total_paid', v_paid,
+    'balance', greatest(v_total - v_paid, 0),
+    'payments', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', fp.id, 'title', fp.title, 'amount', fp.amount, 'paid_on', fp.paid_on,
+        'method', fp.method, 'receipt_no', fp.receipt_no)
+        order by fp.paid_on desc, fp.created_at desc)
+      from fee_payments fp where fp.student_id = st.id), '[]'::jsonb));
+end $$;
+
+-- ---------- ৪) পরীক্ষা পাবলিশ ----------
+create or replace function exam_json(p_exam exams) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object(
+    'id', p_exam.id, 'name', p_exam.name, 'class_id', p_exam.class_id,
+    'exam_date', p_exam.exam_date, 'exam_year', p_exam.exam_year,
+    'is_published', coalesce(p_exam.is_published, true),
+    'class_name', coalesce((select c.name ||
+                      case when coalesce(c.section,'') <> ''
+                           then ' (' || c.section || ')' else '' end
+                      from classes c where c.id = p_exam.class_id), ''))
+$$;
+
+-- নতুন পরীক্ষা অপাবলিশ অবস্থায় তৈরি হবে
+create or replace function admin_save_exam(p_token uuid, p jsonb) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare a admin_users; v_id uuid; v_date date;
+begin
+  a := require_admin(p_token, array['muhtamim','teacher']);
+  perform require_module(a.madrasa_id, 'exams');
+  if coalesce(trim(p->>'name'),'') = '' then raise exception 'পরীক্ষার নাম দিন।'; end if;
+  if nullif(p->>'class_id','') is null then raise exception 'জামাত বেছে নিন।'; end if;
+  if not exists (select 1 from classes
+                  where id = (p->>'class_id')::uuid and madrasa_id = a.madrasa_id) then
+    raise exception 'জামাত পাওয়া যায়নি।';
+  end if;
+  perform require_teacher_class(a, (p->>'class_id')::uuid);
+  if nullif(p->>'id','') is not null and a.role = 'teacher' then
+    perform require_teacher_class(a,
+      (select class_id from exams
+        where id = (p->>'id')::uuid and madrasa_id = a.madrasa_id));
+  end if;
+  v_date := nullif(p->>'exam_date','')::date;
+  if nullif(p->>'id','') is null then
+    insert into exams (madrasa_id, name, class_id, exam_date, exam_year, is_published)
+    values (a.madrasa_id, trim(p->>'name'), (p->>'class_id')::uuid, v_date,
+            coalesce(extract(year from v_date)::int, extract(year from current_date)::int),
+            false)
+    returning id into v_id;
+  else
+    update exams set name = trim(p->>'name'), class_id = (p->>'class_id')::uuid,
+           exam_date = v_date,
+           exam_year = coalesce(extract(year from v_date)::int, exam_year)
+     where id = (p->>'id')::uuid and madrasa_id = a.madrasa_id
+    returning id into v_id;
+    if v_id is null then raise exception 'পরীক্ষা পাওয়া যায়নি।'; end if;
+    update exam_subjects set class_id = (p->>'class_id')::uuid where exam_id = v_id;
+  end if;
+  return jsonb_build_object('id', v_id);
+end $$;
+
+create or replace function admin_publish_exam(
+  p_token uuid, p_exam_id uuid, p_published boolean)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare a admin_users; e exams;
+begin
+  a := require_admin(p_token, array['muhtamim','teacher']);
+  perform require_module(a.madrasa_id, 'exams');
+  select * into e from exams
+   where id = p_exam_id and madrasa_id = a.madrasa_id;
+  if e.id is null then raise exception 'পরীক্ষা পাওয়া যায়নি।'; end if;
+  perform require_teacher_class(a, e.class_id);
+  update exams set is_published = coalesce(p_published, true)
+   where id = e.id;
+  return jsonb_build_object('id', e.id,
+                            'is_published', coalesce(p_published, true));
+end $$;
+
+-- অভিভাবক শুধু পাবলিশ করা ফলাফল দেখবেন
+create or replace function guardian_results(p_token uuid, p_student_id uuid) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare st students; e exams; v_out jsonb := '[]'::jsonb; r jsonb; v_row jsonb;
+begin
+  st := guardian_student(p_token, p_student_id);
+  perform require_module(st.madrasa_id, 'exams');
+  if st.class_id is null then return v_out; end if;
+  for e in select * from exams
+            where madrasa_id = st.madrasa_id and class_id = st.class_id
+              and coalesce(is_published, true)
+            order by exam_date desc nulls last, created_at desc loop
+    r := exam_result_rows(e);
+    select elem into v_row from jsonb_array_elements(r->'students') elem
+     where elem->>'id' = st.id::text;
+    v_out := v_out || jsonb_build_object(
+      'exam', exam_json(e),
+      'subjects', coalesce((
+        select jsonb_agg(jsonb_build_object(
+          'subject', es.subject, 'full_marks', es.full_marks,
+          'obtained', (select m.obtained from marks m
+                        where m.exam_subject_id = es.id and m.student_id = st.id))
+          order by es.sort_order, es.subject)
+        from exam_subjects es where es.exam_id = e.id), '[]'::jsonb),
+      'total', coalesce((v_row->>'total')::numeric, 0),
+      'full_total', coalesce((r->>'full_total')::numeric, 0),
+      'percent', (v_row->>'percent')::numeric,
+      'grade', v_row->>'grade',
+      'merit', (v_row->>'merit')::int,
+      'entered', coalesce((v_row->>'entered')::int, 0));
+  end loop;
+  return v_out;
+end $$;
+
+create or replace function guardian_marksheet(p_token uuid, p_exam_id uuid, p_student_id uuid)
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare st students; e exams;
+begin
+  st := guardian_student(p_token, p_student_id);
+  perform require_module(st.madrasa_id, 'exams');
+  select * into e from exams
+   where id = p_exam_id and madrasa_id = st.madrasa_id and class_id = st.class_id;
+  if e.id is null then raise exception 'পরীক্ষা পাওয়া যায়নি।'; end if;
+  if not coalesce(e.is_published, true) then
+    raise exception 'ফলাফল এখনো প্রকাশ হয়নি।';
+  end if;
+  return marksheet_json(e, st);
+end $$;
+
+grant execute on function admin_dashboard(uuid) to anon, authenticated;
+grant execute on function admin_fee_summary(uuid) to anon, authenticated;
+grant execute on function admin_publish_exam(uuid, uuid, boolean)
+  to anon, authenticated;
+grant execute on function admin_decide_application(
+  uuid, uuid, boolean, text, numeric, numeric) to anon, authenticated;
+
+-- যাচাই
+select 'step23' as step,
+       to_regprocedure('public.admin_dashboard(uuid)') is not null as dashboard,
+       to_regprocedure('public.admin_fee_summary(uuid)') is not null as fee_summary,
+       to_regprocedure('public.admin_publish_exam(uuid,uuid,boolean)')
+         is not null as publish_exam,
+       exists (select 1 from information_schema.columns
+                where table_name = 'students'
+                  and column_name = 'admission_fee') as admission_fee,
+       exists (select 1 from information_schema.columns
+                where table_name = 'students'
+                  and column_name = 'monthly_fee') as monthly_fee;
+-- ============================================================
+-- ধাপ ২৪: তিন প্যানেল (রাসেলের নির্দেশ ২০২৬-১২-২৮ রাত)
+--
+-- ১) শিক্ষক যোগের সময় অ্যাডমিন নম্বর (মোবাইল) ও পাসওয়ার্ড
+--    দেবেন — শিক্ষকের লগইন অ্যাকাউন্ট তখনই তৈরি হবে
+--    (teachers.admin_user_id দিয়ে যুক্ত)। একই ফর্মে কোন
+--    ক্লাস/জামাত তার দায়িত্বে তাও বসানো যাবে।
+-- ২) শিক্ষক প্যানেলের হোম: teacher_home — নিজের ক্লাস,
+--    আজকের হাজিরা, পরীক্ষা ও ছুটির আবেদনের সংখ্যা।
+-- ৩) শিক্ষক/অ্যাডমিন নিজের পাসওয়ার্ড বদলাতে পারবেন:
+--    admin_change_own_pin।
+-- ৪) অভিভাবক প্যানেলের সারসংক্ষেপ: guardian_summary —
+--    এই মাসের উপস্থিত/অনুপস্থিত/ছুটি, ফি বকেয়া আছে কিনা,
+--    সর্বশেষ প্রকাশিত পরীক্ষার ফল (না থাকলে null)।
+-- ৫) শিক্ষক মুছলে তার লগইন অ্যাকাউন্টও মুছবে।
+--
+-- ডিপ্লয়ের ক্রম: আগে এই SQL, তারপর js/app.js ও css/app.css।
+-- ============================================================
+
+alter table teachers add column if not exists
+  admin_user_id uuid references admin_users(id) on delete set null;
+create unique index if not exists teachers_admin_user_unique
+  on teachers (admin_user_id) where admin_user_id is not null;
+
+-- ---------- শিক্ষক সেভ: লগইন অ্যাকাউন্ট + ক্লাসসহ ----------
+-- p-তে login_pin থাকলে (খালি নয়) লগইন তৈরি/পাসওয়ার্ড বদল;
+-- class_ids থাকলে দায়িত্বের ক্লাসের তালিকা পুরোটা বসবে।
+-- মোবাইল নম্বরই লগইনের নাম।
+create or replace function admin_save_teacher(p_token uuid, p jsonb)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  a admin_users; v_id uuid; v_salary numeric;
+  v_mobile text; v_pin text; v_admin uuid; v_active boolean;
+  v_bad int; cid text;
+begin
+  a := require_admin(p_token, array['muhtamim']);
+  perform require_module(a.madrasa_id, 'teachers');
+  if coalesce(trim(p->>'name'),'') = '' then
+    raise exception 'শিক্ষকের নাম দিন।';
+  end if;
+  v_salary := coalesce(nullif(p->>'monthly_salary','')::numeric, 0);
+  if v_salary < 0 then raise exception 'বেতনের পরিমাণ ঠিক দিন।'; end if;
+  v_mobile := normalize_mobile(p->>'mobile');
+  v_pin := coalesce(p->>'login_pin','');
+  v_active := coalesce((p->>'is_active')::boolean, true);
+
+  if nullif(p->>'id','') is null then
+    insert into teachers (madrasa_id, name, designation, mobile,
+                          joining_date, monthly_salary, is_active,
+                          photo_data, sort_order)
+    values (a.madrasa_id, trim(p->>'name'), coalesce(p->>'designation',''),
+            v_mobile, nullif(p->>'joining_date','')::date, v_salary,
+            v_active,
+            case when p ? 'photo_data' then nullif(p->>'photo_data','') end,
+            coalesce(nullif(p->>'sort_order','')::int, 0))
+    returning id into v_id;
+  else
+    update teachers set name = trim(p->>'name'),
+      designation = coalesce(p->>'designation',''),
+      mobile = v_mobile,
+      joining_date = nullif(p->>'joining_date','')::date,
+      monthly_salary = v_salary,
+      is_active = coalesce((p->>'is_active')::boolean, is_active),
+      photo_data = case when p ? 'photo_data' then nullif(p->>'photo_data','')
+                        else photo_data end,
+      sort_order = coalesce(nullif(p->>'sort_order','')::int, sort_order)
+     where id = (p->>'id')::uuid and madrasa_id = a.madrasa_id
+    returning id, admin_user_id into v_id, v_admin;
+    if v_id is null then raise exception 'শিক্ষক পাওয়া যায়নি।'; end if;
+  end if;
+
+  -- লগইন অ্যাকাউন্ট
+  if v_pin <> '' then
+    if length(v_mobile) < 11 then
+      raise exception 'লগইনের জন্য শিক্ষকের সঠিক মোবাইল নম্বর দিন।';
+    end if;
+    if length(normalize_pin(v_pin)) < 4 then
+      raise exception 'পাসওয়ার্ড কমপক্ষে ৪ সংখ্যার হতে হবে।';
+    end if;
+    if exists (select 1 from admin_users
+                where (madrasa_id = a.madrasa_id and username = v_mobile
+                       or mobile = v_mobile)
+                  and id is distinct from v_admin) then
+      raise exception 'এই নম্বরে আগেই একটা অ্যাকাউন্ট আছে।';
+    end if;
+    if v_admin is null then
+      insert into admin_users (madrasa_id, username, display_name, role,
+                               pin_hash, mobile, is_active)
+      values (a.madrasa_id, v_mobile, trim(p->>'name'), 'teacher',
+              crypt(normalize_pin(v_pin), gen_salt('bf')), v_mobile, v_active)
+      returning id into v_admin;
+      update teachers set admin_user_id = v_admin where id = v_id;
+    else
+      update admin_users set username = v_mobile, mobile = v_mobile,
+        display_name = trim(p->>'name'),
+        pin_hash = crypt(normalize_pin(v_pin), gen_salt('bf')),
+        is_active = v_active
+       where id = v_admin;
+      delete from sessions where admin_user_id = v_admin;
+    end if;
+  elsif v_admin is not null then
+    -- পাসওয়ার্ড না দিলে আগেরটাই থাকবে; নাম/নম্বর/চালু মিলিয়ে দেওয়া
+    if length(v_mobile) >= 11 and exists (
+        select 1 from admin_users
+         where (madrasa_id = a.madrasa_id and username = v_mobile
+                or mobile = v_mobile)
+           and id is distinct from v_admin) then
+      raise exception 'এই নম্বরে আগেই একটা অ্যাকাউন্ট আছে।';
+    end if;
+    update admin_users set display_name = trim(p->>'name'),
+      is_active = v_active,
+      username = case when length(v_mobile) >= 11 then v_mobile
+                      else username end,
+      mobile = case when length(v_mobile) >= 11 then v_mobile
+                    else mobile end
+     where id = v_admin;
+    if not v_active then
+      delete from sessions where admin_user_id = v_admin;
+    end if;
+  end if;
+
+  -- দায়িত্বের ক্লাস/জামাত
+  if p ? 'class_ids' and (v_admin is not null
+     or jsonb_array_length(coalesce(p->'class_ids','[]'::jsonb)) > 0) then
+    if v_admin is null then
+      raise exception 'ক্লাস বসাতে আগে শিক্ষকের লগইন পাসওয়ার্ড দিন।';
+    end if;
+    select count(*) into v_bad
+      from jsonb_array_elements_text(coalesce(p->'class_ids','[]'::jsonb)) x
+     where not exists (select 1 from classes
+                        where id = x::uuid and madrasa_id = a.madrasa_id);
+    if v_bad > 0 then raise exception 'ক্লাস/জামাত পাওয়া যায়নি।'; end if;
+    delete from teacher_classes where admin_user_id = v_admin;
+    for cid in select jsonb_array_elements_text(
+                     coalesce(p->'class_ids','[]'::jsonb)) loop
+      insert into teacher_classes (admin_user_id, class_id, madrasa_id)
+      values (v_admin, cid::uuid, a.madrasa_id)
+      on conflict do nothing;
+    end loop;
+  end if;
+
+  return jsonb_build_object('id', v_id, 'admin_user_id', v_admin,
+                            'has_login', v_admin is not null);
+end $$;
+grant execute on function admin_save_teacher(uuid, jsonb)
+  to anon, authenticated;
+
+-- ---------- শিক্ষক তালিকা: লগইন ও ক্লাসসহ ----------
+create or replace function admin_list_teachers(p_token uuid)
+returns jsonb language plpgsql stable security definer
+set search_path = public, extensions as $$
+declare a admin_users;
+begin
+  a := require_admin(p_token, array['muhtamim','accountant']);
+  perform require_module(a.madrasa_id, 'teachers');
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'id', t.id, 'name', t.name, 'designation', t.designation,
+      'mobile', t.mobile, 'joining_date', t.joining_date,
+      'monthly_salary', t.monthly_salary, 'is_active', t.is_active,
+      'photo_data', t.photo_data, 'sort_order', t.sort_order,
+      'admin_user_id', t.admin_user_id,
+      'has_login', t.admin_user_id is not null,
+      'class_ids', coalesce((select jsonb_agg(tc.class_id)
+                                from teacher_classes tc
+                               where tc.admin_user_id = t.admin_user_id),
+                            '[]'::jsonb),
+      'class_names', coalesce((select jsonb_agg(c.name
+                                  order by c.sort_order, c.created_at)
+                                from teacher_classes tc
+                                join classes c on c.id = tc.class_id
+                               where tc.admin_user_id = t.admin_user_id),
+                            '[]'::jsonb),
+      'last_paid_month', x.last_month, 'last_paid_on', x.last_on)
+      order by t.is_active desc, t.sort_order, t.created_at)
+    from teachers t
+    left join (select teacher_id, max(month) as last_month,
+                      max(paid_on) as last_on
+                 from salary_payments where madrasa_id = a.madrasa_id
+                group by teacher_id) x on x.teacher_id = t.id
+    where t.madrasa_id = a.madrasa_id
+  ), '[]'::jsonb);
+end $$;
+grant execute on function admin_list_teachers(uuid) to anon, authenticated;
+
+-- ---------- শিক্ষক মুছলে লগইন অ্যাকাউন্টও মুছবে ----------
+create or replace function admin_delete_teacher(p_token uuid, p_id uuid)
+returns void language plpgsql security definer
+set search_path = public, extensions as $$
+declare a admin_users; v_admin uuid;
+begin
+  a := require_admin(p_token, array['muhtamim']);
+  perform require_module(a.madrasa_id, 'teachers');
+  select admin_user_id into v_admin from teachers
+   where id = p_id and madrasa_id = a.madrasa_id;
+  delete from teachers where id = p_id and madrasa_id = a.madrasa_id;
+  if v_admin is not null then
+    delete from admin_users where id = v_admin
+      and madrasa_id = a.madrasa_id and role = 'teacher';
+  end if;
+end $$;
+grant execute on function admin_delete_teacher(uuid, uuid)
+  to anon, authenticated;
+
+-- ---------- নিজের পাসওয়ার্ড বদল (শিক্ষক/অ্যাডমিন) ----------
+create or replace function admin_change_own_pin(
+  p_token uuid, p_old_pin text, p_new_pin text)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare a admin_users;
+begin
+  a := require_admin(p_token);
+  if a.pin_hash <> crypt(normalize_pin(p_old_pin), a.pin_hash) then
+    raise exception 'আগের পাসওয়ার্ড ঠিক নয়।';
+  end if;
+  if length(normalize_pin(p_new_pin)) < 4 then
+    raise exception 'নতুন পাসওয়ার্ড কমপক্ষে ৪ সংখ্যার হতে হবে।';
+  end if;
+  update admin_users
+     set pin_hash = crypt(normalize_pin(p_new_pin), gen_salt('bf'))
+   where id = a.id;
+  delete from sessions where admin_user_id = a.id and token <> p_token;
+  return jsonb_build_object('ok', true);
+end $$;
+grant execute on function admin_change_own_pin(uuid, text, text)
+  to anon, authenticated;
+
+-- ---------- শিক্ষক প্যানেলের হোম ----------
+create or replace function teacher_home(p_token uuid)
+returns jsonb language plpgsql stable security definer
+set search_path = public, extensions as $$
+declare a admin_users; v_today date;
+begin
+  a := require_admin(p_token, array['teacher']);
+  v_today := (now() at time zone 'Asia/Dhaka')::date;
+  return jsonb_build_object(
+    'display_name', a.display_name,
+    'today', v_today,
+    'classes', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', c.id, 'name', c.name, 'section', c.section,
+        'students', (select count(*) from students st
+                      where st.class_id = c.id and st.is_active),
+        'present_today', (select count(*) from attendance at
+                           join students st on st.id = at.student_id
+                          where st.class_id = c.id and st.is_active
+                            and at.att_date = v_today
+                            and at.status = 'present'),
+        'absent_today', (select count(*) from attendance at
+                          join students st on st.id = at.student_id
+                         where st.class_id = c.id and st.is_active
+                           and at.att_date = v_today
+                           and at.status = 'absent'),
+        'marked_today', (select count(*) from attendance at
+                          join students st on st.id = at.student_id
+                         where st.class_id = c.id and st.is_active
+                           and at.att_date = v_today))
+        order by c.sort_order, c.created_at)
+      from teacher_classes tc
+      join classes c on c.id = tc.class_id
+     where tc.admin_user_id = a.id and tc.madrasa_id = a.madrasa_id),
+    '[]'::jsonb),
+    'exams_unpublished', (select count(*) from exams e
+       join teacher_classes tc on tc.class_id = e.class_id
+        and tc.admin_user_id = a.id
+      where e.madrasa_id = a.madrasa_id and not e.is_published),
+    'leave_pending', (select count(*) from leave_applications la
+       join students st on st.id = la.student_id
+       join teacher_classes tc on tc.class_id = st.class_id
+        and tc.admin_user_id = a.id
+      where la.madrasa_id = a.madrasa_id and la.status = 'pending'));
+end $$;
+grant execute on function teacher_home(uuid) to anon, authenticated;
+
+-- ---------- অভিভাবক প্যানেলের সারসংক্ষেপ ----------
+create or replace function guardian_summary(
+  p_token uuid, p_student_id uuid)
+returns jsonb language plpgsql stable security definer
+set search_path = public, extensions as $$
+declare
+  st students; v_month date; v_exam jsonb;
+  v_att boolean; v_fees boolean; v_exams boolean;
+begin
+  st := guardian_student(p_token, p_student_id);
+  v_month := date_trunc('month',
+    (now() at time zone 'Asia/Dhaka')::date)::date;
+  v_att := not exists (select 1 from madrasa_modules
+    where madrasa_id = st.madrasa_id and module_key = 'attendance'
+      and not is_enabled);
+  v_fees := not exists (select 1 from madrasa_modules
+    where madrasa_id = st.madrasa_id and module_key = 'fees'
+      and not is_enabled);
+  v_exams := not exists (select 1 from madrasa_modules
+    where madrasa_id = st.madrasa_id and module_key = 'exams'
+      and not is_enabled);
+
+  if v_exams then
+    select jsonb_build_object(
+      'name', e.name, 'exam_date', e.exam_date,
+      'obtained', coalesce((select sum(m.obtained) from marks m
+                             join exam_subjects es
+                               on es.id = m.exam_subject_id
+                            where es.exam_id = e.id
+                              and m.student_id = st.id), 0),
+      'full_total', coalesce((select sum(es.full_marks)
+                                from exam_subjects es
+                               where es.exam_id = e.id), 0),
+      'subjects', (select count(*) from exam_subjects es
+                    where es.exam_id = e.id))
+      into v_exam
+      from exams e
+     where e.madrasa_id = st.madrasa_id and e.is_published
+       and (e.class_id = st.class_id or e.class_id is null)
+     order by coalesce(e.exam_date, e.created_at::date) desc,
+              e.created_at desc
+     limit 1;
+  end if;
+
+  return jsonb_build_object(
+    'month', to_char(v_month, 'YYYY-MM'),
+    'attendance', case when v_att then jsonb_build_object(
+      'present', (select count(*) from attendance
+                   where student_id = st.id and status = 'present'
+                     and att_date >= v_month
+                     and att_date < v_month + interval '1 month'),
+      'absent', (select count(*) from attendance
+                  where student_id = st.id and status = 'absent'
+                    and att_date >= v_month
+                    and att_date < v_month + interval '1 month'),
+      'leave', (select count(*) from attendance
+                 where student_id = st.id and status = 'leave'
+                   and att_date >= v_month
+                   and att_date < v_month + interval '1 month'))
+      end,
+    'fees', case when v_fees then jsonb_build_object(
+      'total_due', student_fee_total(st),
+      'total_paid', student_fee_paid(st.id),
+      'balance', greatest(student_fee_total(st)
+                           - student_fee_paid(st.id), 0))
+      end,
+    'latest_exam', v_exam);
+end $$;
+grant execute on function guardian_summary(uuid, uuid)
+  to anon, authenticated;
+
+-- যাচাই
+select 'step24' as step,
+  to_regprocedure('public.teacher_home(uuid)') is not null as teacher_home,
+  to_regprocedure('public.guardian_summary(uuid,uuid)') is not null
+    as guardian_summary,
+  to_regprocedure('public.admin_change_own_pin(uuid,text,text)')
+    is not null as change_own_pin,
+  exists (select 1 from information_schema.columns
+           where table_schema = 'public' and table_name = 'teachers'
+             and column_name = 'admin_user_id') as teacher_login_link;
+
+-- ---------- অভিভাবকের সন্তান তালিকা: রোলসহ ----------
+create or replace function guardian_children(p_token uuid) returns jsonb
+language plpgsql stable security definer
+set search_path = public, extensions as $$
+declare s sessions;
+begin
+  s := require_guardian(p_token);
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'id', st.id, 'name', st.name, 'student_code', st.student_code,
+      'roll_no', st.roll_no,
+      'father_name', st.father_name, 'blood_group', st.blood_group,
+      'photo_data', st.photo_data,
+      'class_name', coalesce(c.name,'') || case when coalesce(c.section,'')<>'' then ' ('||c.section||')' else '' end)
+      order by st.created_at)
+    from students st left join classes c on c.id = st.class_id
+    where st.madrasa_id = s.madrasa_id and st.is_active
+      and right(normalize_mobile(st.guardian_mobile), 11) = s.guardian_mobile
+  ), '[]'::jsonb);
+end $$;
+grant execute on function guardian_children(uuid) to anon, authenticated;
+
+
+-- ============================================================
+-- ধাপ ২৫: নোটিশ আলাদা দল বেছে পাঠানো (রাসেলের নির্দেশ
+-- ২০২৬-১২-২৮ সকাল)
+--
+-- নোটিশ দেওয়ার সময় বেছে নেওয়া যাবে কারা পাবে:
+--   public    = সবার জন্য (ওয়েবসাইটসহ)
+--   teachers  = সব শিক্ষক
+--   teacher   = নির্দিষ্ট শিক্ষক (audience_teacher_id)
+--   guardians = সব অভিভাবক (শিক্ষকরা দেখবেন না, ওয়েবসাইটেও নয়)
+--   class     = নির্দিষ্ট ক্লাস/জামাতের অভিভাবক (audience_class_id)
+--   student   = নির্দিষ্ট ছাত্রের অভিভাবক (audience_student_id)
+--
+-- যার জন্য নয় সে দেখতে পাবে না — সার্ভারেই আটকানো:
+--   * ওয়েবসাইটে শুধু public (is_public শুধু তখনই true থাকে,
+--     তাই পাবলিক পেজের পুরনো হিসাব বদলাতে হয়নি)
+--   * অভিভাবক প্যানেলে public/guardians + নিজের সন্তানের
+--     ক্লাসের + নিজের সন্তানের নোটিশ
+--   * শিক্ষক প্যানেলে public/teachers + নিজের নামে পাঠানো +
+--     নিজে যেগুলো দিয়েছেন (created_by) সেগুলো
+--   * মুহতামিম সব দেখবেন; হিসাবরক্ষক শুধু public
+-- পুরনো নোটিশ আগের মতোই: is_public true -> public,
+-- false -> guardians।
+--
+-- ডিপ্লয়ের ক্রম: আগে এই SQL, তারপর js/app.js ও css/app.css।
+-- ============================================================
+
+alter table notices add column if not exists audience text;
+alter table notices add column if not exists
+  audience_teacher_id uuid references teachers(id) on delete set null;
+alter table notices add column if not exists
+  audience_class_id uuid references classes(id) on delete set null;
+alter table notices add column if not exists
+  audience_student_id uuid references students(id) on delete set null;
+alter table notices add column if not exists
+  created_by uuid references admin_users(id) on delete set null;
+
+-- পুরনো নোটিশ: আগের আচরণই থাকবে
+update notices
+   set audience = case when is_public then 'public' else 'guardians' end
+ where audience is null;
+
+alter table notices alter column audience set default 'public';
+alter table notices alter column audience set not null;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'notices_audience_check'
+       and conrelid = 'notices'::regclass
+  ) then
+    alter table notices add constraint notices_audience_check
+      check (audience in
+        ('public','teachers','teacher','guardians','class','student'));
+  end if;
+end $$;
+
+create index if not exists notices_madrasa_audience_idx
+  on notices (madrasa_id, audience, notice_date desc, created_at desc);
+
+-- ---------- নোটিশের তালিকা: ভূমিকা অনুযায়ী ছাঁকা ----------
+create or replace function admin_list_notices(p_token uuid) returns jsonb
+language plpgsql stable security definer
+set search_path = public, extensions as $$
+declare a admin_users;
+begin
+  a := require_admin(p_token);
+  perform require_module(a.madrasa_id, 'notices');
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'id', n.id, 'title', n.title, 'body', n.body,
+      'notice_date', n.notice_date,
+      'is_public', n.is_public, 'created_at', n.created_at,
+      'audience', n.audience,
+      'audience_teacher_id', n.audience_teacher_id,
+      'audience_class_id', n.audience_class_id,
+      'audience_student_id', n.audience_student_id,
+      'teacher_name', t.name,
+      'class_name', case when c.id is null then null
+        else c.name || case when coalesce(c.section,'') <> ''
+          then ' (' || c.section || ')' else '' end end,
+      'student_name', st.name)
+      order by n.notice_date desc, n.created_at desc)
+    from notices n
+    left join teachers t on t.id = n.audience_teacher_id
+    left join classes c on c.id = n.audience_class_id
+    left join students st on st.id = n.audience_student_id
+    where n.madrasa_id = a.madrasa_id
+      and (
+        a.role = 'muhtamim'
+        or n.created_by = a.id
+        or n.audience = 'public'
+        or (a.role = 'teacher' and (
+              n.audience = 'teachers'
+              or (n.audience = 'teacher' and exists (
+                    select 1 from teachers tt
+                     where tt.id = n.audience_teacher_id
+                       and tt.admin_user_id = a.id))
+            ))
+      )
+  ), '[]'::jsonb);
+end $$;
+grant execute on function admin_list_notices(uuid) to anon, authenticated;
+
+-- ---------- নোটিশের লক্ষ্য বাছাইয়ের তালিকা ----------
+-- শুধু দরকার হলে ডাকা হবে (নির্দিষ্ট শিক্ষক/ক্লাস/ছাত্র বাছলে)।
+-- শিক্ষক হলে ক্লাস/ছাত্র শুধু নিজের দায়িত্বের ক্লাসের।
+create or replace function admin_notice_targets(p_token uuid) returns jsonb
+language plpgsql stable security definer
+set search_path = public, extensions as $$
+declare a admin_users;
+begin
+  a := require_admin(p_token, array['muhtamim','teacher']);
+  perform require_module(a.madrasa_id, 'notices');
+  return jsonb_build_object(
+    'teachers', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', t.id, 'name', t.name, 'designation', t.designation,
+        'has_login', t.admin_user_id is not null)
+        order by t.sort_order, t.created_at)
+      from teachers t
+      where t.madrasa_id = a.madrasa_id and t.is_active
+    ), '[]'::jsonb),
+    'classes', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', c.id, 'name', c.name, 'section', c.section)
+        order by c.sort_order, c.created_at)
+      from classes c
+      where c.madrasa_id = a.madrasa_id
+        and (a.role = 'muhtamim' or exists (
+              select 1 from teacher_classes tc
+               where tc.admin_user_id = a.id and tc.class_id = c.id
+                 and tc.madrasa_id = a.madrasa_id))
+    ), '[]'::jsonb),
+    'students', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', st.id, 'name', st.name, 'roll_no', st.roll_no,
+        'class_id', st.class_id,
+        'class_name', case when c.id is null then ''
+          else c.name || case when coalesce(c.section,'') <> ''
+            then ' (' || c.section || ')' else '' end end)
+        order by c.sort_order, c.created_at, st.roll_no, st.name)
+      from students st
+      left join classes c on c.id = st.class_id
+      where st.madrasa_id = a.madrasa_id and st.is_active
+        and (a.role = 'muhtamim' or exists (
+              select 1 from teacher_classes tc
+               where tc.admin_user_id = a.id
+                 and tc.class_id = st.class_id
+                 and tc.madrasa_id = a.madrasa_id))
+    ), '[]'::jsonb));
+end $$;
+grant execute on function admin_notice_targets(uuid) to anon, authenticated;
+
+-- ---------- নোটিশ সেভ: দল বেছে ----------
+create or replace function admin_save_notice(p_token uuid, p jsonb)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  a admin_users; v_id uuid; v_audience text;
+  v_teacher uuid; v_class uuid; v_student uuid;
+  v_old notices;
+begin
+  a := require_admin(p_token, array['muhtamim','teacher']);
+  perform require_module(a.madrasa_id, 'notices');
+  if coalesce(trim(p->>'title'),'') = '' then
+    raise exception 'নোটিশের শিরোনাম দিন।';
+  end if;
+
+  -- audience না এলে পুরনো is_public হিসাব (আগের ফর্মের সঙ্গে মিল)
+  v_audience := nullif(trim(coalesce(p->>'audience','')), '');
+  if v_audience is null then
+    v_audience := case when coalesce((p->>'is_public')::boolean, true)
+      then 'public' else 'guardians' end;
+  end if;
+  if v_audience not in
+      ('public','teachers','teacher','guardians','class','student') then
+    raise exception 'নোটিশ কারা পাবে ঠিক করে বেছে দিন।';
+  end if;
+
+  v_teacher := case when v_audience = 'teacher'
+    then nullif(p->>'audience_teacher_id','')::uuid end;
+  v_class := case when v_audience = 'class'
+    then nullif(p->>'audience_class_id','')::uuid end;
+  v_student := case when v_audience = 'student'
+    then nullif(p->>'audience_student_id','')::uuid end;
+
+  if v_audience = 'teacher' then
+    if v_teacher is null or not exists (
+      select 1 from teachers
+       where id = v_teacher and madrasa_id = a.madrasa_id) then
+      raise exception 'কোন শিক্ষক পাবেন বেছে দিন।';
+    end if;
+  elsif v_audience = 'class' then
+    if v_class is null or not exists (
+      select 1 from classes
+       where id = v_class and madrasa_id = a.madrasa_id) then
+      raise exception 'কোন ক্লাস/জামাতের অভিভাবক পাবেন বেছে দিন।';
+    end if;
+    if a.role = 'teacher' then
+      perform require_teacher_class(a, v_class);
+    end if;
+  elsif v_audience = 'student' then
+    if v_student is null or not exists (
+      select 1 from students
+       where id = v_student and madrasa_id = a.madrasa_id) then
+      raise exception 'কোন ছাত্রের অভিভাবক পাবেন বেছে দিন।';
+    end if;
+    if a.role = 'teacher' then
+      perform require_teacher_class(a,
+        (select class_id from students where id = v_student));
+    end if;
+  end if;
+
+  if nullif(p->>'id','') is null then
+    insert into notices (madrasa_id, title, body, notice_date,
+                         is_public, audience, audience_teacher_id,
+                         audience_class_id, audience_student_id,
+                         created_by)
+    values (a.madrasa_id, trim(p->>'title'), coalesce(p->>'body',''),
+            coalesce(nullif(p->>'notice_date','')::date, current_date),
+            v_audience = 'public', v_audience,
+            v_teacher, v_class, v_student, a.id)
+    returning id into v_id;
+  else
+    select * into v_old from notices
+     where id = (p->>'id')::uuid and madrasa_id = a.madrasa_id;
+    if v_old.id is null then raise exception 'নোটিশ পাওয়া যায়নি।'; end if;
+    -- শিক্ষক শুধু নিজের দেওয়া বা নিজের দেখার নোটিশ বদলাতে পারবেন
+    if a.role = 'teacher' and not (
+         v_old.created_by = a.id
+         or v_old.audience in ('public','teachers')
+         or (v_old.audience = 'teacher' and exists (
+               select 1 from teachers tt
+                where tt.id = v_old.audience_teacher_id
+                  and tt.admin_user_id = a.id))) then
+      raise exception 'নোটিশ পাওয়া যায়নি।';
+    end if;
+    update notices
+       set title = trim(p->>'title'),
+           body = coalesce(p->>'body',''),
+           notice_date = coalesce(nullif(p->>'notice_date','')::date,
+                                  notice_date),
+           is_public = v_audience = 'public',
+           audience = v_audience,
+           audience_teacher_id = v_teacher,
+           audience_class_id = v_class,
+           audience_student_id = v_student
+     where id = v_old.id
+    returning id into v_id;
+  end if;
+  return jsonb_build_object('id', v_id, 'audience', v_audience);
+end $$;
+grant execute on function admin_save_notice(uuid, jsonb)
+  to anon, authenticated;
+
+-- ---------- নোটিশ মোছা: শিক্ষকও পারবেন, তবে নিজের দেখারটাই ----------
+create or replace function admin_delete_notice(p_token uuid, p_id uuid)
+returns void language plpgsql security definer
+set search_path = public, extensions as $$
+declare a admin_users; v_old notices;
+begin
+  a := require_admin(p_token, array['muhtamim','teacher']);
+  perform require_module(a.madrasa_id, 'notices');
+  select * into v_old from notices
+   where id = p_id and madrasa_id = a.madrasa_id;
+  if v_old.id is null then return; end if;
+  if a.role = 'teacher' and not (
+       v_old.created_by = a.id
+       or v_old.audience in ('public','teachers')
+       or (v_old.audience = 'teacher' and exists (
+             select 1 from teachers tt
+              where tt.id = v_old.audience_teacher_id
+                and tt.admin_user_id = a.id))) then
+    raise exception 'নোটিশ পাওয়া যায়নি।';
+  end if;
+  delete from notices where id = p_id and madrasa_id = a.madrasa_id;
+end $$;
+grant execute on function admin_delete_notice(uuid, uuid)
+  to anon, authenticated;
+
+-- ---------- অভিভাবকের নোটিশ: শুধু তার জন্য যেগুলো ----------
+create or replace function guardian_notices(p_token uuid) returns jsonb
+language plpgsql stable security definer
+set search_path = public, extensions as $$
+declare s sessions;
+begin
+  s := require_guardian(p_token);
+  perform require_module(s.madrasa_id, 'notices');
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'id', id, 'title', title, 'body', body, 'notice_date', notice_date)
+      order by notice_date desc, created_at desc)
+    from (select n.* from notices n
+           where n.madrasa_id = s.madrasa_id
+             and (
+               n.audience in ('public','guardians')
+               or (n.audience = 'class' and exists (
+                     select 1 from students st
+                      where st.madrasa_id = s.madrasa_id
+                        and st.is_active
+                        and st.class_id = n.audience_class_id
+                        and right(normalize_mobile(st.guardian_mobile), 11)
+                            = s.guardian_mobile))
+               or (n.audience = 'student' and exists (
+                     select 1 from students st
+                      where st.id = n.audience_student_id
+                        and st.madrasa_id = s.madrasa_id
+                        and st.is_active
+                        and right(normalize_mobile(st.guardian_mobile), 11)
+                            = s.guardian_mobile))
+             )
+          order by n.notice_date desc, n.created_at desc limit 30) n
+  ), '[]'::jsonb);
+end $$;
+grant execute on function guardian_notices(uuid) to anon, authenticated;
+
+-- যাচাই
+select 'step25' as step,
+  exists (select 1 from information_schema.columns
+           where table_schema = 'public' and table_name = 'notices'
+             and column_name = 'audience') as notice_audience,
+  to_regprocedure('public.admin_notice_targets(uuid)') is not null
+    as notice_targets,
+  to_regprocedure('public.guardian_notices(uuid)') is not null
+    as guardian_notices,
+  to_regprocedure('public.admin_save_notice(uuid,jsonb)') is not null
+    as save_notice;
