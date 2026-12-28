@@ -5456,3 +5456,7 @@ tr.group-row td {
 
 /* শিক্ষক ফর্মে ক্লাস বাছাই */
 .check-grid{display:flex;flex-wrap:wrap;gap:6px 18px;margin:6px 0 10px}
+
+/* নোটিশ: কারা পাবে (step25) */
+[data-audience-row][hidden] { display: none; }
+[data-audience-hint] { margin: 6px 0 10px; }
