@@ -4490,7 +4490,8 @@
       hash = "#/guardian";
     } else {
       store.admin = { token: r.token, role,
-        display_name: r.display_name || (r.user && r.user.display_name) || "" };
+        display_name: r.display_name || (r.user && r.user.display_name) || "",
+        duties: Array.isArray(r.duties) ? r.duties : [] };
       hash = role === "super_admin" ? "#/super" : "#/admin";
     }
     if (slug && slug !== API.slug) {
@@ -5094,12 +5095,35 @@
   }
 
   // ---------- অ্যাডমিন ----------
+  // 'দায়িত্ব দিন' (step29): মোহতামিমের দেওয়া বাড়তি অনুমতি।
+  // মেনু শুধু সুবিধা — আসল আটকানো সার্ভারে require_user_module।
+  function hasDuty(key) {
+    const a = store.admin;
+    return !!(a && (a.role === "muhtamim"
+      || (Array.isArray(a.duties) && a.duties.includes(key))));
+  }
+  const DUTY_MENU_KEYS = { students: ["students", "applications", "classes"],
+    attendance: ["attendance"], fees: ["fees"], donors: ["donors"],
+    accounts: ["accounts"], bkash: ["bkash"], exams: ["exams"],
+    routine: ["routine"], leave: ["leave"], library: ["library"],
+    gallery: ["gallery"], files: ["files"], notices: ["notices"] };
+  function teacherMenuKeys() {
+    const keys = ["home", "attendance", "exams", "routine", "leave", "notices"];
+    const a = store.admin;
+    (Array.isArray(a && a.duties) ? a.duties : []).forEach((d) => {
+      (DUTY_MENU_KEYS[d] || []).forEach((k) => {
+        if (!keys.includes(k)) keys.push(k);
+      });
+    });
+    return keys;
+  }
   const ADMIN_MENU = [
     ["home", "হোম", true],
     ["students", "ছাত্র", true], ["applications", "ভর্তি আবেদন", true],
     ["classes", "জামাত / ক্লাস", true], ["settings", "সেটিংস", true],
     ["sajan", "ওয়েবসাইট সাজান", true],
     ["assistant", "সহকারী শেখান", true],
+    ["duty", "দায়িত্ব দিন", true],
     ["attendance", "হাজিরা", true], ["fees", "ফি ও রসিদ", true],
     ["donors", "দাতা ও যাকাত", true], ["accounts", "আয়-ব্যয়", true],
     ["exams", "পরীক্ষা ও ফলাফল", true], ["routine", "রুটিন", true],
@@ -5256,7 +5280,9 @@
     const isTeacher = a.role === "teacher";
     const topLinks = isTeacher ? [
       ["home", "হোম"],
+      ...(hasDuty("students") ? [["students", "শিক্ষার্থী"]] : []),
       ...(moduleOn("attendance") ? [["attendance", "হাজিরা"]] : []),
+      ...(moduleOn("fees") && hasDuty("fees") ? [["fees", "ফি ও রসিদ"]] : []),
       ...(moduleOn("exams") ? [["exams", "পরীক্ষা ও নম্বর"]] : []),
       ...(moduleOn("leave") ? [["leave", "ছুটির আবেদন"]] : []),
       ...(moduleOn("notices") ? [["notices", "নোটিশ"]] : []),
@@ -5273,8 +5299,10 @@
       ["applications", "ভর্তি আবেদন"],
       ["classes", "জামাত / ক্লাস"],
       ...(moduleOn("teachers") ? [["teachers", "শিক্ষক ও বেতন"]] : []),
-      ...(moduleOn("donors") && a.role !== "teacher" ? [["donors", "দাতা ও যাকাত"]] : []),
-      ...(moduleOn("accounts") && ["muhtamim", "accountant"].includes(a.role)
+      ...(moduleOn("donors") && (a.role !== "teacher" || hasDuty("donors"))
+        ? [["donors", "দাতা ও যাকাত"]] : []),
+      ...(moduleOn("accounts") && (["muhtamim", "accountant"].includes(a.role)
+          || hasDuty("accounts"))
         ? [["accounts", "আয়-ব্যয়"]] : []),
       ...(moduleOn("routine") ? [["routine", "রুটিন"]] : []),
     ];
@@ -5296,9 +5324,9 @@
         <div style="padding:8px 12px"><strong class="name-font">${esc(a.display_name || a.role)}</strong>
         <div class="muted" style="font-size:.85rem">${{ muhtamim: "মুহতামিম", accountant: "হিসাবরক্ষক", teacher: "শিক্ষক" }[a.role] || a.role}</div></div>
         ${ADMIN_MENU.filter(([k, t, ready, mod]) => moduleOn(mod || k) &&
-          (!isTeacher || ["home", "attendance", "exams", "routine",
-            "leave", "notices"].includes(k)) &&
-          ((k !== "subscription" && k !== "sajan" && k !== "assistant") || isInstitutionAdmin())).map(([k, t, ready]) => ready
+          (!isTeacher || teacherMenuKeys().includes(k)) &&
+          ((k !== "subscription" && k !== "sajan" && k !== "assistant"
+            && k !== "duty") || isInstitutionAdmin())).map(([k, t, ready]) => ready
           ? `<a href="#/admin/${k}" class="${k === active ? "active" : ""}">${t}</a>`
           : `<span class="soon">${t}<span class="soon-tag">পরের ধাপে</span></span>`).join("")}
         <a href="#" id="a-logout">লগআউট</a>
@@ -5708,6 +5736,13 @@
             ${moduleOn("leave") ? `<a href="#/admin/leave">ছুটির আবেদন</a>` : ""}
             ${moduleOn("routine") ? `<a href="#/admin/routine">রুটিন</a>` : ""}
             ${moduleOn("notices") ? `<a href="#/admin/notices">নোটিশ দেখুন</a>` : ""}
+            ${hasDuty("students") ? `<a href="#/admin/students">শিক্ষার্থী</a>` : ""}
+            ${moduleOn("fees") && hasDuty("fees") ? `<a href="#/admin/fees">ফি ও রসিদ</a>` : ""}
+            ${moduleOn("donors") && hasDuty("donors") ? `<a href="#/admin/donors">দাতা ও যাকাত</a>` : ""}
+            ${moduleOn("accounts") && hasDuty("accounts") ? `<a href="#/admin/accounts">আয়-ব্যয়</a>` : ""}
+            ${moduleOn("library") && hasDuty("library") ? `<a href="#/admin/library">লাইব্রেরি</a>` : ""}
+            ${moduleOn("gallery") && hasDuty("gallery") ? `<a href="#/admin/gallery">ছবি গ্যালারি</a>` : ""}
+            ${moduleOn("files") && hasDuty("files") ? `<a href="#/admin/files">ফাইল / পিডিএফ</a>` : ""}
           </div>
         </section>
         <section class="card"><h2>পাসওয়ার্ড বদলান</h2>
@@ -5749,7 +5784,8 @@
       const f = d.fees;
       const quick = ADMIN_MENU.filter(([k, t, ready, mod]) => k !== "home"
         && moduleOn(mod || k)
-        && ((k !== "subscription" && k !== "sajan" && k !== "assistant") || isInstitutionAdmin()));
+        && ((k !== "subscription" && k !== "sajan" && k !== "assistant"
+          && k !== "duty") || isInstitutionAdmin()));
       adminShell("home", `
         <section class="card"><h2>হোম</h2>
           <div class="stat-grid">
@@ -5801,7 +5837,8 @@
       const body = document.getElementById("stu-body");
       let current = students;
       const canFee = moduleOn("fees")
-        && ["muhtamim", "accountant"].includes(store.admin.role);
+        && (["muhtamim", "accountant"].includes(store.admin.role)
+          || hasDuty("fees"));
       const rowHtml = (st) => `<tr>
           <td>${st.photo_data ? `<img class="avatar" src="${esc(st.photo_data)}" alt="">` : `<div class="avatar"></div>`}</td>
           <td><span class="name-font">${esc(st.name)}</span><br><span class="muted">আইডি: ${esc(st.student_code)}${st.roll_no ? " · রোল: " + esc(st.roll_no) : ""}</span></td>
@@ -6339,7 +6376,7 @@
   async function pageAdminFees() {
     if (!adminGuard()) return;
     if (!moduleOn("fees")) { location.hash = "#/admin/students"; return; }
-    if (!["muhtamim", "accountant"].includes(store.admin.role)) {
+    if (!["muhtamim", "accountant"].includes(store.admin.role) && !hasDuty("fees")) {
       adminShell("fees", `<section class="card">${alertBox("error", "ফি দেখার অনুমতি শুধু মুহতামিম ও হিসাবরক্ষকের আছে।")}</section>`);
       return;
     }
@@ -6649,7 +6686,7 @@
   async function pageAdminDonors() {
     if (!adminGuard()) return;
     if (!moduleOn("donors")) { location.hash = "#/admin/students"; return; }
-    if (!["muhtamim", "accountant"].includes(store.admin.role)) {
+    if (!["muhtamim", "accountant"].includes(store.admin.role) && !hasDuty("donors")) {
       adminShell("donors", `<section class="card">${alertBox("error", "দাতা ও অনুদানের হিসাব দেখার অনুমতি শুধু মুহতামিম ও হিসাবরক্ষকের আছে।")}</section>`);
       return;
     }
@@ -6859,7 +6896,7 @@
   async function pageAdminAccounts() {
     if (!adminGuard()) return;
     if (!moduleOn("accounts")) { location.hash = "#/admin/students"; return; }
-    if (!["muhtamim", "accountant"].includes(store.admin.role)) {
+    if (!["muhtamim", "accountant"].includes(store.admin.role) && !hasDuty("accounts")) {
       adminShell("accounts", `<section class="card">${alertBox("error", "আয়-ব্যয়ের হিসাব দেখার অনুমতি শুধু মুহতামিম ও হিসাবরক্ষকের আছে।")}</section>`);
       return;
     }
@@ -7778,6 +7815,107 @@
   // দিয়েও শেখাতে পারবেন, আবার সহকারীর সঙ্গে চ্যাট করে করেও —
   // চ্যাটে শেখানো কথা সংরক্ষিত হয়ে ভিজিটরদের কাছে সেভাবেই যাবে।
   // শেখানো কথা দেখা/মোছা এখানেই। সার্ভারেও muhtamim যাচাই হয়।
+
+  // ---------- অ্যাডমিন: দায়িত্ব দিন (শুধু মোহতামিম, step29) ----------
+  // ড্রপডাউন থেকে দায়িত্ব, তারপর শিক্ষকের নাম — বেছে দিলে
+  // ওই শিক্ষক ওই অনুমতি পেয়ে যাবেন (সার্ভারে যাচাই হয়)।
+  async function pageAdminDuty() {
+    if (!adminGuard()) return;
+    if (!isInstitutionAdmin()) { location.hash = "#/admin/students"; return; }
+    adminShell("duty", `<div class="spinner">লোড হচ্ছে…</div>`);
+    const tok = store.admin.token;
+    let d;
+    try {
+      d = await API.rpc("admin_duty_list", { p_token: tok });
+    } catch (e) { adminError(e); return; }
+    const duties = (d.duties || []).filter((x) =>
+      x.key === "students" || moduleOn(x.key));
+    const dutyName = (k) => (d.duties.find((x) => x.key === k) || {}).name || k;
+    const roleName = (r) => r === "accountant" ? "হিসাবরক্ষক" : "শিক্ষক";
+    const render = () => {
+      adminShell("duty", `
+      <section class="card"><h2>দায়িত্ব দিন</h2>
+        <p class="muted">শিক্ষকদের মধ্যে যাকে যে কাজের দায়িত্ব দেবেন,
+          তিনি সেই অংশে ঢুকে কাজ করতে পারবেন। যাকে দেওয়া হয়নি,
+          তিনি ওই অংশ দেখতেও পাবেন না। দায়িত্ব তুলে নিলে
+          অনুমতিও চলে যাবে।</p>
+        <div id="duty-msg"></div>
+        <form id="duty-form">
+          <label>কোন দায়িত্ব দেবেন?</label>
+          <select name="module_key" required>
+            <option value="">— দায়িত্ব বেছে নিন —</option>
+            ${duties.map((x) =>
+              `<option value="${esc(x.key)}">${esc(x.name)}</option>`).join("")}
+          </select>
+          <label style="margin-top:10px">কাকে দেবেন?</label>
+          <select name="user_id" required>
+            <option value="">— শিক্ষকের নাম বেছে নিন —</option>
+            ${(d.people || []).map((u) =>
+              `<option value="${esc(u.id)}">${esc(u.display_name || "নাম নেই")} (${roleName(u.role)})</option>`).join("")}
+          </select>
+          ${(d.people || []).length ? "" : `<p class="muted" style="margin-top:8px">
+            এখনো কোনো শিক্ষকের লগইন অ্যাকাউন্ট নেই। আগে
+            <a href="#/admin/teachers">শিক্ষক ও বেতন</a> পেজ থেকে
+            শিক্ষক যোগ করে লগইন বসিয়ে দিন।</p>`}
+          <div class="btn-row"><button class="btn" type="submit"
+            ${(d.people || []).length ? "" : "disabled"}>দায়িত্ব দিন</button></div>
+        </form>
+      </section>
+      <section class="card"><h2>দেওয়া দায়িত্ব</h2>
+        ${(d.assigned || []).length ? `<div class="table-scroll">
+          <table class="list"><thead><tr><th>শিক্ষক</th><th>দায়িত্ব</th><th></th></tr></thead>
+          <tbody>${d.assigned.map((x) => `<tr>
+            <td>${esc(x.display_name || "নাম নেই")}
+              <span class="muted">(${roleName(x.role)})</span></td>
+            <td>${esc(dutyName(x.module_key))}</td>
+            <td style="white-space:nowrap"><button class="btn danger small"
+              type="button" data-duty-revoke="${esc(x.admin_user_id)}"
+              data-duty-key="${esc(x.module_key)}">তুলে নিন</button></td>
+          </tr>`).join("")}</tbody></table></div>`
+        : `<p class="muted">এখনো কাউকে কোনো দায়িত্ব দেওয়া হয়নি।
+            সবাই আগের নিয়মেই কাজ করছেন।</p>`}
+      </section>`);
+      const msg = document.getElementById("duty-msg");
+      document.getElementById("duty-form").onsubmit = async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target);
+        const btn = ev.target.querySelector("button[type=submit]");
+        btn.disabled = true; btn.textContent = "দেওয়া হচ্ছে…";
+        try {
+          await API.rpc("admin_duty_grant", { p_token: tok,
+            p_user_id: fd.get("user_id"),
+            p_module_key: fd.get("module_key") });
+          d = await API.rpc("admin_duty_list", { p_token: tok });
+          render();
+          document.getElementById("duty-msg").innerHTML =
+            alertBox("ok", "দায়িত্ব দেওয়া হয়েছে। ওই শিক্ষক পরের বার লগইন করলেই এই অংশ দেখতে পাবেন।");
+        } catch (e) {
+          msg.innerHTML = alertBox("error", e.message);
+          btn.disabled = false; btn.textContent = "দায়িত্ব দিন";
+        }
+      };
+      document.querySelectorAll("[data-duty-revoke]").forEach((b) => {
+        b.onclick = async () => {
+          b.disabled = true; b.textContent = "তোলা হচ্ছে…";
+          try {
+            await API.rpc("admin_duty_revoke", { p_token: tok,
+              p_user_id: b.dataset.dutyRevoke,
+              p_module_key: b.dataset.dutyKey });
+            d = await API.rpc("admin_duty_list", { p_token: tok });
+            render();
+            document.getElementById("duty-msg").innerHTML =
+              alertBox("ok", "দায়িত্ব তুলে নেওয়া হয়েছে।");
+          } catch (e) {
+            document.getElementById("duty-msg").innerHTML =
+              alertBox("error", e.message);
+            b.disabled = false; b.textContent = "তুলে নিন";
+          }
+        };
+      });
+    };
+    render();
+  }
+
   async function pageAdminAssistant() {
     if (!adminGuard()) return;
     if (!isInstitutionAdmin()) { location.hash = "#/admin/students"; return; }
@@ -10712,6 +10850,7 @@
     else if (h === "#/admin/settings") pageAdminSettings();
     else if (h === "#/admin/sajan") pageAdminSajan();
     else if (h === "#/admin/assistant") pageAdminAssistant();
+    else if (h === "#/admin/duty") pageAdminDuty();
     else { pageHome(); applySectionVisibility(); }
   }
   window.addEventListener("hashchange", route);
