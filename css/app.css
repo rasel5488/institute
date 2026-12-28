@@ -5507,3 +5507,276 @@ tr.group-row td {
   .pa-chat-panel{inset:0;width:auto;max-width:none;height:100dvh;max-height:none;border:0;border-radius:0}
   .pa-voice-stage{height:160px;max-width:none}
 }
+
+/* ===== প্যানেলের নতুন ডেস্কটপ চেহারা (অ্যাডমিন/শিক্ষক/অভিভাবক) =====
+   স্ক্রিনশটের ধাঁচ: গভীর সবুজ সাইডবার, ক্রিম পটভূমি, সাদা গোল কার্ড,
+   কমলা অ্যাকশন। শুধু .pa-panel-এর ভিতরে — পাবলিক ওয়েবসাইট অপরিবর্তিত। */
+main.panel-main.panel-wide {
+  width: 100%; max-width: none; margin: 0; padding: 0;
+  background: #f6f2e9;
+}
+.pa-panel {
+  display: grid; grid-template-columns: 300px minmax(0, 1fr);
+  min-height: 100vh; align-items: start;
+  --pa-green: #04543f; --pa-green-2: #0a6b4f; --pa-orange: #f5820b;
+  --pa-ink: #17352a; --pa-muted: #7a857c;
+}
+.pa-sidebar {
+  position: sticky; top: 0; height: 100vh; overflow-y: auto;
+  background:
+    radial-gradient(420px 420px at 115% -8%, rgba(20, 160, 110, .55), transparent 62%),
+    radial-gradient(360px 360px at -30% 108%, rgba(20, 160, 110, .35), transparent 62%),
+    linear-gradient(180deg, #065f46, #03402e);
+  color: #fff; padding: 34px 26px 26px;
+  display: flex; flex-direction: column;
+  scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.35) transparent;
+}
+.pa-brand { display: flex; align-items: center; gap: 14px; }
+.pa-logo {
+  width: 62px; height: 62px; flex: none; border-radius: 16px;
+  background: #fff; position: relative;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.pa-logo::before {
+  content: ""; width: 30px; height: 34px;
+  background: linear-gradient(90deg, #0a6b4f 0 50%, #12a06b 50% 100%);
+  clip-path: polygon(50% 0, 100% 18%, 100% 100%, 50% 84%, 0 100%, 0 18%);
+}
+.pa-logo i {
+  position: absolute; top: 7px; left: 50%; transform: translateX(-50%);
+  width: 11px; height: 11px; border-radius: 50%; background: var(--pa-orange);
+}
+.pa-brand-txt { display: flex; flex-direction: column; line-height: 1.15; }
+.pa-brand-txt strong {
+  font-family: "KalpurushDigits", "Kalpurush", sans-serif;
+  font-size: 1.9rem; font-weight: 400;
+}
+.pa-brand-txt small { color: #a9cbb8; font-size: .92rem; }
+.pa-pill {
+  align-self: flex-start; margin-top: 22px;
+  background: var(--pa-orange); color: #fff; font-weight: 700;
+  padding: 7px 20px; border-radius: 999px; font-size: 1rem;
+}
+.pa-side-sub { color: #b9d4c3; margin: 20px 2px 14px; font-size: 1rem; }
+.pa-nav { display: flex; flex-direction: column; gap: 4px; }
+.pa-nav a, .pa-nav span.soon {
+  display: flex; align-items: center; gap: 14px;
+  padding: 11px 14px; border-radius: 14px;
+  color: #eef6f0; text-decoration: none; font-size: 1.06rem;
+}
+.pa-nav a:hover { background: rgba(255,255,255,.12); }
+.pa-nav a.active {
+  background: #fff; color: var(--pa-ink); font-weight: 700;
+  box-shadow: 0 8px 22px rgba(0,0,0,.18);
+}
+.pa-nav-ic {
+  width: 38px; height: 38px; flex: none; border-radius: 50%;
+  background: rgba(255,255,255,.16); color: #fff;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: .92rem; font-weight: 700;
+}
+.pa-nav a.active .pa-nav-ic { background: var(--pa-orange); }
+.pa-nav .soon-tag { font-size: .75rem; background: rgba(255,255,255,.2);
+  border-radius: 6px; padding: 1px 6px; }
+.pa-side-card {
+  margin-top: auto; padding: 18px; border-radius: 18px;
+  background: rgba(255,255,255,.1); display: flex; flex-direction: column; gap: 3px;
+}
+.pa-side-card strong { font-size: 1.08rem; }
+.pa-side-card span { color: #b9d4c3; font-size: .9rem; }
+.pa-side-card a { color: #ffb35c; font-weight: 700; text-decoration: none; margin-top: 6px; }
+.pa-side-card a:hover { text-decoration: underline; }
+
+.pa-main { padding: 36px 44px 48px; min-width: 0; }
+.pa-topbar {
+  display: flex; justify-content: space-between; align-items: flex-start;
+  gap: 24px; flex-wrap: wrap; margin-bottom: 26px;
+}
+.pa-greet h1 {
+  margin: 0; font-size: 2.3rem; font-weight: 400; color: var(--pa-ink);
+  font-family: "KalpurushDigits", "Kalpurush", sans-serif; line-height: 1.25;
+}
+.pa-greet p { margin: 4px 0 0; color: var(--pa-muted); font-size: 1.02rem; }
+.pa-top-actions { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.pa-search-wrap { position: relative; }
+.pa-search {
+  display: flex; align-items: center; gap: 10px; margin: 0;
+  background: #fff; border: 1px solid #e6e0d0; border-radius: 999px;
+  padding: 6px 20px; width: min(410px, 72vw);
+  box-shadow: 0 4px 16px rgba(60, 60, 30, .05);
+}
+.pa-search span { color: var(--pa-muted); font-size: 1.35rem; line-height: 1; }
+.pa-search input {
+  border: none; outline: none; padding: 8px 0; min-height: 0;
+  font-size: 1.02rem; background: transparent;
+}
+.pa-search input:focus { outline: none; }
+.pa-search-results {
+  position: absolute; top: calc(100% + 8px); left: 0; right: 0; z-index: 65;
+  background: #fff; border: 1px solid #e6e0d0; border-radius: 16px;
+  padding: 6px; box-shadow: 0 18px 40px rgba(20, 40, 30, .18);
+  display: flex; flex-direction: column;
+}
+.pa-search-results[hidden] { display: none; }
+.pa-search-results a, .pa-search-results button {
+  padding: 10px 14px; border: none; background: none; font: inherit;
+  text-align: left; text-decoration: none; color: var(--pa-ink);
+  border-radius: 10px; cursor: pointer;
+}
+.pa-search-results a:hover, .pa-search-results button:hover { background: #e7f4ec; }
+.pa-search-none { padding: 10px 14px; color: var(--pa-muted); }
+.pa-avatar {
+  width: 62px; height: 62px; flex: none; border-radius: 50%;
+  background: var(--pa-green-2); color: #fff;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 1.45rem; font-weight: 700;
+  font-family: "KalpurushDigits", "Kalpurush", sans-serif;
+}
+.pa-action {
+  display: inline-block; background: var(--pa-orange); color: #fff;
+  border: none; font: inherit; font-weight: 700; cursor: pointer;
+  padding: 13px 28px; border-radius: 999px; text-decoration: none;
+  box-shadow: 0 10px 24px rgba(245, 130, 11, .32);
+}
+.pa-action:hover { background: #dd7206; }
+.pa-panel .admin-plus-wrap { margin-left: 0; }
+.pa-panel .admin-plus-menu { border-radius: 16px; padding: 8px; min-width: 220px; }
+.pa-panel .admin-plus-menu a, .pa-panel .admin-plus-menu button {
+  padding: 11px 14px; border-radius: 10px;
+}
+
+.pa-page-title {
+  margin: 0 0 22px; font-size: 1.85rem; font-weight: 400; color: var(--pa-ink);
+  font-family: "KalpurushDigits", "Kalpurush", sans-serif;
+}
+.pa-page-sub { margin: -14px 0 22px; color: var(--pa-muted); }
+.pa-body .card {
+  border: 1px solid #eee7d6; border-radius: 24px; padding: 28px;
+  margin-bottom: 24px; box-shadow: 0 10px 30px rgba(70, 65, 35, .06);
+}
+.pa-body .card > h2 {
+  font-size: 1.45rem; font-weight: 400; color: var(--pa-ink);
+  padding-bottom: 12px; margin-bottom: 18px; position: relative;
+}
+.pa-body .card > h2::after {
+  content: ""; position: absolute; left: 0; bottom: 0;
+  width: 52px; height: 5px; border-radius: 3px; background: var(--pa-orange);
+}
+.pa-body .sub-box {
+  border: 1px solid #eee7d6; border-radius: 20px; background: #fffdf7;
+  padding: 20px; margin: 16px 0;
+}
+.pa-body .sub-box h3 { font-size: 1.2rem; }
+.pa-body input, .pa-body select, .pa-body textarea { border-radius: 14px; }
+.pa-body .btn { border-radius: 999px; padding: 12px 28px; }
+.pa-body table.list th { color: var(--pa-green); }
+.pa-body .badge { padding: 3px 14px; font-weight: 700; }
+.pa-body .badge.pa-today-badge { background: var(--pa-orange); color: #fff; font-size: .98rem; }
+.pa-body .badge.pa-today-badge.off { background: #d64541; }
+.pa-body .badge.pa-today-badge.warn { background: #f5b40b; color: #4a3600; }
+
+.pa-stat-grid {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 22px;
+  margin-bottom: 26px;
+}
+.pa-stat {
+  background: #fff; border: 1px solid #eee7d6; border-radius: 24px;
+  padding: 24px 26px; box-shadow: 0 10px 30px rgba(70, 65, 35, .06);
+  min-width: 0;
+}
+.pa-stat-top { display: flex; align-items: center; gap: 16px; }
+.pa-stat-top strong {
+  font-family: "KalpurushDigits", "Kalpurush", sans-serif;
+  font-size: 2.1rem; font-weight: 400; color: var(--pa-ink);
+  line-height: 1.15; overflow-wrap: anywhere;
+}
+.pa-stat-ic, .pa-qic {
+  width: 52px; height: 52px; flex: none; border-radius: 50%;
+  color: #fff; display: inline-flex; align-items: center; justify-content: center;
+  font-weight: 700; font-size: 1rem;
+}
+.pa-stat-label { font-weight: 700; font-size: 1.12rem; margin-top: 12px; color: var(--pa-ink); }
+.pa-stat-sub { color: var(--pa-muted); margin-top: 2px; overflow-wrap: anywhere; }
+.c-green { background: #0a7a52; } .c-orange { background: #f5820b; }
+.c-blue { background: #2563eb; } .c-purple { background: #7c3aed; }
+.c-red { background: #d64541; } .c-teal { background: #0e9594; }
+.c-green-t { color: #0a7a52; } .c-orange-t { color: #f5820b; }
+.pa-body .stat-grid { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 14px; }
+.pa-body .stat {
+  background: #fbf8ef; border: 1px solid #eee7d6; border-radius: 18px;
+  padding: 16px 12px;
+}
+.pa-body .stat strong { font-size: 1.35rem; color: var(--pa-ink); }
+
+.pa-home-cols {
+  display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 24px; align-items: start;
+}
+.pa-bar-row { margin: 18px 0; }
+.pa-bar-head {
+  display: flex; justify-content: space-between; align-items: baseline;
+  font-weight: 700; font-size: 1.08rem; margin-bottom: 8px;
+}
+.pa-bar { height: 16px; border-radius: 999px; background: #e9e6da; overflow: hidden; }
+.pa-bar i { display: block; height: 100%; border-radius: 999px; }
+.pa-bar-row p { margin: 8px 0 0; }
+
+.pa-panel .admin-quick {
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 16px;
+}
+.pa-panel .admin-quick a {
+  display: flex; flex-direction: column; align-items: center; gap: 12px;
+  padding: 22px 10px; border: 1px solid #eee3cb; border-radius: 20px;
+  background: #fdfaf2; color: var(--pa-ink); font-size: 1.02rem;
+}
+.pa-panel .admin-quick a:hover { background: #f6efdc; }
+.pa-qic { width: 56px; height: 56px; font-size: 1.05rem; }
+
+/* অভিভাবক: সন্তানের সবুজ কার্ড */
+.pa-child-hero {
+  display: flex; align-items: center; gap: 26px; flex-wrap: wrap;
+  background:
+    radial-gradient(420px 300px at 108% -30%, rgba(20, 160, 110, .6), transparent 62%),
+    linear-gradient(120deg, #065f46, #03402e);
+  color: #fff; border-radius: 26px; padding: 34px 40px; margin-bottom: 8px;
+}
+.pa-child-ava {
+  width: 118px; height: 118px; flex: none; border-radius: 50%;
+  background: #fff; color: var(--pa-green);
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 3rem; font-family: "KalpurushDigits", "Kalpurush", sans-serif;
+}
+.pa-child-photo {
+  width: 118px; height: 118px; flex: none; border-radius: 50%;
+  object-fit: cover; background: #fff; border: 4px solid rgba(255,255,255,.65);
+}
+.pa-child-name { font-size: 2.2rem; line-height: 1.25; }
+.pa-child-meta { color: #c4ddcd; font-size: 1.05rem; }
+.pa-guardian-stats { margin-top: 18px; }
+
+@media (max-width: 1280px) {
+  .pa-stat-grid { grid-template-columns: repeat(2, 1fr); }
+  .pa-home-cols { grid-template-columns: 1fr; }
+}
+@media (max-width: 900px) {
+  .pa-panel { grid-template-columns: 1fr; }
+  .pa-sidebar {
+    position: static; height: auto; padding: 22px 18px 16px;
+  }
+  .pa-nav { flex-direction: row; flex-wrap: nowrap; overflow-x: auto;
+    padding-bottom: 6px; -webkit-overflow-scrolling: touch; }
+  .pa-nav a, .pa-nav span.soon { flex: none; padding: 8px 12px; }
+  .pa-nav-ic { width: 32px; height: 32px; }
+  .pa-side-card { display: none; }
+  .pa-main { padding: 24px 16px 36px; }
+  .pa-greet h1 { font-size: 1.8rem; }
+  .pa-body .card { padding: 20px 16px; border-radius: 20px; }
+  .pa-child-hero { padding: 24px 20px; }
+  .pa-child-ava, .pa-child-photo { width: 84px; height: 84px; }
+  .pa-child-name { font-size: 1.7rem; }
+}
+@media (max-width: 560px) {
+  .pa-stat-grid { grid-template-columns: 1fr; }
+  .pa-search { width: 100%; }
+  .pa-search-wrap { flex: 1 1 100%; order: 3; }
+}
