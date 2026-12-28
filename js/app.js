@@ -4594,102 +4594,114 @@
     return alertBox("error", message);
   }
 
-  // পাসওয়ার্ড ভুলে গেলে: username/মোবাইল -> ঢাকা নম্বর -> কোড
-  // পাঠানো -> শুধু কোড কনফার্ম -> নতুন PIN -> আবার লগইন পর্দা
+  // পাসওয়ার্ড ভুলে গেলে প্রতিটা ধাপ আলাদা পূর্ণ পেজ:
+  // ১) নম্বর/ইউজারনেম ২) কোডের পেজ (উপরে নম্বর, নিচে আবার পাঠান)
+  // ৩) নতুন পাসওয়ার্ডের পেজ ৪) নাম বসানো লগইন পেজ
   function passwordResetBox(msg, kind) {
-    let resetId = null, verifyToken = null, identifier = "";
-    msg.innerHTML = `<div class="card" style="margin:12px 0;padding:14px">
-      <strong>পাসওয়ার্ড বদলানো</strong>
-      <div id="pr-msg"></div>
-      <label>ব্যবহারকারীর নাম অথবা মোবাইল নম্বর</label>
-      <input id="pr-id" autocomplete="username">
-      <div class="btn-row"><button class="btn" id="pr-lookup" type="button">খুঁজুন</button></div>
-      <div id="pr-step2" hidden>
-        <p class="muted" id="pr-masked"></p>
-        <div class="btn-row"><button class="btn" id="pr-send" type="button">এই নম্বরে কোড পাঠান</button></div>
-      </div>
-      <div id="pr-step3" hidden>
-        <label>SMS-এ পাওয়া ৬ সংখ্যার কোড</label>
-        <input id="pr-code" inputmode="numeric" autocomplete="one-time-code">
-        <div class="btn-row"><button class="btn" id="pr-verify" type="button">কোড কনফার্ম করুন</button></div>
-      </div>
-      <div id="pr-step4" hidden>
-        <label>নতুন PIN (কমপক্ষে ৪ সংখ্যা)</label>
-        <input id="pr-pin" type="password" inputmode="numeric" autocomplete="new-password">
-        <div class="btn-row"><button class="btn" id="pr-confirm" type="button">PIN বদলে দিন</button></div>
-      </div></div>`;
-    const prMsg = document.getElementById("pr-msg");
-    const busy = (btn, text, fn) => async () => {
+    let resetId = null, verifyToken = null, identifier = "", masked = "";
+    const page = (title, inner) => {
+      shell(`<section class="card" style="max-width:440px;margin:0 auto">
+        <h2>${title}</h2><div id="pr-msg"></div>${inner}
+        <p class="muted" style="margin-top:14px"><a href="#" id="pr-back">← লগইনে ফিরে যান</a></p>
+        </section>`, publicNav(""));
+      document.querySelector("main").classList.add("login-main");
+      document.getElementById("pr-back").onclick = (ev) => {
+        ev.preventDefault(); loginPage(kind, "", identifier);
+      };
+      return document.getElementById("pr-msg");
+    };
+    const busy = (btn, text, prMsg, fn) => async () => {
       btn.disabled = true; const old = btn.textContent; btn.textContent = text;
       try { await fn(); } catch (e) { prMsg.innerHTML = loginErrorBox(e.message); }
       finally { btn.disabled = false; btn.textContent = old; }
     };
-    const lookupBtn = document.getElementById("pr-lookup");
-    lookupBtn.onclick = busy(lookupBtn, "খোঁজা হচ্ছে…", async () => {
-      const ident = document.getElementById("pr-id").value.trim();
-      identifier = ident;
-      // মোবাইল নম্বর হলে অভিভাবক, নইলে অ্যাডমিন ধরে খোঁজা;
-      // না পেলে অন্য ধরনেও একবার খোঁজা হবে
-      const mobileLike = /^\+?8801[0-9]{9}$/.test(ident.replace(/[\s-]/g, ""))
-        || /^01[0-9]{9}$/.test(ident.replace(/[\s-]/g, ""));
-      let r;
-      try {
-        r = await API.rpc("password_reset_lookup", {
-          p_slug: API.slug, p_kind: mobileLike ? "guardian" : "admin",
-          p_identifier: ident,
-        });
-      } catch (e1) {
-        r = await API.rpc("password_reset_lookup", {
-          p_slug: API.slug, p_kind: mobileLike ? "admin" : "guardian",
-          p_identifier: ident,
-        });
-      }
-      resetId = r.reset_id;
-      document.getElementById("pr-masked").textContent =
-        "কোড যাবে এই নম্বরে: " + r.masked_mobile;
-      document.getElementById("pr-step2").hidden = false;
-      prMsg.innerHTML = "";
-    });
-    const sendBtn = document.getElementById("pr-send");
-    sendBtn.onclick = busy(sendBtn, "পাঠানো হচ্ছে…", async () => {
-      await API.rpc("password_reset_send", { p_reset_id: resetId });
-      verifyToken = null;
-      document.getElementById("pr-step4").hidden = true;
-      document.getElementById("pr-step3").hidden = false;
+    // পেজ ১: নম্বর বা ইউজারনেম
+    const pageId = () => {
+      const prMsg = page("পাসওয়ার্ড ভুলে গেছেন?", `
+        <label>ব্যবহারকারীর নাম অথবা মোবাইল নম্বর</label>
+        <input id="pr-id" autocomplete="username" value="${esc(identifier)}">
+        <div class="btn-row"><button class="btn" id="pr-lookup" type="button" style="flex:1">কোড পাঠান</button></div>`);
+      const btn = document.getElementById("pr-lookup");
+      document.getElementById("pr-id").focus();
+      btn.onclick = busy(btn, "পাঠানো হচ্ছে…", prMsg, async () => {
+        const ident = document.getElementById("pr-id").value.trim();
+        if (!ident) throw new Error("ব্যবহারকারীর নাম অথবা মোবাইল নম্বর দিন।");
+        identifier = ident;
+        const mobileLike = /^\+?8801[0-9]{9}$/.test(ident.replace(/[\s-]/g, ""))
+          || /^01[0-9]{9}$/.test(ident.replace(/[\s-]/g, ""));
+        let r;
+        try {
+          r = await API.rpc("password_reset_lookup", {
+            p_slug: API.slug, p_kind: mobileLike ? "guardian" : "admin",
+            p_identifier: ident,
+          });
+        } catch (e1) {
+          r = await API.rpc("password_reset_lookup", {
+            p_slug: API.slug, p_kind: mobileLike ? "admin" : "guardian",
+            p_identifier: ident,
+          });
+        }
+        resetId = r.reset_id; masked = r.masked_mobile || "";
+        await API.rpc("password_reset_send", { p_reset_id: resetId });
+        pageCode();
+      });
+    };
+    // পেজ ২: কোডের পেজ, উপরে নম্বর, নিচে আবার কোড পাঠান
+    const pageCode = () => {
+      const prMsg = page("কোড দিন", `
+        <p class="muted">কোড পাঠানো হয়েছে এই নম্বরে: <strong>${esc(masked)}</strong></p>
+        <label>SMS-এ পাওয়া ৬ সংখ্যার কোড</label>
+        <input id="pr-code" inputmode="numeric" autocomplete="one-time-code">
+        <div class="btn-row"><button class="btn" id="pr-verify" type="button" style="flex:1">কোড জমা দিন</button></div>
+        <p class="muted" style="margin-top:14px">কোড আসেনি?
+          <a href="#" id="pr-resend">আবার কোড পাঠান</a></p>`);
+      prMsg.innerHTML = alertBox("ok",
+        "SMS পেতে একটু সময় লাগতে পারে, কোডের মেয়াদ ১০ মিনিট।");
       document.getElementById("pr-code").focus();
-      prMsg.innerHTML = alertBox("ok",
-        "কোড পাঠানো হয়েছে। SMS পেতে একটু সময় লাগতে পারে, মেয়াদ ১০ মিনিট।");
-    });
-    // আগে শুধু কোড কনফার্ম; ঠিক হলেই নতুন PIN-এর ঘর আসবে
-    const verifyBtn = document.getElementById("pr-verify");
-    verifyBtn.onclick = busy(verifyBtn, "মেলানো হচ্ছে…", async () => {
-      const r = await API.rpc("password_reset_verify_code", {
-        p_reset_id: resetId,
-        p_code: document.getElementById("pr-code").value.trim(),
+      const btn = document.getElementById("pr-verify");
+      btn.onclick = busy(btn, "মেলানো হচ্ছে…", prMsg, async () => {
+        const r = await API.rpc("password_reset_verify_code", {
+          p_reset_id: resetId,
+          p_code: document.getElementById("pr-code").value.trim(),
+        });
+        if (!r || r.ok !== true)
+          throw new Error((r && r.error) || "কোড মেলেনি। আবার চেষ্টা করুন।");
+        verifyToken = r.verify_token;
+        pageNewPin();
       });
-      if (!r || r.ok !== true)
-        throw new Error((r && r.error) || "কোড মেলেনি। আবার চেষ্টা করুন।");
-      verifyToken = r.verify_token;
-      document.getElementById("pr-step3").hidden = true;
-      document.getElementById("pr-step4").hidden = false;
+      document.getElementById("pr-resend").onclick = async (ev) => {
+        ev.preventDefault();
+        try {
+          await API.rpc("password_reset_send", { p_reset_id: resetId });
+          verifyToken = null;
+          prMsg.innerHTML = alertBox("ok", "আবার কোড পাঠানো হয়েছে। মেয়াদ ১০ মিনিট।");
+        } catch (e) { prMsg.innerHTML = loginErrorBox(e.message); }
+      };
+    };
+    // পেজ ৩: নতুন পাসওয়ার্ড
+    const pageNewPin = () => {
+      const prMsg = page("নতুন পাসওয়ার্ড দিন", `
+        <p class="muted">কোড ঠিক আছে। এবার নতুন পাসওয়ার্ড দিন।</p>
+        <label>নতুন PIN (কমপক্ষে ৪ সংখ্যা)</label>
+        <input id="pr-pin" type="password" inputmode="numeric" autocomplete="new-password">
+        <div class="btn-row"><button class="btn" id="pr-confirm" type="button" style="flex:1">পাসওয়ার্ড বদলে দিন</button></div>`);
       document.getElementById("pr-pin").focus();
-      prMsg.innerHTML = alertBox("ok",
-        "কোড ঠিক আছে। এবার নতুন PIN দিন।");
-    });
-    const confirmBtn = document.getElementById("pr-confirm");
-    confirmBtn.onclick = busy(confirmBtn, "বদলানো হচ্ছে…", async () => {
-      const r = await API.rpc("password_reset_set_pin", {
-        p_reset_id: resetId, p_verify_token: verifyToken,
-        p_new_pin: document.getElementById("pr-pin").value,
+      const btn = document.getElementById("pr-confirm");
+      btn.onclick = busy(btn, "বদলানো হচ্ছে…", prMsg, async () => {
+        const r = await API.rpc("password_reset_set_pin", {
+          p_reset_id: resetId, p_verify_token: verifyToken,
+          p_new_pin: document.getElementById("pr-pin").value,
+        });
+        if (!r || r.ok !== true)
+          throw new Error((r && r.error) || "PIN বদল হয়নি। আবার চেষ্টা করুন।");
+        // পেজ ৪: লগইন, উপরে ইউজারনেম/নম্বর বসানো, নিচে পাসওয়ার্ড
+        loginPage(kind,
+          "PIN বদলে গেছে। এবার নতুন PIN দিয়ে লগইন করুন।", identifier);
+        const pinInput = document.querySelector('#login-form [name="pin"]');
+        if (pinInput) pinInput.focus();
       });
-      if (!r || r.ok !== true)
-        throw new Error((r && r.error) || "PIN বদল হয়নি। আবার চেষ্টা করুন।");
-      // বদল শেষে আবার লগইনের পর্দা, নাম বসানো, নতুন PIN দিয়ে ঢুকবে
-      loginPage(kind,
-        "PIN বদলে গেছে। এবার নতুন PIN দিয়ে লগইন করুন।", identifier);
-      const pinInput = document.querySelector('#login-form [name="pin"]');
-      if (pinInput) pinInput.focus();
-    });
+    };
+    pageId();
   }
 
   async function logout(kind) {
