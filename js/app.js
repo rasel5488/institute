@@ -5979,10 +5979,6 @@
         <div><label>জন্ম তারিখ</label><input name="date_of_birth" type="date" value="${esc(st.date_of_birth || "")}"></div>
         <div><label>রক্তের গ্রুপ</label><select name="blood_group"><option value="">—</option>
           ${["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"].map((b) => `<option ${b === st.blood_group ? "selected" : ""}>${b}</option>`).join("")}</select></div>
-        <div><label>ছেলে / মেয়ে (হাজিরা কলে বলা হবে)</label><select name="gender">
-          <option value="" ${!st.gender ? "selected" : ""}>— বেছে নিন —</option>
-          <option value="male" ${st.gender === "male" ? "selected" : ""}>ছেলে</option>
-          <option value="female" ${st.gender === "female" ? "selected" : ""}>মেয়ে</option></select></div>
         <div><label>অভিভাবকের নাম</label><input name="guardian_name" value="${esc(st.guardian_name || "")}"></div>
         <div><label>অভিভাবকের মোবাইল *</label><input name="guardian_mobile" required inputmode="tel" value="${esc(st.guardian_mobile || "")}"></div>
         <div><label>অভিভাবকের পিন ${isNew ? "*" : "(বদলাতে চাইলে লিখুন)"}</label>
@@ -6063,7 +6059,6 @@
           father_name: fd.get("father_name"), mother_name: fd.get("mother_name"),
           class_id: fd.get("class_id") || null, roll_no: fd.get("roll_no"),
           date_of_birth: fd.get("date_of_birth") || null, blood_group: fd.get("blood_group"),
-          gender: fd.get("gender") || "",
           guardian_name: fd.get("guardian_name"), guardian_mobile: fd.get("guardian_mobile"),
           guardian_pin: fd.get("guardian_pin") || "", address: fd.get("address"),
           admission_fee: fd.get("admission_fee") || 0,
@@ -7861,7 +7856,7 @@
         </form></section>
         <section class="card"><h2>হাজিরা কল</h2>
         <p class="muted">শিক্ষক হাজিরা জমা দিলে অভিভাবকের অ্যাপে কল বাজবে।
-          রিসিভ করলে শুনবেন ছেলে/মেয়ে আজ উপস্থিত হয়েছে, হয়নি, নাকি ছুটিতে আছে।</p>
+          রিসিভ করলে শুনবেন আপনার সন্তান আজ উপস্থিত হয়েছে, নাকি হয়নি।</p>
         <div id="hajira-msg"></div>
         <label style="display:flex;gap:8px;align-items:center">
           <input type="checkbox" id="hajira-enabled" style="width:auto">
