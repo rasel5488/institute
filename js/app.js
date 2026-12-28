@@ -4517,12 +4517,12 @@
     finishOneBoxLogin(r);
   }
 
-  function loginPage(kind) {
+  function loginPage(kind, notice, prefillId) {
     shell(`<section class="card" style="max-width:440px;margin:0 auto">
-      <h2>লগইন</h2><div id="login-msg"></div>
+      <h2>লগইন</h2><div id="login-msg">${notice ? alertBox("ok", notice) : ""}</div>
       <form id="login-form">
         <label>ব্যবহারকারীর নাম অথবা মোবাইল নম্বর</label>
-        <input name="id" required autocomplete="username"
+        <input name="id" required autocomplete="username" value="${esc(prefillId || "")}"
                placeholder="অভিভাবক হলে মোবাইল নম্বরটাই username">
         <p class="muted" style="margin:4px 0 0">অ্যাডমিন, শিক্ষক, হিসাবরক্ষক,
           অভিভাবক — সবাই এই এক ঘরেই লগইন করবেন।</p>
@@ -4579,7 +4579,7 @@
     const forgot = document.getElementById("forgot-pin");
     if (forgot) forgot.onclick = (ev) => {
       ev.preventDefault();
-      passwordResetBox(msg);
+      passwordResetBox(msg, kind);
     };
   }
 
@@ -4594,9 +4594,10 @@
     return alertBox("error", message);
   }
 
-  // পাসওয়ার্ড ভুলে গেলে: username/মোবাইল -> ঢাকা নম্বর -> কোড -> নতুন PIN
-  function passwordResetBox(msg) {
-    let resetId = null;
+  // পাসওয়ার্ড ভুলে গেলে: username/মোবাইল -> ঢাকা নম্বর -> কোড
+  // পাঠানো -> শুধু কোড কনফার্ম -> নতুন PIN -> আবার লগইন পর্দা
+  function passwordResetBox(msg, kind) {
+    let resetId = null, verifyToken = null, identifier = "";
     msg.innerHTML = `<div class="card" style="margin:12px 0;padding:14px">
       <strong>পাসওয়ার্ড বদলানো</strong>
       <div id="pr-msg"></div>
@@ -4610,6 +4611,9 @@
       <div id="pr-step3" hidden>
         <label>SMS-এ পাওয়া ৬ সংখ্যার কোড</label>
         <input id="pr-code" inputmode="numeric" autocomplete="one-time-code">
+        <div class="btn-row"><button class="btn" id="pr-verify" type="button">কোড কনফার্ম করুন</button></div>
+      </div>
+      <div id="pr-step4" hidden>
         <label>নতুন PIN (কমপক্ষে ৪ সংখ্যা)</label>
         <input id="pr-pin" type="password" inputmode="numeric" autocomplete="new-password">
         <div class="btn-row"><button class="btn" id="pr-confirm" type="button">PIN বদলে দিন</button></div>
@@ -4623,6 +4627,7 @@
     const lookupBtn = document.getElementById("pr-lookup");
     lookupBtn.onclick = busy(lookupBtn, "খোঁজা হচ্ছে…", async () => {
       const ident = document.getElementById("pr-id").value.trim();
+      identifier = ident;
       // মোবাইল নম্বর হলে অভিভাবক, নইলে অ্যাডমিন ধরে খোঁজা;
       // না পেলে অন্য ধরনেও একবার খোঁজা হবে
       const mobileLike = /^\+?8801[0-9]{9}$/.test(ident.replace(/[\s-]/g, ""))
@@ -4648,19 +4653,42 @@
     const sendBtn = document.getElementById("pr-send");
     sendBtn.onclick = busy(sendBtn, "পাঠানো হচ্ছে…", async () => {
       await API.rpc("password_reset_send", { p_reset_id: resetId });
+      verifyToken = null;
+      document.getElementById("pr-step4").hidden = true;
       document.getElementById("pr-step3").hidden = false;
+      document.getElementById("pr-code").focus();
       prMsg.innerHTML = alertBox("ok",
         "কোড পাঠানো হয়েছে। SMS পেতে একটু সময় লাগতে পারে, মেয়াদ ১০ মিনিট।");
     });
-    const confirmBtn = document.getElementById("pr-confirm");
-    confirmBtn.onclick = busy(confirmBtn, "বদলানো হচ্ছে…", async () => {
-      await API.rpc("password_reset_confirm", {
+    // আগে শুধু কোড কনফার্ম; ঠিক হলেই নতুন PIN-এর ঘর আসবে
+    const verifyBtn = document.getElementById("pr-verify");
+    verifyBtn.onclick = busy(verifyBtn, "মেলানো হচ্ছে…", async () => {
+      const r = await API.rpc("password_reset_verify_code", {
         p_reset_id: resetId,
         p_code: document.getElementById("pr-code").value.trim(),
+      });
+      if (!r || r.ok !== true)
+        throw new Error((r && r.error) || "কোড মেলেনি। আবার চেষ্টা করুন।");
+      verifyToken = r.verify_token;
+      document.getElementById("pr-step3").hidden = true;
+      document.getElementById("pr-step4").hidden = false;
+      document.getElementById("pr-pin").focus();
+      prMsg.innerHTML = alertBox("ok",
+        "কোড ঠিক আছে। এবার নতুন PIN দিন।");
+    });
+    const confirmBtn = document.getElementById("pr-confirm");
+    confirmBtn.onclick = busy(confirmBtn, "বদলানো হচ্ছে…", async () => {
+      const r = await API.rpc("password_reset_set_pin", {
+        p_reset_id: resetId, p_verify_token: verifyToken,
         p_new_pin: document.getElementById("pr-pin").value,
       });
-      msg.innerHTML = alertBox("ok",
-        "PIN বদলে গেছে। এবার নতুন PIN দিয়ে লগইন করুন।");
+      if (!r || r.ok !== true)
+        throw new Error((r && r.error) || "PIN বদল হয়নি। আবার চেষ্টা করুন।");
+      // বদল শেষে আবার লগইনের পর্দা, নাম বসানো, নতুন PIN দিয়ে ঢুকবে
+      loginPage(kind,
+        "PIN বদলে গেছে। এবার নতুন PIN দিয়ে লগইন করুন।", identifier);
+      const pinInput = document.querySelector('#login-form [name="pin"]');
+      if (pinInput) pinInput.focus();
     });
   }
 
