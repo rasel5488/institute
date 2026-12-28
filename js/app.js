@@ -5724,6 +5724,9 @@
             </div>`).join("")}
           </div>` : `<p class="muted">এখনো কোনো ক্লাস/জামাত আপনার দায়িত্বে দেওয়া হয়নি।
             মুহতামিমকে বলুন শিক্ষক তালিকা থেকে আপনার ক্লাস বসিয়ে দিতে।</p>`}
+          ${(d.my_subjects || []).length ? `<h3 style="margin:16px 0 6px">আমার বিষয় (রুটিন থেকে)</h3>
+          <p class="muted">${d.my_subjects.map((x) =>
+            `${esc(x.class_name)} — ${esc(x.subject)}`).join(" · ")}</p>` : ""}
           <div class="stat-grid" style="margin-top:14px">
             <div class="stat"><strong>${bnNum(d.exams_unpublished)}</strong>
               <span>ফলাফল প্রকাশ বাকি পরীক্ষা</span></div>
@@ -7480,10 +7483,12 @@
             document.getElementById("mode-subject").className = mode === "subject" ? "on present" : "";
             document.getElementById("mode-student").className = mode === "student" ? "on present" : "";
             if (mode === "subject") {
-              area.innerHTML = `<label>বিষয়</label>
-                <select id="marks-subject">${subs.map((s) =>
+              const mySubs = subs.filter((s) => s.can_enter !== false);
+              area.innerHTML = mySubs.length ? `<label>বিষয়</label>
+                <select id="marks-subject">${mySubs.map((s) =>
                   `<option value="${s.id}">${esc(s.subject)} (পূর্ণমান: ${bnNum(s.full_marks)})</option>`).join("")}</select>
-                <div id="marks-rows" style="margin-top:10px"></div>`;
+                <div id="marks-rows" style="margin-top:10px"></div>`
+                : `<p class="muted">রুটিনে এই জামাতের কোনো বিষয়ের দায়িত্ব আপনাকে দেওয়া হয়নি।</p>`;
               const rows = () => {
                 const sid = document.getElementById("marks-subject").value;
                 const sub = subs.find((x) => x.id === sid);
@@ -7495,8 +7500,8 @@
                       style="width:120px" placeholder="নম্বর" data-mark-student="${s.id}" data-mark-subject="${sid}"
                       value="${s.marks[sid] ?? ""}"></div>`).join("");
               };
-              document.getElementById("marks-subject").onchange = rows;
-              rows();
+              const msEl = document.getElementById("marks-subject");
+              if (msEl) { msEl.onchange = rows; rows(); }
             } else {
               area.innerHTML = `<label>ছাত্র</label>
                 <select id="marks-student">${studs.map((s) =>
@@ -7509,7 +7514,8 @@
                     <span class="name-font">${esc(sub.subject)}</span>
                     <span class="muted"> · পূর্ণমান: ${bnNum(sub.full_marks)}</span></div>
                     <input type="number" min="0" max="${sub.full_marks}" step="any" inputmode="decimal"
-                      style="width:120px" placeholder="নম্বর" data-mark-student="${st.id}" data-mark-subject="${sub.id}"
+                      style="width:120px" placeholder="${sub.can_enter === false ? "অন্য শিক্ষকের বিষয়" : "নম্বর"}" data-mark-student="${st.id}" data-mark-subject="${sub.id}"
+                      ${sub.can_enter === false ? "disabled" : ""}
                       value="${st.marks[sub.id] ?? ""}"></div>`).join("");
               };
               document.getElementById("marks-student").onchange = rows;
@@ -7522,7 +7528,7 @@
           document.getElementById("marks-save").onclick = async (ev) => {
             const btn = ev.target; btn.disabled = true; btn.textContent = "সংরক্ষণ হচ্ছে…"; dmsg.innerHTML = "";
             try {
-              const p_marks = [...area.querySelectorAll("[data-mark-student]")].map((inp) => ({
+              const p_marks = [...area.querySelectorAll("[data-mark-student]:not(:disabled)")].map((inp) => ({
                 student_id: inp.dataset.markStudent,
                 exam_subject_id: inp.dataset.markSubject,
                 obtained: inp.value === "" ? null : inp.value }));
@@ -7591,7 +7597,8 @@
               <div><label>ক্লাসের ক্রম (খালি রাখলে শেষে বসবে)</label>
                 <input name="period_no" type="number" min="1" step="1" inputmode="numeric" placeholder="যেমন: 1"></div>
               <div><label>বিষয়</label><input name="subject" required placeholder="যেমন: কুরআন"></div>
-              <div><label>শিক্ষকের নাম</label><input name="teacher_name" placeholder="যেমন: হাফেজ সাহেব"></div>
+              <div><label>শিক্ষক (রুটিন থেকে বিষয়ের দায়িত্ব)</label><select name="teacher_id" id="rt-teacher">
+                <option value="">— শিক্ষক বেছে নিন (ঐচ্ছিক) —</option></select></div>
               <div><label>সময়</label><input name="time_text" placeholder="যেমন: সকাল ৮টা – ৯টা"></div>
             </div>
             <div class="btn-row"><button class="btn" type="submit" id="rt-submit">যোগ করুন</button>
@@ -7610,14 +7617,22 @@
             p_token: store.admin.token,
             p_class_id: document.getElementById("rt-class").value });
           entries = r.entries;
+          const tsel = document.getElementById("rt-teacher");
+          if (tsel && r.teachers) {
+            const cur = tsel.value;
+            tsel.innerHTML = `<option value="">— শিক্ষক বেছে নিন (ঐচ্ছিক) —</option>` +
+              r.teachers.map((t) => `<option value="${t.id}">${esc(t.name)}${t.has_login ? "" : " (লগইন নেই)"}</option>`).join("");
+            tsel.value = cur;
+          }
           el.innerHTML = entries.length ? routineTableHtml(entries, canWrite)
             : `<p class="muted">এই জামাতের রুটিন এখনো বানানো হয়নি।</p>`;
           el.querySelectorAll("[data-edit-rt]").forEach((b) => b.onclick = () => {
             const e = entries.find((x) => x.id === b.dataset.editRt);
             const form = document.getElementById("rt-form");
-            form.id.value = e.id; form.day_of_week.value = e.day_of_week;
-            form.period_no.value = e.period_no; form.subject.value = e.subject;
-            form.teacher_name.value = e.teacher_name || ""; form.time_text.value = e.time_text || "";
+            const fe = form.elements;
+            fe.namedItem("id").value = e.id; fe.namedItem("day_of_week").value = e.day_of_week;
+            fe.namedItem("period_no").value = e.period_no; fe.namedItem("subject").value = e.subject;
+            const rtSel = document.getElementById("rt-teacher"); if (rtSel) rtSel.value = e.teacher_id || ""; form.elements.namedItem("time_text").value = e.time_text || "";
             document.getElementById("rt-form-title").textContent = "রুটিনের ক্লাস সম্পাদনা";
             document.getElementById("rt-submit").textContent = "হালনাগাদ করুন";
             document.getElementById("rt-cancel").style.display = "";
@@ -7638,7 +7653,7 @@
       const form = document.getElementById("rt-form");
       if (form) {
         const resetForm = () => {
-          form.reset(); form.id.value = "";
+          form.reset(); form.elements.namedItem("id").value = "";
           document.getElementById("rt-form-title").textContent = "রুটিনে ক্লাস যোগ করুন";
           document.getElementById("rt-submit").textContent = "যোগ করুন";
           document.getElementById("rt-cancel").style.display = "none";
@@ -7654,7 +7669,7 @@
               id: fd.get("id") || null,
               class_id: document.getElementById("rt-class").value,
               day_of_week: fd.get("day_of_week"), period_no: fd.get("period_no") || null,
-              subject: fd.get("subject"), teacher_name: fd.get("teacher_name"),
+              subject: fd.get("subject"), teacher_id: fd.get("teacher_id") || null,
               time_text: fd.get("time_text") } });
             msg.innerHTML = alertBox("ok", "রুটিন সংরক্ষণ হয়েছে।");
             resetForm(); load();
