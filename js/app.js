@@ -16,6 +16,87 @@
   };
 
   function settings() { return (site && site.settings) || { name: "জামিয়া নূরুল হুদা মাদ্রাসা" }; }
+
+  // ---------- প্যানেলের নতুন ডেস্কটপ চেহারা (স্ক্রিনশটের ধাঁচ) ----------
+  const PA_ICON = { home: "হো", students: "শি", applications: "ভ", classes: "জা",
+    settings: "সে", sajan: "ও", assistant: "স", duty: "দা", attendance: "হা",
+    fees: "ফি", "event-fees": "ই", donors: "দা", accounts: "আ", exams: "প",
+    routine: "রু", leave: "ছু", diary: "ডা", files: "ফা", notices: "নো",
+    gallery: "ছ", library: "লা", teachers: "শি", bkash: "বি", sms: "এ",
+    reports: "রি", backup: "ব্যা", subscription: "সা" };
+  function paDateText() {
+    try {
+      return new Date().toLocaleDateString("bn-BD",
+        { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+    } catch (_) { return bnDate(new Date()); }
+  }
+  function paBrand(pill, sub) {
+    return `<div class="pa-brand">
+      <span class="pa-logo" aria-hidden="true"><i></i></span>
+      <span class="pa-brand-txt"><strong>পাঠাঙ্গন</strong><small>PathAngon</small></span>
+    </div>
+    <span class="pa-pill">${esc(pill)}</span>
+    <div class="pa-side-sub">${esc(sub)}</div>`;
+  }
+  function paTopbar(avatarLetter, actionHtml) {
+    return `<header class="pa-topbar">
+      <div class="pa-greet"><h1>আসসালামু আলাইকুম</h1>
+        <p>${esc(settings().name || "")} <span aria-hidden="true">•</span> ${esc(paDateText())}</p></div>
+      <div class="pa-top-actions">
+        <div class="pa-search-wrap">
+          <label class="pa-search"><span aria-hidden="true">⌕</span>
+            <input id="pa-search" type="search" placeholder="খুঁজুন..." autocomplete="off"
+              aria-label="প্যানেলের কাজ খুঁজুন"></label>
+          <div class="pa-search-results" id="pa-search-results" hidden></div>
+        </div>
+        <span class="pa-avatar" aria-hidden="true">${esc(avatarLetter || "প")}</span>
+        ${actionHtml || ""}
+      </div>
+    </header>`;
+  }
+  // খোঁজা: প্যানেলের কাজের তালিকা থেকে মিলিয়ে সরাসরি সেই পেজে নেয়
+  function bindPanelSearch(items) {
+    const input = document.getElementById("pa-search");
+    const box = document.getElementById("pa-search-results");
+    if (!input || !box) return;
+    const render = () => {
+      const q = input.value.trim();
+      if (!q) { box.hidden = true; box.innerHTML = ""; return; }
+      const hits = items.filter((x) => x.t.includes(q)).slice(0, 8);
+      box.innerHTML = hits.length
+        ? hits.map((x) => x.k === "add-student"
+          ? `<button type="button" data-pa-add-student="1">${esc(x.t)}</button>`
+          : `<a href="${esc(x.href)}">${esc(x.t)}</a>`).join("")
+        : `<span class="pa-search-none">কিছু পাওয়া যায়নি</span>`;
+      box.hidden = false;
+      const add = box.querySelector("[data-pa-add-student]");
+      if (add) add.onclick = () => {
+        try { sessionStorage.setItem("pa-add-student", "1"); } catch (_) {}
+        if ((location.hash || "") === "#/admin/students") pageAdminStudents();
+        else location.hash = "#/admin/students";
+      };
+    };
+    input.addEventListener("input", render);
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        const first = box.querySelector("a,button");
+        if (first) { e.preventDefault(); first.click(); }
+      }
+      if (e.key === "Escape") { box.hidden = true; }
+    });
+    document.addEventListener("click", (e) => {
+      if (!box.contains(e.target) && e.target !== input) box.hidden = true;
+    });
+  }
+  function paStat(icon, color, value, label, sub) {
+    return `<div class="pa-stat"><div class="pa-stat-top">
+      <span class="pa-stat-ic ${color}">${esc(icon)}</span>
+      <strong>${value}</strong></div>
+      <div class="pa-stat-label">${esc(label)}</div>
+      ${sub ? `<div class="pa-stat-sub">${sub}</div>` : ""}</div>`;
+  }
+
+
   function moduleOn(key) { return !site || !site.modules || site.modules[key] !== false; }
 
   // ওয়েবসাইটের টেমপ্লেট (হোমপেজের সাজ) — সুপার অ্যাডমিন প্রতিটি মাদ্রাসার জন্য
@@ -266,7 +347,7 @@
     document.body.classList.toggle("tpl-school-5", !bare && siteTemplate() === "school-5");
     if (bare) {
       // অ্যাডমিন/অভিভাবক/সুপার প্যানেল: পাবলিক হেডার, টিকার, মেনু, ফুটার নেই
-      app.innerHTML = `<main class="inner-main panel-main">${mainHtml}</main>`;
+      app.innerHTML = `<main class="inner-main panel-main${mainHtml.includes("pa-panel") ? " panel-wide" : ""}">${mainHtml}</main>`;
       window.scrollTo(0, 0);
       return;
     }
@@ -4714,25 +4795,87 @@
     location.hash = "#/";
   }
 
+
+  function guardianShell(body) {
+    const items = [
+      ["home", "হো", "হোম", "g-top"],
+      ["child", "স", "সন্তানের তথ্য", "g-children"],
+      ...(moduleOn("attendance") ? [["attendance", "হা", "হাজিরা", "g-att-"]] : []),
+      ["diary", "ডা", "ডায়েরি", "g-diary-"],
+      ...(moduleOn("exams") ? [["results", "ফ", "ফলাফল", "g-results-"]] : []),
+      ...(moduleOn("fees") ? [["fees", "ফি", "ফি ও বকেয়া", "g-fees-"]] : []),
+      ...(moduleOn("routine") ? [["routine", "রু", "রুটিন", "g-routine-"]] : []),
+      ...(moduleOn("notices") ? [["notices", "নো", "নোটিশ", "g-notices"]] : []),
+      ...(moduleOn("leave") ? [["leave", "ছু", "ছুটির আবেদন", "g-leave-"]] : []),
+      ["pin", "পি", "পিন বদলান", "g-pin"],
+    ];
+    shell(`<div class="pa-panel pa-guardian" id="g-top">
+      <aside class="pa-sidebar">
+        ${paBrand("অভিভাবক প্যানেল", "অভিভাবকের নিজের প্যানেল")}
+        <nav class="pa-nav" aria-label="অভিভাবক মেনু">
+          ${items.map(([k, ic, t, target], i) =>
+            `<a href="#/guardian" data-g-scroll="${target}" class="${i === 0 ? "active" : ""}">
+               <span class="pa-nav-ic" aria-hidden="true">${ic}</span>${t}</a>`).join("")}
+          <a href="#" id="g-logout"><span class="pa-nav-ic" aria-hidden="true">ল</span>লগআউট</a>
+        </nav>
+        <div class="pa-side-card">
+          <strong>সহকারী</strong>
+          <span>${esc(settings().name || "")} · কিছু জানতে চাইলে ওয়েবসাইটের সহকারীকে জিজ্ঞেস করুন</span>
+        </div>
+      </aside>
+      <div class="pa-main">
+        ${paTopbar("অ", "")}
+        <div class="pa-body">${body}</div>
+      </div>
+    </div>`, null, true);
+    bindPanelSearch(items.map(([k, ic, t, target]) =>
+      ({ k, t, href: "#/guardian", target })));
+    // খোঁজার ফলাফলেও একই স্ক্রল কাজ করবে
+    const results = document.getElementById("pa-search-results");
+    if (results) results.addEventListener("click", (e) => {
+      const link = e.target.closest("a");
+      if (!link) return;
+      const item = items.find((x) => x[2] === link.textContent.trim());
+      if (item) { e.preventDefault(); scrollGuardianTo(item[3]); }
+    });
+    document.querySelectorAll("[data-g-scroll]").forEach((a) => {
+      a.onclick = (e) => {
+        e.preventDefault();
+        document.querySelectorAll("[data-g-scroll]").forEach((x) =>
+          x.classList.toggle("active", x === a));
+        scrollGuardianTo(a.dataset.gScroll);
+      };
+    });
+    const lo = document.getElementById("g-logout");
+    if (lo) lo.onclick = (e) => { e.preventDefault(); logout("guardian"); };
+  }
+  function scrollGuardianTo(prefix) {
+    const el = document.getElementById(prefix)
+      || document.querySelector(`[id^="${prefix}"]`);
+    if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+    else window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
   // ---------- অভিভাবক পোর্টাল (সন্তান + হাজিরা + ফি) ----------
   async function pageGuardian() {
     if (!store.guardian) { location.hash = "#/guardian-login"; return; }
-    shell(`<div class="spinner">লোড হচ্ছে…</div>`, null, true);
+    guardianShell(`<div class="spinner">লোড হচ্ছে…</div>`);
     try {
       const children = await API.rpc("guardian_children", { p_token: store.guardian.token });
-      shell(`
-        <section class="card"><h2>আমার সন্তান</h2>
+      guardianShell(`
+        <section class="card pa-child-card" id="g-children"><h2>আমার সন্তান</h2>
         ${children.length ? children.map((c) => `
-          <div style="display:flex;gap:14px;align-items:center;padding:10px 0;border-bottom:1px dashed var(--line)">
-            ${c.photo_data ? `<img class="avatar" src="${esc(c.photo_data)}" alt="">` : `<div class="avatar"></div>`}
-            <div><div class="name-font" style="font-size:1.15rem">${esc(c.name)}</div>
-            <div class="muted">জামাত: ${esc(c.class_name || "—")}${c.roll_no ? " · রোল: " + esc(c.roll_no) : ""} · আইডি: ${esc(c.student_code)}</div></div>
+          <div class="pa-child-hero">
+            ${c.photo_data ? `<img class="pa-child-photo" src="${esc(c.photo_data)}" alt="">`
+              : `<span class="pa-child-ava" aria-hidden="true">${esc(String(c.name || "").trim().charAt(0))}</span>`}
+            <div><div class="pa-child-name name-font">${esc(c.name)}</div>
+            <div class="pa-child-meta">${esc(c.class_name || "জামাত বসানো হয়নি")}${c.roll_no ? " · রোল " + esc(c.roll_no) : ""} · ${esc(settings().name || "")}</div>
+            <div class="pa-child-meta">আইডি: ${esc(c.student_code)}</div></div>
           </div>
           <div id="g-child-${c.id}"></div>`).join("")
           : `<p class="muted">কোনো ছাত্র পাওয়া যায়নি। মাদ্রাসায় যোগাযোগ করুন।</p>`}
-        <div class="btn-row"><button class="btn plain" id="g-logout">লগআউট</button></div>
         </section>
-        <section class="card"><h2>পিন বদলান</h2>
+        <section class="card" id="g-pin"><h2>পিন বদলান</h2>
           <div id="g-pin-msg"></div>
           <form id="g-pin-form"><div class="grid2">
             <div><label>আগের পিন</label>
@@ -4742,8 +4885,7 @@
           </div>
           <div class="btn-row"><button class="btn" type="submit">পিন বদলে দিন</button></div>
           </form></section>
-        <div id="g-extra"></div>`, null, true);
-      document.getElementById("g-logout").onclick = () => logout("guardian");
+        <div id="g-extra"></div>`);
       document.getElementById("g-pin-form").onsubmit = async (ev) => {
         ev.preventDefault();
         const fd = new FormData(ev.target);
@@ -4765,8 +4907,8 @@
       guardianExtraSections();
     } catch (e) {
       store.guardian = null;
-      shell(`<section class="card">${alertBox("error", e.message)}
-        <div class="btn-row"><a class="btn" href="#/guardian-login">আবার লগইন করুন</a></div></section>`, null, true);
+      guardianShell(`<section class="card">${alertBox("error", e.message)}
+        <div class="btn-row"><a class="btn" href="#/guardian-login">আবার লগইন করুন</a></div></section>`);
     }
   }
 
@@ -4796,6 +4938,8 @@
       html += `<div class="sub-box"><h3>ক্লাস রুটিন</h3>
         <div id="g-routine-${c.id}"><button class="btn plain small" type="button" data-g-load="g-routine">রুটিন দেখুন</button></div></div>`;
     }
+    html += `<div class="sub-box"><h3>ডায়েরি ও হোমওয়ার্ক</h3>
+      <div id="g-diary-${c.id}"><button class="btn plain small" type="button" data-g-load="g-diary">ডায়েরি দেখুন</button></div></div>`;
     if (moduleOn("bkash")) {
       const bk = settings().bkash_number;
       html += `<div class="sub-box"><h3>বিকাশে ফি দিন</h3>
@@ -4838,22 +4982,21 @@
           p_token: store.guardian.token, p_student_id: c.id });
         const at = d.attendance, fe = d.fees, ex = d.latest_exam;
         const td = d.today;
-        el.innerHTML = `${td ? `<p style="margin:12px 0 0"><span class="badge ${td.status === "present" ? "" : td.status === "absent" ? "off" : "warn"}">${esc(td.label)}</span></p>` : ""}
-        <div class="stat-grid" style="margin:12px 0">
-          ${at ? `<div class="stat"><strong>${bnNum(at.present)} দিন</strong>
-            <span>এই মাসে উপস্থিত</span></div>
-          <div class="stat"><strong>${bnNum(at.absent)} দিন</strong>
-            <span>এই মাসে অনুপস্থিত${Number(at.leave) ? " · ছুটি " + bnNum(at.leave) + " দিন" : ""}</span></div>` : ""}
+        const attTotal = at ? Number(at.present) + Number(at.absent) + Number(at.leave) : 0;
+        const attPct = attTotal ? Math.round(Number(at.present) * 100 / attTotal) : 0;
+        el.innerHTML = `${td ? `<p style="margin:14px 0 0"><span class="badge pa-today-badge ${td.status === "present" ? "" : td.status === "absent" ? "off" : "warn"}">${esc(td.label)}</span></p>` : ""}
+        <div class="pa-stat-grid pa-guardian-stats">
+          ${at ? paStat("হা", "c-green", bnNum(attPct) + "%", "মাসের উপস্থিতি", "এই মাসে")
+            + paStat("দি", "c-orange", bnNum(at.present) + " দিন", "উপস্থিত", "এই মাসে")
+            + paStat("অ", "c-red", bnNum(at.absent) + " দিন", "অনুপস্থিত",
+              Number(at.leave) ? "ছুটি " + bnNum(at.leave) + " দিন" : "এই মাসে") : ""}
           ${fe ? (Number(fe.balance) > 0
-            ? `<div class="stat"><strong>${taka(fe.balance)}</strong>
-               <span>ফি বকেয়া আছে</span></div>`
-            : `<div class="stat"><strong>বকেয়া নেই</strong>
-               <span>ফি সব পরিশোধ</span></div>`) : ""}
+            ? paStat("ফি", "c-purple", taka(fe.balance), "বকেয়া ফি", "ফি বকেয়া আছে")
+            : paStat("ফি", "c-purple", "বকেয়া নেই", "ফি", "সব পরিশোধ")) : ""}
           ${moduleOn("exams") ? (ex
-            ? `<div class="stat"><strong>${bnNum(ex.obtained)} / ${bnNum(ex.full_total)}</strong>
-               <span>সর্বশেষ ফল: ${esc(ex.name)}</span></div>`
-            : `<div class="stat"><strong>এখনো নেই</strong>
-               <span>পরীক্ষার ফলাফল দেওয়া হয়নি</span></div>`) : ""}
+            ? paStat("ফ", "c-blue", bnNum(ex.obtained) + " / " + bnNum(ex.full_total),
+              "সর্বশেষ ফল", esc(ex.name))
+            : paStat("ফ", "c-blue", "এখনো নেই", "পরীক্ষার ফলাফল", "দেওয়া হয়নি")) : ""}
         </div>`;
       } catch (e) { el.innerHTML = ""; }
     })();
@@ -4965,6 +5108,24 @@
       } catch (e) { el.innerHTML = alertBox("error", e.message); }
     }
     };
+    const loadDiary = async () => {
+      const el = document.getElementById("g-diary-" + c.id);
+      if (!el) return;
+      el.innerHTML = `<div class="spinner">লোড হচ্ছে…</div>`;
+      try {
+        const list = await API.rpc("guardian_diary",
+          { p_token: store.guardian.token, p_student_id: c.id });
+        el.innerHTML = list.length ? list.map((d) => `
+          <div style="padding:8px 0;border-bottom:1px dashed var(--line)">
+            <span class="badge ${d.is_personal ? "warn" : ""}">${d.is_personal ? "আপনার সন্তানের জন্য" : esc(d.class_name || "সবার জন্য")}</span>
+            <span class="name-font">${esc(d.subject || "ডায়েরি")}</span>
+            <span class="muted">· ${bnDate(d.diary_date)}${d.teacher_name ? " · " + esc(d.teacher_name) : ""}</span>
+            ${d.homework ? `<div style="margin-top:4px"><strong>বাড়ির কাজ:</strong> ${esc(d.homework)}</div>` : ""}
+            ${d.note ? `<div class="muted" style="margin-top:2px">${esc(d.note)}</div>` : ""}
+          </div>`).join("")
+          : `<p class="muted">এখনো কোনো ডায়েরি দেওয়া হয়নি।</p>`;
+      } catch (e) { el.innerHTML = alertBox("error", e.message); }
+    };
     box.querySelectorAll("[data-g-load]").forEach((b) => b.onclick = () => {
       const k = b.dataset.gLoad;
       b.disabled = true; b.textContent = "লোড হচ্ছে…";
@@ -4972,6 +5133,7 @@
       else if (k === "g-fees") loadFees();
       else if (k === "g-results") loadResults();
       else if (k === "g-routine") loadRoutine();
+      else if (k === "g-diary") loadDiary();
     });
     if (moduleOn("bkash")) {
       const el = document.getElementById("g-bk-" + c.id);
@@ -5167,9 +5329,10 @@
     donors: ["donors"],
     accounts: ["accounts"], bkash: ["bkash"], exams: ["exams"],
     routine: ["routine"], leave: ["leave"], library: ["library"],
-    gallery: ["gallery"], files: ["files"], notices: ["notices"] };
+    gallery: ["gallery"], files: ["files"], notices: ["notices"],
+    diary: ["diary"] };
   function teacherMenuKeys() {
-    const keys = ["home", "attendance", "exams", "routine", "leave", "notices"];
+    const keys = ["home", "attendance", "diary", "exams", "routine", "leave", "notices"];
     const a = store.admin;
     (Array.isArray(a && a.duties) ? a.duties : []).forEach((d) => {
       (DUTY_MENU_KEYS[d] || []).forEach((k) => {
@@ -5189,7 +5352,8 @@
     ["event-fees", "ইভেন্ট ফি", true, "fees"],
     ["donors", "দাতা ও যাকাত", true], ["accounts", "আয়-ব্যয়", true],
     ["exams", "পরীক্ষা ও ফলাফল", true], ["routine", "রুটিন", true],
-    ["leave", "ছুটির আবেদন", true], ["files", "ফাইল / পিডিএফ", true],
+    ["leave", "ছুটির আবেদন", true], ["diary", "ডায়েরি ও হোমওয়ার্ক", true],
+    ["files", "ফাইল / পিডিএফ", true],
     ["notices", "নোটিশ", true], ["gallery", "ছবি গ্যালারি", true],
     ["library", "লাইব্রেরি", true], ["teachers", "শিক্ষক ও বেতন", true],
     ["bkash", "বিকাশ পেমেন্ট", true], ["sms", "SMS", true],
@@ -5337,25 +5501,12 @@
 
   function adminShell(active, body) {
     const a = store.admin;
-    // উপরের নেভিগেশন: হোম, শিক্ষার্থী, + (যোগ করুন), মূল কাজগুলো।
-    // পাশের মেনু আগের মতোই থাকবে — এটা তার উপরে বাড়তি।
     const isTeacher = a.role === "teacher";
-    const topLinks = isTeacher ? [
-      ["home", "হোম"],
-      ...(hasDuty("students") ? [["students", "শিক্ষার্থী"]] : []),
-      ...(moduleOn("attendance") ? [["attendance", "হাজিরা"]] : []),
-      ...(moduleOn("fees") && hasDuty("fees") ? [["fees", "ফি ও রসিদ"]] : []),
-      ...(moduleOn("exams") ? [["exams", "পরীক্ষা ও নম্বর"]] : []),
-      ...(moduleOn("leave") ? [["leave", "ছুটির আবেদন"]] : []),
-      ...(moduleOn("notices") ? [["notices", "নোটিশ"]] : []),
-    ] : [
-      ["home", "হোম"], ["students", "শিক্ষার্থী"],
-      ...(moduleOn("attendance") ? [["attendance", "হাজিরা"]] : []),
-      ...(moduleOn("fees") && ["muhtamim", "accountant"].includes(a.role)
-        ? [["fees", "ফি ও রসিদ"]] : []),
-      ...(moduleOn("exams") ? [["exams", "পরীক্ষা"]] : []),
-      ...(moduleOn("notices") ? [["notices", "নোটিশ"]] : []),
-    ];
+    const roleName = { muhtamim: "মুহতামিম", accountant: "হিসাবরক্ষক", teacher: "শিক্ষক" }[a.role] || a.role;
+    const menu = ADMIN_MENU.filter(([k, t, ready, mod]) => moduleOn(mod || k) &&
+      (!isTeacher || teacherMenuKeys().includes(k)) &&
+      ((k !== "subscription" && k !== "sajan" && k !== "assistant"
+        && k !== "duty") || isInstitutionAdmin()));
     const plusLinks = [
       ["add-student", "নতুন ছাত্র"],
       ["applications", "ভর্তি আবেদন"],
@@ -5371,34 +5522,47 @@
         ? [["event-fees", "ইভেন্ট ফি"]] : []),
       ...(moduleOn("routine") ? [["routine", "রুটিন"]] : []),
     ];
-    shell(`<nav class="admin-topnav" aria-label="অ্যাডমিন মেনু">
-        ${topLinks.map(([k, t]) =>
-          `<a href="#/admin/${k}" class="${k === active ? "active" : ""}">${t}</a>`).join("")}
-        ${isTeacher ? "" : `<span class="admin-plus-wrap">
-          <button type="button" class="admin-plus" id="a-plus"
-            aria-label="যোগ করুন" aria-expanded="false">+</button>
+    const action = isTeacher
+      ? `<a class="pa-action" href="#/admin/diary">ডায়েরি দিন</a>`
+      : `<span class="admin-plus-wrap">
+          <button type="button" class="pa-action" id="a-plus"
+            aria-haspopup="true" aria-expanded="false">+ নতুন কাজ</button>
           <span class="admin-plus-menu" id="a-plus-menu" hidden>
             ${plusLinks.map(([k, t]) => k === "add-student"
               ? `<button type="button" id="a-plus-student">${t}</button>`
               : `<a href="#/admin/${k}">${t}</a>`).join("")}
           </span>
-        </span>`}
-      </nav>
-      <div class="admin-wrap">
-      <aside class="side-nav">
-        <div style="padding:8px 12px"><strong class="name-font">${esc(a.display_name || a.role)}</strong>
-        <div class="muted" style="font-size:.85rem">${{ muhtamim: "মুহতামিম", accountant: "হিসাবরক্ষক", teacher: "শিক্ষক" }[a.role] || a.role}</div></div>
-        ${ADMIN_MENU.filter(([k, t, ready, mod]) => moduleOn(mod || k) &&
-          (!isTeacher || teacherMenuKeys().includes(k)) &&
-          ((k !== "subscription" && k !== "sajan" && k !== "assistant"
-            && k !== "duty") || isInstitutionAdmin())).map(([k, t, ready]) => ready
-          ? `<a href="#/admin/${k}" class="${k === active ? "active" : ""}">${t}</a>`
-          : `<span class="soon">${t}<span class="soon-tag">পরের ধাপে</span></span>`).join("")}
-        <a href="#" id="a-logout">লগআউট</a>
+        </span>`;
+    shell(`<div class="pa-panel ${isTeacher ? "pa-teacher" : "pa-admin"}">
+      <aside class="pa-sidebar">
+        ${paBrand(isTeacher ? "শিক্ষক প্যানেল" : "অ্যাডমিন প্যানেল",
+          isTeacher ? "শিক্ষকের নিজের প্যানেল" : roleName + "র প্যানেল")}
+        <nav class="pa-nav" aria-label="${isTeacher ? "শিক্ষক" : "অ্যাডমিন"} মেনু">
+          ${menu.map(([k, t, ready]) => ready
+            ? `<a href="#/admin/${k}" class="${k === active ? "active" : ""}">
+                 <span class="pa-nav-ic" aria-hidden="true">${esc(PA_ICON[k] || t.charAt(0))}</span>${t}</a>`
+            : `<span class="soon"><span class="pa-nav-ic" aria-hidden="true">${esc(PA_ICON[k] || t.charAt(0))}</span>${t}<span class="soon-tag">পরের ধাপে</span></span>`).join("")}
+          <a href="#" id="a-logout"><span class="pa-nav-ic" aria-hidden="true">ল</span>লগআউট</a>
+        </nav>
+        <div class="pa-side-card">
+          <strong class="name-font">${esc(a.display_name || roleName)}</strong>
+          <span>${esc(roleName)} · ${esc(settings().name || "")}</span>
+          ${isInstitutionAdmin()
+            ? `<a href="#/admin/assistant">সহকারী শেখান</a>` : ""}
+        </div>
       </aside>
-      <div>${active !== "subscription" && isInstitutionAdmin()
-        ? `<div id="sub-banner-slot"></div>` : ""}${body}</div></div>`, null, true);
+      <div class="pa-main">
+        ${paTopbar(String(a.display_name || roleName).trim().charAt(0), action)}
+        ${active !== "subscription" && isInstitutionAdmin()
+          ? `<div id="sub-banner-slot"></div>` : ""}
+        <div class="pa-body">${body}</div>
+      </div>
+    </div>`, null, true);
     document.getElementById("a-logout").onclick = (e) => { e.preventDefault(); logout("admin"); };
+    bindPanelSearch([
+      ...menu.filter((x) => x[2]).map(([k, t]) => ({ k, t, href: "#/admin/" + k })),
+      ...(isTeacher ? [] : plusLinks.map(([k, t]) => ({ k, t, href: "#/admin/" + k }))),
+    ]);
     const plusBtn = document.getElementById("a-plus");
     const plusMenu = document.getElementById("a-plus-menu");
     if (plusBtn && plusMenu) {
@@ -5776,10 +5940,23 @@
     try {
       const d = await API.rpc("teacher_home", { p_token: store.admin.token });
       const cls = d.classes || [];
+      const presentToday = cls.reduce((n, c) => n + Number(c.present_today || 0), 0);
+      const studentsToday = cls.reduce((n, c) => n + Number(c.students || 0), 0);
+      const absentToday = cls.reduce((n, c) => n + Number(c.absent_today || 0), 0);
       adminShell("home", `
-        <section class="card"><h2>শিক্ষক প্যানেল</h2>
-          <p class="muted">আসসালামু আলাইকুম, ${esc(d.display_name || "")}।
-          আজ ${bnDate(d.today)}।</p>
+        <h2 class="pa-page-title">আজকের ক্লাস ও কাজ</h2>
+        <p class="pa-page-sub">আসসালামু আলাইকুম, ${esc(d.display_name || "")}। আজ ${bnDate(d.today)}।</p>
+        <div class="pa-stat-grid">
+          ${paStat("জা", "c-green", cls.length ? esc(cls.map((c) => c.name).join(", ")) : "—",
+            "আমার জামাত", cls.length ? bnNum(studentsToday) + " জন শিক্ষার্থী" : "এখনো জামাত দেওয়া হয়নি")}
+          ${paStat("হা", "c-orange", bnNum(presentToday) + "/" + bnNum(studentsToday),
+            "আজ উপস্থিত", "অনুপস্থিত " + bnNum(absentToday) + " জন")}
+          ${paStat("বি", "c-blue", bnNum((d.my_subjects || []).length) + "টি",
+            "আমার বিষয়", esc((d.my_subjects || []).map((x) => x.subject).join(", ") || "রুটিন থেকে আসবে"))}
+          ${paStat("প", "c-purple", bnNum(d.exams_unpublished),
+            "ফলাফল প্রকাশ বাকি", "ছুটির আবেদন অপেক্ষমাণ " + bnNum(d.leave_pending) + "টি")}
+        </div>
+        <section class="card"><h2>আমার জামাত</h2>
           ${cls.length ? `<div class="stat-grid">
             ${cls.map((c) => `<div class="stat">
               <strong>${esc(c.name)}${c.section ? " (" + esc(c.section) + ")" : ""}</strong>
@@ -5792,25 +5969,22 @@
           ${(d.my_subjects || []).length ? `<h3 style="margin:16px 0 6px">আমার বিষয় (রুটিন থেকে)</h3>
           <p class="muted">${d.my_subjects.map((x) =>
             `${esc(x.class_name)} — ${esc(x.subject)}`).join(" · ")}</p>` : ""}
-          <div class="stat-grid" style="margin-top:14px">
-            <div class="stat"><strong>${bnNum(d.exams_unpublished)}</strong>
-              <span>ফলাফল প্রকাশ বাকি পরীক্ষা</span></div>
-            <div class="stat"><strong>${bnNum(d.leave_pending)}</strong>
-              <span>ছুটির আবেদন অপেক্ষমাণ</span></div>
-          </div>
-          <div class="admin-quick" style="margin-top:14px">
-            ${moduleOn("attendance") ? `<a href="#/admin/attendance">হাজিরা নিন</a>` : ""}
-            ${moduleOn("exams") ? `<a href="#/admin/exams">পরীক্ষার নম্বর দিন</a>` : ""}
-            ${moduleOn("leave") ? `<a href="#/admin/leave">ছুটির আবেদন</a>` : ""}
-            ${moduleOn("routine") ? `<a href="#/admin/routine">রুটিন</a>` : ""}
-            ${moduleOn("notices") ? `<a href="#/admin/notices">নোটিশ দেখুন</a>` : ""}
-            ${hasDuty("students") ? `<a href="#/admin/students">শিক্ষার্থী</a>` : ""}
-            ${moduleOn("fees") && hasDuty("fees") ? `<a href="#/admin/fees">ফি ও রসিদ</a>` : ""}
-            ${moduleOn("donors") && hasDuty("donors") ? `<a href="#/admin/donors">দাতা ও যাকাত</a>` : ""}
-            ${moduleOn("accounts") && hasDuty("accounts") ? `<a href="#/admin/accounts">আয়-ব্যয়</a>` : ""}
-            ${moduleOn("library") && hasDuty("library") ? `<a href="#/admin/library">লাইব্রেরি</a>` : ""}
-            ${moduleOn("gallery") && hasDuty("gallery") ? `<a href="#/admin/gallery">ছবি গ্যালারি</a>` : ""}
-            ${moduleOn("files") && hasDuty("files") ? `<a href="#/admin/files">ফাইল / পিডিএফ</a>` : ""}
+        </section>
+        <section class="card"><h2>দ্রুত কাজ</h2>
+          <div class="admin-quick">
+            ${moduleOn("attendance") ? `<a href="#/admin/attendance"><span class="pa-qic c-green">হা</span>হাজিরা নিন</a>` : ""}
+            <a href="#/admin/diary"><span class="pa-qic c-blue">ডা</span>ডায়েরি ও হোমওয়ার্ক</a>
+            ${moduleOn("exams") ? `<a href="#/admin/exams"><span class="pa-qic c-purple">প</span>পরীক্ষার নম্বর দিন</a>` : ""}
+            ${moduleOn("leave") ? `<a href="#/admin/leave"><span class="pa-qic c-orange">ছু</span>ছুটির আবেদন</a>` : ""}
+            ${moduleOn("routine") ? `<a href="#/admin/routine"><span class="pa-qic c-teal">রু</span>রুটিন</a>` : ""}
+            ${moduleOn("notices") ? `<a href="#/admin/notices"><span class="pa-qic c-red">নো</span>নোটিশ দেখুন</a>` : ""}
+            ${hasDuty("students") ? `<a href="#/admin/students"><span class="pa-qic c-green">শি</span>শিক্ষার্থী</a>` : ""}
+            ${moduleOn("fees") && hasDuty("fees") ? `<a href="#/admin/fees"><span class="pa-qic c-purple">ফি</span>ফি ও রসিদ</a>` : ""}
+            ${moduleOn("donors") && hasDuty("donors") ? `<a href="#/admin/donors"><span class="pa-qic c-teal">দা</span>দাতা ও যাকাত</a>` : ""}
+            ${moduleOn("accounts") && hasDuty("accounts") ? `<a href="#/admin/accounts"><span class="pa-qic c-blue">আ</span>আয়-ব্যয়</a>` : ""}
+            ${moduleOn("library") && hasDuty("library") ? `<a href="#/admin/library"><span class="pa-qic c-orange">লা</span>লাইব্রেরি</a>` : ""}
+            ${moduleOn("gallery") && hasDuty("gallery") ? `<a href="#/admin/gallery"><span class="pa-qic c-red">ছ</span>ছবি গ্যালারি</a>` : ""}
+            ${moduleOn("files") && hasDuty("files") ? `<a href="#/admin/files"><span class="pa-qic c-teal">ফা</span>ফাইল / পিডিএফ</a>` : ""}
           </div>
         </section>
         <section class="card"><h2>পাসওয়ার্ড বদলান</h2>
@@ -5854,32 +6028,56 @@
         && moduleOn(mod || k)
         && ((k !== "subscription" && k !== "sajan" && k !== "assistant"
           && k !== "duty") || isInstitutionAdmin()));
+      const attPct = Number(d.total_students)
+        ? Math.round(Number(d.today_present) * 100 / Number(d.total_students)) : 0;
+      const feePct = f && Number(f.month_expected)
+        ? Math.min(100, Math.round(Number(f.month_collected) * 100 / Number(f.month_expected))) : 0;
       adminShell("home", `
-        <section class="card"><h2>হোম</h2>
-          <div class="stat-grid">
-            <div class="stat"><strong>${bnNum(d.total_students)}</strong><span>মোট শিক্ষার্থী</span></div>
-            <div class="stat"><strong>${bnNum(d.today_present)}</strong><span>আজ উপস্থিত</span></div>
-            <div class="stat"><strong>${bnNum(d.today_absent)}</strong><span>আজ অনুপস্থিত</span></div>
-            <div class="stat"><strong>${bnNum(d.today_not_marked)}</strong><span>আজ হাজিরা বাকি</span></div>
-            <div class="stat"><strong>${bnNum(d.total_teachers)}</strong><span>শিক্ষক</span></div>
-            ${d.pending_applications == null ? "" :
-              `<div class="stat"><strong>${bnNum(d.pending_applications)}</strong><span>ভর্তি আবেদন অপেক্ষমাণ</span></div>`}
-          </div>
-          ${f ? `<h3 style="margin:18px 0 8px">ফি আদায়</h3>
-          <div class="stat-grid">
-            <div class="stat"><strong>${taka(f.total_due)}</strong><span>মোট নির্ধারিত</span></div>
-            <div class="stat"><strong>${taka(f.today_collected)}</strong><span>আজ আদায়</span></div>
-            <div class="stat"><strong>${taka(f.month_collected)}</strong><span>এই মাসে আদায়</span></div>
-            <div class="stat"><strong>${taka(f.month_expected)}</strong><span>মাসের মাসিক ফি মোট</span></div>
-            <div class="stat"><strong>${taka(f.month_remaining)}</strong><span>এই মাসে বাকি</span></div>
-            <div class="stat"><strong>${taka(f.balance)}</strong><span>মোট বকেয়া</span></div>
-          </div>` : ""}
-        </section>
-        <section class="card"><h2>সব কাজ</h2>
-          <div class="admin-quick">
-            ${quick.map(([k, t]) => `<a href="#/admin/${k}">${t}</a>`).join("")}
-          </div>
-        </section>`);
+        <h2 class="pa-page-title">প্রতিষ্ঠানের আজকের চিত্র</h2>
+        <div class="pa-stat-grid">
+          ${paStat("শি", "c-green", bnNum(d.total_students), "মোট শিক্ষার্থী",
+            "শিক্ষক " + bnNum(d.total_teachers) + " জন")}
+          ${paStat("হা", "c-orange", bnNum(d.today_present), "আজ উপস্থিত",
+            bnNum(attPct) + "% হাজিরা")}
+          ${paStat("শি", "c-blue", bnNum(d.total_teachers), "শিক্ষক",
+            "অনুপস্থিত শিক্ষার্থী " + bnNum(d.today_absent) + " জন")}
+          ${f ? paStat("ফি", "c-purple", taka(f.month_collected), "মাসের আদায়",
+            "বকেয়া " + taka(f.balance)) : paStat("হা", "c-purple",
+            bnNum(d.today_not_marked), "আজ হাজিরা বাকি", "")}
+        </div>
+        <div class="pa-home-cols">
+          <section class="card"><h2>আজকের হাজিরা ও আদায়</h2>
+            <div class="pa-bar-row"><div class="pa-bar-head">
+              <span>আজকের উপস্থিতি</span><strong class="c-green-t">${bnNum(attPct)}%</strong></div>
+              <div class="pa-bar"><i class="c-green" style="width:${attPct}%"></i></div>
+              <p class="muted">উপস্থিত ${bnNum(d.today_present)} · অনুপস্থিত ${bnNum(d.today_absent)} · হাজিরা বাকি ${bnNum(d.today_not_marked)}</p></div>
+            ${f ? `<div class="pa-bar-row"><div class="pa-bar-head">
+              <span>এই মাসের ফি আদায়</span><strong class="c-orange-t">${bnNum(feePct)}%</strong></div>
+              <div class="pa-bar"><i class="c-orange" style="width:${feePct}%"></i></div>
+              <p class="muted">আদায় ${taka(f.month_collected)} · মাসের মাসিক ফি মোট ${taka(f.month_expected)} · বাকি ${taka(f.month_remaining)}</p></div>` : ""}
+            <div class="stat-grid" style="margin-top:14px">
+              <div class="stat"><strong>${bnNum(d.today_absent)}</strong><span>আজ অনুপস্থিত</span></div>
+              <div class="stat"><strong>${bnNum(d.today_not_marked)}</strong><span>আজ হাজিরা বাকি</span></div>
+              ${d.pending_applications == null ? "" :
+                `<div class="stat"><strong>${bnNum(d.pending_applications)}</strong><span>ভর্তি আবেদন অপেক্ষমাণ</span></div>`}
+            </div>
+            ${f ? `<h3 style="margin:18px 0 8px">ফি আদায়</h3>
+            <div class="stat-grid">
+              <div class="stat"><strong>${taka(f.total_due)}</strong><span>মোট নির্ধারিত</span></div>
+              <div class="stat"><strong>${taka(f.today_collected)}</strong><span>আজ আদায়</span></div>
+              <div class="stat"><strong>${taka(f.month_collected)}</strong><span>এই মাসে আদায়</span></div>
+              <div class="stat"><strong>${taka(f.month_expected)}</strong><span>মাসের মাসিক ফি মোট</span></div>
+              <div class="stat"><strong>${taka(f.month_remaining)}</strong><span>এই মাসে বাকি</span></div>
+              <div class="stat"><strong>${taka(f.balance)}</strong><span>মোট বকেয়া</span></div>
+            </div>` : ""}
+          </section>
+          <section class="card"><h2>দ্রুত কাজ</h2>
+            <div class="admin-quick pa-quick">
+              ${quick.map(([k, t], i) => `<a href="#/admin/${k}">
+                <span class="pa-qic ${["c-green","c-orange","c-blue","c-red","c-purple","c-teal"][i % 6]}">${esc(PA_ICON[k] || t.charAt(0))}</span>${t}</a>`).join("")}
+            </div>
+          </section>
+        </div>`);
     } catch (e) { adminError(e); }
   }
 
@@ -9619,6 +9817,141 @@
     } catch (e) { adminError(e); }
   }
 
+
+  // ---------- অ্যাডমিন/শিক্ষক: ডায়েরি ও হোমওয়ার্ক (step37) ----------
+  async function pageAdminDiary() {
+    if (!adminGuard()) return;
+    const canWrite = ["muhtamim", "teacher"].includes(store.admin.role)
+      || hasDuty("diary");
+    if (!canWrite) { location.hash = "#/admin/students"; return; }
+    adminShell("diary", `<div class="spinner">লোড হচ্ছে…</div>`);
+    try {
+      const d = await API.rpc("admin_diary_list",
+        { p_token: store.admin.token });
+      const classes = d.classes || [], students = d.students || [],
+        entries = d.entries || [];
+      const classLabel = (c) => c.name
+        + (c.section ? " (" + c.section + ")" : "");
+      const canAll = store.admin.role === "muhtamim" || hasDuty("diary");
+      adminShell("diary", `
+        <section class="card"><h2 id="diary-form-title">আজকের ডায়েরি দিন</h2>
+          <div id="diary-msg"></div>
+          <form id="diary-form"><input type="hidden" name="id">
+            <div class="grid2">
+              <div><label>জামাত / ক্লাস</label>
+                <select name="class_id" id="diary-class">
+                  ${canAll ? `<option value="">সবার জন্য</option>` : ""}
+                  ${classes.map((c) => `<option value="${c.id}">${esc(classLabel(c))}</option>`).join("")}
+                </select></div>
+              <div><label>তারিখ</label>
+                <input name="diary_date" type="date" value="${todayStr()}"></div>
+              <div><label>বিষয়</label>
+                <input name="subject" placeholder="যেমন: কুরআন / গণিত"></div>
+              <div><label>শুধু এক ছাত্রের জন্য (চাইলে)</label>
+                <select name="student_id" id="diary-student">
+                  <option value="">— পুরো জামাতের জন্য —</option>
+                </select></div>
+            </div>
+            <label>বাড়ির কাজ</label>
+            <textarea name="homework" rows="3"
+              placeholder="যেমন: সূরা মূলক ১–৫ আয়াত মুখস্থ"></textarea>
+            <label>নোট (চাইলে)</label>
+            <textarea name="note" rows="2"
+              placeholder="যেমন: কাল খাতা আনতে হবে"></textarea>
+            <div class="btn-row"><button class="btn" type="submit"
+              id="diary-submit">ডায়েরি দিন</button>
+            <button class="btn plain" type="button" id="diary-cancel"
+              style="display:none">সম্পাদনা বাতিল</button></div>
+          </form></section>
+        <section class="card"><h2>আগের ডায়েরি (${entries.length})</h2>
+          ${entries.length ? entries.map((e) => `<div class="notice-item">
+            <h3>${esc(e.subject || "ডায়েরি")}
+              <span class="badge ${e.student_id ? "warn" : ""}">${
+                e.student_id ? esc(e.student_name)
+                  : esc(e.class_name
+                      ? e.class_name + (e.class_section
+                          ? " (" + e.class_section + ")" : "")
+                      : "সবার জন্য")}</span></h3>
+            <div class="muted">${bnDate(e.diary_date)}${
+              e.teacher_name ? " · " + esc(e.teacher_name) : ""}</div>
+            ${e.homework ? `<p><strong>বাড়ির কাজ:</strong> ${esc(e.homework)}</p>` : ""}
+            ${e.note ? `<p class="muted">${esc(e.note)}</p>` : ""}
+            ${(e.mine || store.admin.role === "muhtamim") ? `
+            <div class="btn-row" style="margin-top:6px">
+              <button class="btn plain small" data-diary-edit="${e.id}">সম্পাদনা</button>
+              <button class="btn danger small" data-diary-del="${e.id}">মুছুন</button>
+            </div>` : ""}</div>`).join("")
+            : `<p class="muted">এখনো কোনো ডায়েরি দেওয়া হয়নি।</p>`}
+        </section>`);
+      const msg = document.getElementById("diary-msg");
+      const form = document.getElementById("diary-form");
+      const classSel = document.getElementById("diary-class");
+      const studentSel = document.getElementById("diary-student");
+      const fillStudents = (keep) => {
+        const cid = classSel.value;
+        const list = students.filter((st) => !cid || st.class_id === cid);
+        studentSel.innerHTML = `<option value="">— পুরো জামাতের জন্য —</option>`
+          + list.map((st) => `<option value="${st.id}">${esc(st.name)}${
+              st.roll_no ? " (রোল " + esc(st.roll_no) + ")" : ""}</option>`).join("");
+        if (keep) studentSel.value = keep;
+      };
+      classSel.onchange = () => fillStudents("");
+      fillStudents("");
+      const reset = () => {
+        form.reset();
+        form.querySelector("[name=id]").value = "";
+        fld(form, "diary_date").value = todayStr();
+        fillStudents("");
+        document.getElementById("diary-form-title").textContent
+          = "আজকের ডায়েরি দিন";
+        document.getElementById("diary-submit").textContent = "ডায়েরি দিন";
+        document.getElementById("diary-cancel").style.display = "none";
+      };
+      document.getElementById("diary-cancel").onclick = reset;
+      form.onsubmit = async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(form);
+        const btn = document.getElementById("diary-submit");
+        btn.disabled = true; btn.textContent = "সংরক্ষণ হচ্ছে…";
+        try {
+          await API.rpc("admin_diary_save", { p_token: store.admin.token, p: {
+            id: fd.get("id") || null,
+            class_id: fd.get("class_id") || null,
+            student_id: fd.get("student_id") || null,
+            diary_date: fd.get("diary_date") || null,
+            subject: fd.get("subject"), homework: fd.get("homework"),
+            note: fd.get("note") } });
+          msg.innerHTML = alertBox("ok", "ডায়েরি সংরক্ষণ হয়েছে। অভিভাবক অ্যাপে/প্যানেলে দেখতে পাবেন।");
+          pageAdminDiary();
+        } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+        finally { btn.disabled = false; }
+      };
+      document.querySelectorAll("[data-diary-edit]").forEach((btn) => btn.onclick = () => {
+        const e = entries.find((x) => x.id === btn.dataset.diaryEdit);
+        if (!e) return;
+        form.querySelector("[name=id]").value = e.id;
+        classSel.value = e.class_id || "";
+        fillStudents(e.student_id || "");
+        fld(form, "diary_date").value = e.diary_date || todayStr();
+        fld(form, "subject").value = e.subject || "";
+        fld(form, "homework").value = e.homework || "";
+        fld(form, "note").value = e.note || "";
+        document.getElementById("diary-form-title").textContent = "ডায়েরি সম্পাদনা";
+        document.getElementById("diary-submit").textContent = "হালনাগাদ করুন";
+        document.getElementById("diary-cancel").style.display = "";
+        form.scrollIntoView({ behavior: "smooth" });
+      });
+      document.querySelectorAll("[data-diary-del]").forEach((btn) => btn.onclick = async () => {
+        if (!confirm("ডায়েরিটা মুছে ফেলবেন?")) return;
+        try {
+          await API.rpc("admin_diary_delete",
+            { p_token: store.admin.token, p_id: btn.dataset.diaryDel });
+          pageAdminDiary();
+        } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+      });
+    } catch (e) { adminError(e); }
+  }
+
   // ---------- অ্যাডমিন: শিক্ষক ও বেতন ----------
   async function pageAdminTeachers() {
     if (!adminGuard()) return;
@@ -11090,6 +11423,7 @@
     else if (h === "#/admin/gallery") pageAdminGallery();
     else if (h === "#/admin/files") pageAdminFiles();
     else if (h === "#/admin/notices") pageAdminNotices();
+    else if (h === "#/admin/diary") pageAdminDiary();
     else if (h === "#/admin/teachers") pageAdminTeachers();
     else if (h === "#/admin/reports") pageAdminReports();
     else if (h === "#/admin/backup") pageAdminBackup();
