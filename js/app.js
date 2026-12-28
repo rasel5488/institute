@@ -4796,25 +4796,26 @@
   }
 
 
-  function guardianShell(body) {
+  function guardianShell(body, active) {
+    active = active || "home";
     const items = [
-      ["home", "হো", "হোম", "g-top"],
-      ["child", "স", "সন্তানের তথ্য", "g-children"],
-      ...(moduleOn("attendance") ? [["attendance", "হা", "হাজিরা", "g-att-"]] : []),
-      ["diary", "ডা", "ডায়েরি", "g-diary-"],
-      ...(moduleOn("exams") ? [["results", "ফ", "ফলাফল", "g-results-"]] : []),
-      ...(moduleOn("fees") ? [["fees", "ফি", "ফি ও বকেয়া", "g-fees-"]] : []),
-      ...(moduleOn("routine") ? [["routine", "রু", "রুটিন", "g-routine-"]] : []),
-      ...(moduleOn("notices") ? [["notices", "নো", "নোটিশ", "g-notices"]] : []),
-      ...(moduleOn("leave") ? [["leave", "ছু", "ছুটির আবেদন", "g-leave-"]] : []),
-      ["pin", "পি", "পিন বদলান", "g-pin"],
+      ["home", "হো", "হোম"],
+      ["child", "স", "সন্তানের তথ্য"],
+      ...(moduleOn("attendance") ? [["attendance", "হা", "হাজিরা"]] : []),
+      ["diary", "ডা", "ডায়েরি"],
+      ...(moduleOn("exams") ? [["results", "ফ", "ফলাফল"]] : []),
+      ...(moduleOn("fees") ? [["fees", "ফি", "ফি ও বকেয়া"]] : []),
+      ...(moduleOn("routine") ? [["routine", "রু", "রুটিন"]] : []),
+      ...(moduleOn("notices") || moduleOn("files") ? [["notices", "নো", "নোটিশ"]] : []),
+      ...(moduleOn("leave") ? [["leave", "ছু", "ছুটির আবেদন"]] : []),
+      ["pin", "পি", "পিন বদলান"],
     ];
     shell(`<div class="pa-panel pa-guardian" id="g-top">
       <aside class="pa-sidebar">
         ${paBrand("অভিভাবক প্যানেল", "অভিভাবকের নিজের প্যানেল")}
         <nav class="pa-nav" aria-label="অভিভাবক মেনু">
-          ${items.map(([k, ic, t, target], i) =>
-            `<a href="#/guardian" data-g-scroll="${target}" class="${i === 0 ? "active" : ""}">
+          ${items.map(([k, ic, t]) =>
+            `<a href="#/guardian/${k}" class="${k === active ? "active" : ""}">
                <span class="pa-nav-ic" aria-hidden="true">${ic}</span>${t}</a>`).join("")}
           <a href="#" id="g-logout"><span class="pa-nav-ic" aria-hidden="true">ল</span>লগআউট</a>
         </nav>
@@ -4828,42 +4829,26 @@
         <div class="pa-body">${body}</div>
       </div>
     </div>`, null, true);
-    bindPanelSearch(items.map(([k, ic, t, target]) =>
-      ({ k, t, href: "#/guardian", target })));
-    // খোঁজার ফলাফলেও একই স্ক্রল কাজ করবে
-    const results = document.getElementById("pa-search-results");
-    if (results) results.addEventListener("click", (e) => {
-      const link = e.target.closest("a");
-      if (!link) return;
-      const item = items.find((x) => x[2] === link.textContent.trim());
-      if (item) { e.preventDefault(); scrollGuardianTo(item[3]); }
-    });
-    document.querySelectorAll("[data-g-scroll]").forEach((a) => {
-      a.onclick = (e) => {
-        e.preventDefault();
-        document.querySelectorAll("[data-g-scroll]").forEach((x) =>
-          x.classList.toggle("active", x === a));
-        scrollGuardianTo(a.dataset.gScroll);
-      };
-    });
+    window.scrollTo(0, 0);
+    bindPanelSearch(items.map(([k, ic, t]) =>
+      ({ k, t, href: "#/guardian/" + k })));
     const lo = document.getElementById("g-logout");
     if (lo) lo.onclick = (e) => { e.preventDefault(); logout("guardian"); };
   }
-  function scrollGuardianTo(prefix) {
-    const el = document.getElementById(prefix)
-      || document.querySelector(`[id^="${prefix}"]`);
-    if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
-    else window.scrollTo({ top: 0, behavior: "smooth" });
-  }
-
   // ---------- অভিভাবক পোর্টাল (সন্তান + হাজিরা + ফি) ----------
-  async function pageGuardian() {
+  async function pageGuardian(view) {
+    if (!["home","child","attendance","diary","results","fees","routine","notices","leave","pin"].includes(view)) view = "home";
     if (!store.guardian) { location.hash = "#/guardian-login"; return; }
-    guardianShell(`<div class="spinner">লোড হচ্ছে…</div>`);
+    guardianShell(`<div class="spinner">লোড হচ্ছে…</div>`, view);
     try {
       const children = await API.rpc("guardian_children", { p_token: store.guardian.token });
-      guardianShell(`
-        <section class="card pa-child-card" id="g-children"><h2>আমার সন্তান</h2>
+      const viewTitle = { home: "আমার সন্তান", child: "সন্তানের তথ্য",
+        attendance: "হাজিরা", diary: "ডায়েরি ও হোমওয়ার্ক",
+        results: "পরীক্ষার ফলাফল", fees: "ফি ও বকেয়া",
+        routine: "ক্লাস রুটিন", notices: "নোটিশ",
+        leave: "ছুটির আবেদন", pin: "পিন বদলান" }[view] || "আমার সন্তান";
+      guardianShell(((view === "pin" || view === "notices") ? "" : `
+        <section class="card pa-child-card" id="g-children"><h2>${viewTitle}</h2>
         ${children.length ? children.map((c) => `
           <div class="pa-child-hero">
             ${c.photo_data ? `<img class="pa-child-photo" src="${esc(c.photo_data)}" alt="">`
@@ -4874,7 +4859,7 @@
           </div>
           <div id="g-child-${c.id}"></div>`).join("")
           : `<p class="muted">কোনো ছাত্র পাওয়া যায়নি। মাদ্রাসায় যোগাযোগ করুন।</p>`}
-        </section>
+        </section>`) + (view === "pin" ? `
         <section class="card" id="g-pin"><h2>পিন বদলান</h2>
           <div id="g-pin-msg"></div>
           <form id="g-pin-form"><div class="grid2">
@@ -4884,9 +4869,10 @@
               <input name="new_pin" type="password" inputmode="numeric" required autocomplete="new-password"></div>
           </div>
           <div class="btn-row"><button class="btn" type="submit">পিন বদলে দিন</button></div>
-          </form></section>
-        <div id="g-extra"></div>`);
-      document.getElementById("g-pin-form").onsubmit = async (ev) => {
+          </form></section>` : "") + `
+        <div id="g-extra"></div>`, view);
+      const pinForm = document.getElementById("g-pin-form");
+      if (pinForm) pinForm.onsubmit = async (ev) => {
         ev.preventDefault();
         const fd = new FormData(ev.target);
         const btn = ev.target.querySelector("button[type=submit]");
@@ -4903,44 +4889,46 @@
             alertBox("error", e.message);
         } finally { btn.disabled = false; btn.textContent = "পিন বদলে দিন"; }
       };
-      for (const c of children) guardianChildSections(c);
-      guardianExtraSections();
+      if (view !== "pin" && view !== "notices") for (const c of children) guardianChildSections(c, view);
+      if (view === "notices") guardianExtraSections();
     } catch (e) {
       store.guardian = null;
       guardianShell(`<section class="card">${alertBox("error", e.message)}
-        <div class="btn-row"><a class="btn" href="#/guardian-login">আবার লগইন করুন</a></div></section>`);
+        <div class="btn-row"><a class="btn" href="#/guardian-login">আবার লগইন করুন</a></div></section>`, view);
     }
   }
 
-  async function guardianChildSections(c) {
+  async function guardianChildSections(c, view) {
+    view = view || "home";
     const box = document.getElementById("g-child-" + c.id);
     if (!box) return;
-    let html = `<div id="g-summary-${c.id}"><div class="spinner">সারসংক্ষেপ লোড হচ্ছে…</div></div>`;
-    if (moduleOn("attendance")) {
+    let html = (view === "home" || view === "child")
+      ? `<div id="g-summary-${c.id}"><div class="spinner">সারসংক্ষেপ লোড হচ্ছে…</div></div>` : "";
+    if (view === "attendance" && moduleOn("attendance")) {
       html += `<div class="sub-box"><h3>হাজিরা</h3>
         <label>মাস</label><input type="month" id="g-att-month-${c.id}" value="${monthStr()}">
         <div id="g-att-${c.id}"><button class="btn plain small" type="button" data-g-load="g-att">হাজিরা দেখুন</button></div></div>`;
     }
-    if (moduleOn("fees")) {
+    if (view === "fees" && moduleOn("fees")) {
       html += `<div class="sub-box"><h3>ফি ও বকেয়া</h3>
         <div id="g-fees-${c.id}"><button class="btn plain small" type="button" data-g-load="g-fees">ফি ও বকেয়া দেখুন</button></div></div>`;
     }
-    if (moduleOn("fees")) {
+    if (view === "fees" && moduleOn("fees")) {
       html += `<div class="sub-box"><h3>ইভেন্ট ফি</h3>
         <div id="g-event-msg-${c.id}"></div>
         <div id="g-event-${c.id}"><button class="btn plain small" type="button" id="g-event-load-${c.id}">ইভেন্ট ফি দেখুন</button></div></div>`;
     }
-    if (moduleOn("exams")) {
+    if (view === "results" && moduleOn("exams")) {
       html += `<div class="sub-box"><h3>পরীক্ষার ফলাফল</h3>
         <div id="g-results-${c.id}"><button class="btn plain small" type="button" data-g-load="g-results">ফলাফল দেখুন</button></div></div>`;
     }
-    if (moduleOn("routine")) {
+    if (view === "routine" && moduleOn("routine")) {
       html += `<div class="sub-box"><h3>ক্লাস রুটিন</h3>
         <div id="g-routine-${c.id}"><button class="btn plain small" type="button" data-g-load="g-routine">রুটিন দেখুন</button></div></div>`;
     }
-    html += `<div class="sub-box"><h3>ডায়েরি ও হোমওয়ার্ক</h3>
+    if (view === "diary") html += `<div class="sub-box"><h3>ডায়েরি ও হোমওয়ার্ক</h3>
       <div id="g-diary-${c.id}"><button class="btn plain small" type="button" data-g-load="g-diary">ডায়েরি দেখুন</button></div></div>`;
-    if (moduleOn("bkash")) {
+    if (view === "fees" && moduleOn("bkash")) {
       const bk = settings().bkash_number;
       html += `<div class="sub-box"><h3>বিকাশে ফি দিন</h3>
         ${bk ? `<p class="muted" style="margin:0 0 8px"><strong>${esc(bk)}</strong> নম্বরে বিকাশে টাকা পাঠিয়ে
@@ -4959,7 +4947,7 @@
         </form>
         <div id="g-bk-${c.id}" style="margin-top:12px"><button class="btn plain small" type="button" id="g-bk-load-${c.id}">আগের জমা দেখুন</button></div></div>`;
     }
-    if (moduleOn("leave")) {
+    if (view === "leave" && moduleOn("leave")) {
       html += `<div class="sub-box"><h3>ছুটির আবেদন</h3>
         <div id="g-leave-msg-${c.id}"></div>
         <form id="g-leave-form-${c.id}">
@@ -4974,8 +4962,8 @@
         <div id="g-leave-${c.id}" style="margin-top:12px"><button class="btn plain small" type="button" id="g-leave-load-${c.id}">আগের আবেদন দেখুন</button></div></div>`;
     }
     box.innerHTML = html;
-    // সারসংক্ষেপ: এই মাসের হাজিরা, ফি বকেয়া, সর্বশেষ ফল — একবারেই
-    (async () => {
+    // সারসংক্ষেপ: শুধু হোম/সন্তানের তথ্য ভিউতে
+    if (view === "home" || view === "child") (async () => {
       const el = document.getElementById("g-summary-" + c.id);
       try {
         const d = await API.rpc("guardian_summary", {
@@ -5019,14 +5007,14 @@
           : `<p class="muted">এখনো হাজিরা দেওয়া হয়নি।</p>`}`;
       } catch (e) { el.innerHTML = alertBox("error", e.message); }
     };
-    if (moduleOn("attendance")) {
+    if (view === "attendance" && moduleOn("attendance")) {
       document.getElementById("g-att-month-" + c.id).onchange = () => {
         if (box.querySelector("[data-g-load='g-att']")) return;
         loadAtt();
       };
     }
     const loadFees = async () => {
-    if (moduleOn("fees")) {
+    if (view === "fees" && moduleOn("fees")) {
       const el = document.getElementById("g-fees-" + c.id);
       try {
         const r = await API.rpc("guardian_fees", { p_token: store.guardian.token, p_student_id: c.id });
@@ -5059,7 +5047,7 @@
     }
     };
     const loadResults = async () => {
-    if (moduleOn("exams")) {
+    if (view === "results" && moduleOn("exams")) {
       const el = document.getElementById("g-results-" + c.id);
       try {
         const list = await API.rpc("guardian_results",
@@ -5097,7 +5085,7 @@
     }
     };
     const loadRoutine = async () => {
-    if (moduleOn("routine")) {
+    if (view === "routine" && moduleOn("routine")) {
       const el = document.getElementById("g-routine-" + c.id);
       try {
         const r = await API.rpc("guardian_routine",
@@ -5135,7 +5123,7 @@
       else if (k === "g-routine") loadRoutine();
       else if (k === "g-diary") loadDiary();
     });
-    if (moduleOn("bkash")) {
+    if (view === "fees" && moduleOn("bkash")) {
       const el = document.getElementById("g-bk-" + c.id);
       const msg = document.getElementById("g-bk-msg-" + c.id);
       const form = document.getElementById("g-bk-form-" + c.id);
@@ -5184,7 +5172,7 @@
       };
       document.getElementById("g-bk-load-" + c.id).onclick = loadBkash;
     }
-    if (moduleOn("fees")) {
+    if (view === "fees" && moduleOn("fees")) {
       const el = document.getElementById("g-event-" + c.id);
       const msg = document.getElementById("g-event-msg-" + c.id);
       const EV_STATUS = { due: "বাকি আছে", pending: "যাচাই হচ্ছে",
@@ -5237,7 +5225,7 @@
       };
       document.getElementById("g-event-load-" + c.id).onclick = loadEvents;
     }
-    if (moduleOn("leave")) {
+    if (view === "leave" && moduleOn("leave")) {
       const el = document.getElementById("g-leave-" + c.id);
       const msg = document.getElementById("g-leave-msg-" + c.id);
       const loadLeave = async () => {
@@ -5558,6 +5546,7 @@
         <div class="pa-body">${body}</div>
       </div>
     </div>`, null, true);
+    window.scrollTo(0, 0);
     document.getElementById("a-logout").onclick = (e) => { e.preventDefault(); logout("admin"); };
     bindPanelSearch([
       ...menu.filter((x) => x[2]).map(([k, t]) => ({ k, t, href: "#/admin/" + k })),
@@ -11404,7 +11393,8 @@
     else if (h === "#porichalona" || h === "#/admin-login") loginPage("admin");
     else if (h === "#/guardian-login") loginPage("guardian");
     else if (h === "#superadmin" || h === "#/super-login") loginPage("super");
-    else if (h === "#/guardian") pageGuardian();
+    else if (h === "#/guardian" || h === "#/guardian/home") pageGuardian("home");
+    else if (h.startsWith("#/guardian/")) pageGuardian(h.slice("#/guardian/".length));
     else if (h === "#/super") pageSuper();
     else if (h === "#/admin" || h === "#/admin/home") pageAdminHome();
     else if (h === "#/admin/students") pageAdminStudents();
