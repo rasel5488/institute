@@ -7876,8 +7876,7 @@
             <div><label>তারিখ</label><input name="notice_date" type="date" value="${todayStr()}"></div>
           </div>
           <label>বিবরণ</label><textarea name="body" rows="3"></textarea>
-          <label class="switch-line"><input type="checkbox" name="is_public" checked>
-            ওয়েবসাইটে দেখান</label>
+          ${noticeAudienceFields()}
           <div class="btn-row"><button class="btn" type="submit">নোটিশ দিন</button>
           <a class="btn plain" href="#/admin/notices">সব নোটিশ / সম্পাদনা</a></div>
         </form>
@@ -8172,7 +8171,7 @@
         listEl.innerHTML = notices.length ? notices.slice(0, 5).map((n) => `
           <div class="notice-item">
             <h3>${esc(n.title)}</h3>
-            <div class="muted">${bnDate(n.notice_date)} · ${n.is_public ? "ওয়েবসাইটে আছে" : "শুধু অভিভাবকদের জন্য"}</div>
+            <div class="muted">${bnDate(n.notice_date)} · ${esc(noticeAudienceLabel(n))}</div>
             <div class="btn-row" style="margin-top:6px">
               <button class="btn danger small" data-notice-del="${n.id}">মুছুন</button>
             </div>
@@ -8188,6 +8187,8 @@
         });
       };
       renderNotices();
+      const sajanAud = wireNoticeAudience(
+        document.getElementById("sajan-notice-form"), tok);
       document.getElementById("sajan-notice-form").onsubmit = async (ev) => {
         ev.preventDefault();
         const fd = new FormData(ev.target);
@@ -8197,12 +8198,12 @@
           await API.rpc("admin_save_notice", { p_token: tok, p: {
             id: null, title: fd.get("title"), body: fd.get("body"),
             notice_date: fd.get("notice_date") || null,
-            is_public: ev.target.querySelector("[name=is_public]").checked } });
+            ...sajanAud.payload() } });
           notices = await API.rpc("admin_list_notices", { p_token: tok });
           msgEl.innerHTML = alertBox("ok", "নোটিশ সংরক্ষণ হয়েছে।");
           ev.target.reset();
           ev.target.querySelector("[name=notice_date]").value = todayStr();
-          ev.target.querySelector("[name=is_public]").checked = true;
+          sajanAud.reset();
           renderNotices(); await loadSite(needsFullSite(location.hash || "#/"));
         } catch (e) { msgEl.innerHTML = alertBox("error", e.message); }
         finally { btn.disabled = false; btn.textContent = "নোটিশ দিন"; }
@@ -8768,6 +8769,175 @@
     } catch (e) { adminError(e); }
   }
 
+  // ---------- নোটিশ: কারা পাবে (step25) ----------
+  // public সবার জন্য (ওয়েবসাইটসহ), teachers সব শিক্ষক,
+  // teacher নির্দিষ্ট শিক্ষক, guardians সব অভিভাবক,
+  // class নির্দিষ্ট ক্লাস/জামাতের অভিভাবক,
+  // student নির্দিষ্ট ছাত্রের অভিভাবক। ছাঁকা সার্ভারেই হয়।
+  function noticeAudienceOptions() {
+    const cls = isSchool() ? "শ্রেণি" : "জামাত";
+    return [
+      ["public", "সবার জন্য (ওয়েবসাইটসহ)"],
+      ["teachers", "সব শিক্ষক"],
+      ["teacher", "নির্দিষ্ট শিক্ষক"],
+      ["guardians", "সব অভিভাবক"],
+      ["class", `নির্দিষ্ট ${cls}ের অভিভাবক`],
+      ["student", "নির্দিষ্ট ছাত্রের অভিভাবক"],
+    ];
+  }
+  function noticeAudienceLabel(n) {
+    const cls = isSchool() ? "শ্রেণি" : "জামাত";
+    switch (n.audience) {
+      case "teachers": return "সব শিক্ষকের জন্য";
+      case "teacher":
+        return "শিক্ষকের জন্য" + (n.teacher_name ? ": " + n.teacher_name : "");
+      case "guardians": return "সব অভিভাবকের জন্য";
+      case "class":
+        return `${cls}ের অভিভাবকদের জন্য` +
+          (n.class_name ? ": " + n.class_name : "");
+      case "student":
+        return "ছাত্রের অভিভাবকের জন্য" +
+          (n.student_name ? ": " + n.student_name : "");
+      case "public": return "সবার জন্য (ওয়েবসাইটে আছে)";
+      default:
+        return n.is_public ? "সবার জন্য (ওয়েবসাইটে আছে)"
+          : "সব অভিভাবকের জন্য";
+    }
+  }
+  function noticeAudienceFields() {
+    const cls = isSchool() ? "শ্রেণি" : "জামাত";
+    return `<label>কারা পাবে</label>
+      <select name="audience">
+        ${noticeAudienceOptions().map(([v, t]) =>
+          `<option value="${v}">${t}</option>`).join("")}
+      </select>
+      <div data-audience-row="teacher" hidden>
+        <label>কোন শিক্ষক পাবেন</label>
+        <select name="audience_teacher_id">
+          <option value="">বেছে নিন…</option></select>
+      </div>
+      <div data-audience-row="class" hidden>
+        <label>কোন ${cls}ের অভিভাবক পাবেন</label>
+        <select name="audience_class_id">
+          <option value="">বেছে নিন…</option></select>
+      </div>
+      <div data-audience-row="student" hidden>
+        <label>কোন ছাত্রের অভিভাবক পাবেন</label>
+        <select name="audience_student_id">
+          <option value="">বেছে নিন…</option></select>
+      </div>
+      <p class="muted" data-audience-hint></p>`;
+  }
+  // ফর্মের দল-বাছাই চালু করা। লক্ষ্যের তালিকা শুধু দরকার
+  // হলেই আনা হবে (নির্দিষ্ট শিক্ষক/ক্লাস/ছাত্র বাছলে একবার,
+  // তারপর ক্যাশ থেকে — পেজ আবার সাজালেও নতুন fetch নয়)।
+  let noticeTargetsCache = null; // { token, data }
+  function wireNoticeAudience(form, tok) {
+    const sel = form.querySelector("[name=audience]");
+    const hint = form.querySelector("[data-audience-hint]");
+    const hints = {
+      public: "ওয়েবসাইটে সবাই দেখতে পাবেন, শিক্ষক ও অভিভাবক প্যানেলেও থাকবে।",
+      teachers: "শুধু শিক্ষকরা নিজের প্যানেলে দেখবেন। ওয়েবসাইটে বা অভিভাবকের কাছে যাবে না।",
+      teacher: "শুধু ওই শিক্ষক নিজের প্যানেলে দেখবেন।",
+      guardians: "শুধু অভিভাবকরা দেখবেন। শিক্ষকরা দেখবেন না, ওয়েবসাইটেও থাকবে না।",
+      class: "শুধু ওই ক্লাস/জামাতের ছাত্রদের অভিভাবকরা দেখবেন।",
+      student: "শুধু ওই ছাত্রের অভিভাবক দেখবেন।",
+    };
+    let targets = null, loading = null;
+    const pending = { teacher: "", class: "", student: "" };
+    const fill = () => {
+      if (!targets) return;
+      const tSel = form.querySelector("[name=audience_teacher_id]");
+      tSel.innerHTML = `<option value="">বেছে নিন…</option>` +
+        (targets.teachers || []).map((t) =>
+          `<option value="${t.id}">${esc(t.name)}${
+            t.designation ? " — " + esc(t.designation) : ""}${
+            t.has_login ? "" : " (লগইন নেই)"}</option>`).join("");
+      if (pending.teacher) tSel.value = pending.teacher;
+      const cSel = form.querySelector("[name=audience_class_id]");
+      cSel.innerHTML = `<option value="">বেছে নিন…</option>` +
+        (targets.classes || []).map((c) =>
+          `<option value="${c.id}">${esc(c.name)}${
+            c.section ? " (" + esc(c.section) + ")" : ""}</option>`).join("");
+      if (pending.class) cSel.value = pending.class;
+      const sSel = form.querySelector("[name=audience_student_id]");
+      const groups = {};
+      (targets.students || []).forEach((st) => {
+        const g = st.class_name || "ক্লাস/জামাত নেই";
+        (groups[g] = groups[g] || []).push(st);
+      });
+      sSel.innerHTML = `<option value="">বেছে নিন…</option>` +
+        Object.keys(groups).map((g) =>
+          `<optgroup label="${esc(g)}">${groups[g].map((st) =>
+            `<option value="${st.id}">${esc(st.name)}${
+              st.roll_no ? " — রোল " + esc(st.roll_no) : ""}</option>`
+          ).join("")}</optgroup>`).join("");
+      if (pending.student) sSel.value = pending.student;
+    };
+    const ensureTargets = () => {
+      if (targets) return Promise.resolve();
+      if (noticeTargetsCache && noticeTargetsCache.token === tok) {
+        targets = noticeTargetsCache.data; fill();
+        return Promise.resolve();
+      }
+      if (!loading) {
+        loading = API.rpc("admin_notice_targets", { p_token: tok })
+          .then((d) => {
+            targets = d || {};
+            noticeTargetsCache = { token: tok, data: targets };
+            fill();
+          })
+          .catch((e) => { loading = null; if (hint) hint.textContent = e.message; });
+      }
+      return loading;
+    };
+    const sync = () => {
+      const v = sel.value;
+      form.querySelectorAll("[data-audience-row]").forEach((row) => {
+        row.hidden = row.dataset.audienceRow !== v;
+      });
+      if (hint) hint.textContent = hints[v] || "";
+      if (["teacher", "class", "student"].includes(v)) ensureTargets();
+    };
+    sel.onchange = sync;
+    sync();
+    return {
+      payload() {
+        const v = sel.value;
+        return {
+          audience: v,
+          audience_teacher_id: v === "teacher"
+            ? form.querySelector("[name=audience_teacher_id]").value || null
+            : null,
+          audience_class_id: v === "class"
+            ? form.querySelector("[name=audience_class_id]").value || null
+            : null,
+          audience_student_id: v === "student"
+            ? form.querySelector("[name=audience_student_id]").value || null
+            : null,
+        };
+      },
+      setAudience(n) {
+        sel.value = n.audience || (n.is_public ? "public" : "guardians");
+        pending.teacher = n.audience_teacher_id || "";
+        pending.class = n.audience_class_id || "";
+        pending.student = n.audience_student_id || "";
+        fill();
+        sync();
+      },
+      reset() {
+        sel.value = "public";
+        pending.teacher = pending.class = pending.student = "";
+        ["audience_teacher_id", "audience_class_id",
+         "audience_student_id"].forEach((name) => {
+          const el = form.querySelector(`[name=${name}]`);
+          if (el) el.value = "";
+        });
+        sync();
+      },
+    };
+  }
+
   // ---------- অ্যাডমিন: নোটিশ ----------
   async function pageAdminNotices() {
     if (!adminGuard()) return;
@@ -8785,15 +8955,15 @@
               <div><label>তারিখ</label><input name="notice_date" type="date" value="${todayStr()}"></div>
             </div>
             <label>বিবরণ</label><textarea name="body" rows="4"></textarea>
-            <label class="switch-line"><input type="checkbox" name="is_public" checked>
-              ওয়েবসাইটে দেখান (বন্ধ থাকলে শুধু অভিভাবক লগইনে দেখাবে)</label>
+            ${noticeAudienceFields()}
             <div class="btn-row"><button class="btn" type="submit" id="notice-submit">নোটিশ দিন</button>
             <button class="btn plain" type="button" id="notice-cancel" style="display:none">সম্পাদনা বাতিল</button></div>
           </form></section>` : `<div id="notice-msg"></div>`}
-        <section class="card"><h2>সব নোটিশ (${notices.length})</h2>
+        <section class="card"><h2>${store.admin.role === "muhtamim"
+            ? "সব নোটিশ" : "নোটিশ"} (${notices.length})</h2>
           ${notices.length ? notices.map((n) => `<div class="notice-item">
             <h3>${esc(n.title)}</h3>
-            <div class="muted">${bnDate(n.notice_date)} · ${n.is_public ? "ওয়েবসাইটে আছে" : "শুধু অভিভাবকদের জন্য"}</div>
+            <div class="muted">${bnDate(n.notice_date)} · ${esc(noticeAudienceLabel(n))}</div>
             <p>${esc(n.body || "")}</p>
             ${canWrite ? `<div class="btn-row" style="margin-top:6px">
               <button class="btn plain small" data-notice-edit="${n.id}">সম্পাদনা</button>
@@ -8804,11 +8974,12 @@
       const msg = document.getElementById("notice-msg");
       if (canWrite) {
         const form = document.getElementById("notice-form");
+        const aud = wireNoticeAudience(form, store.admin.token);
         const reset = () => {
           form.reset();
           form.querySelector("[name=id]").value = "";
           fld(form, "notice_date").value = todayStr();
-          fld(form, "is_public").checked = true;
+          aud.reset();
           document.getElementById("notice-form-title").textContent = "নতুন নোটিশ";
           document.getElementById("notice-submit").textContent = "নোটিশ দিন";
           document.getElementById("notice-cancel").style.display = "none";
@@ -8823,7 +8994,7 @@
             await API.rpc("admin_save_notice", { p_token: store.admin.token, p: {
               id: fd.get("id") || null, title: fd.get("title"), body: fd.get("body"),
               notice_date: fd.get("notice_date") || null,
-              is_public: fld(form, "is_public").checked } });
+              ...aud.payload() } });
             msg.innerHTML = alertBox("ok", "নোটিশ সংরক্ষণ হয়েছে।");
             await loadSite(needsFullSite(location.hash || "#/"));
             pageAdminNotices();
@@ -8835,7 +9006,7 @@
           form.querySelector("[name=id]").value = n.id;
           fld(form, "title").value = n.title; fld(form, "body").value = n.body || "";
           fld(form, "notice_date").value = n.notice_date || todayStr();
-          fld(form, "is_public").checked = !!n.is_public;
+          aud.setAudience(n);
           document.getElementById("notice-form-title").textContent = "নোটিশ সম্পাদনা";
           document.getElementById("notice-submit").textContent = "হালনাগাদ করুন";
           document.getElementById("notice-cancel").style.display = "";
