@@ -5274,6 +5274,8 @@
       ["classes", "জামাত / ক্লাস"],
       ...(moduleOn("teachers") ? [["teachers", "শিক্ষক ও বেতন"]] : []),
       ...(moduleOn("donors") && a.role !== "teacher" ? [["donors", "দাতা ও যাকাত"]] : []),
+      ...(moduleOn("accounts") && ["muhtamim", "accountant"].includes(a.role)
+        ? [["accounts", "আয়-ব্যয়"]] : []),
       ...(moduleOn("routine") ? [["routine", "রুটিন"]] : []),
     ];
     shell(`<nav class="admin-topnav" aria-label="অ্যাডমিন মেনু">
