@@ -21,7 +21,8 @@
   const PA_ICON = { home: "হো", students: "শি", applications: "ভ", classes: "জা",
     settings: "সে", sajan: "ও", assistant: "স", duty: "দা", attendance: "হা",
     fees: "ফি", "event-fees": "ই", donors: "দা", accounts: "আ", exams: "প",
-    routine: "রু", leave: "ছু", diary: "ডা", files: "ফা", notices: "নো",
+    routine: "রু", leave: "ছু", diary: "ডা", complaints: "অ",
+    files: "ফা", notices: "নো",
     gallery: "ছ", library: "লা", teachers: "শি", bkash: "বি", sms: "এ",
     reports: "রি", backup: "ব্যা", subscription: "সা" };
   function paDateText() {
@@ -1141,6 +1142,24 @@
     String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
   const monthStr = () => todayStr().slice(0, 7);
   const ATT = { present: "উপস্থিত", absent: "অনুপস্থিত", leave: "ছুটি" };
+  // হাজিরার ক্যালেন্ডার (শনিবার থেকে সপ্তাহ শুরু)
+  function attCalendarHtml(days, today) {
+    if (!days || !days.length) return "";
+    const first = new Date(days[0].date + "T00:00:00");
+    const lead = (first.getDay() + 1) % 7; // শনি=0
+    const head = ["শনি", "রবি", "সোম", "মঙ্গল", "বুধ", "বৃহঃ", "শুক্র"]
+      .map((d) => `<div class="pa-cal-head">${d}</div>`).join("");
+    const blanks = Array.from({ length: lead },
+      () => `<div class="pa-cal-day blank"></div>`).join("");
+    const cells = days.map((d) => {
+      const day = Number(String(d.date).slice(8, 10));
+      const cls = d.status || "none";
+      const fri = new Date(d.date + "T00:00:00").getDay() === 5;
+      return `<div class="pa-cal-day ${cls}${d.date === today ? " today" : ""}${fri ? " fri" : ""}"
+        title="${bnDate(d.date)} — ${ATT[d.status] || "হাজিরা হয়নি"}">${bnNum(day)}</div>`;
+    }).join("");
+    return `<div class="pa-cal">${head}${blanks}${cells}</div>`;
+  }
   const METHOD = { cash: "ক্যাশ", nagad: "নগদ", bkash: "বিকাশ", bank: "ব্যাংক" };
   const FUND = { zakat: "যাকাত", sadaqah: "সদকা", lillah: "লিল্লাহ", general: "সাধারণ" };
   const MONTH_BN = ["জানুয়ারি", "ফেব্রুয়ারি", "মার্চ", "এপ্রিল", "মে", "জুন",
@@ -4803,6 +4822,7 @@
       ["child", "স", "সন্তানের তথ্য"],
       ...(moduleOn("attendance") ? [["attendance", "হা", "হাজিরা"]] : []),
       ["diary", "ডা", "ডায়েরি"],
+      ["complaints", "অ", "অভিযোগ বাক্স"],
       ...(moduleOn("exams") ? [["results", "ফ", "ফলাফল"]] : []),
       ...(moduleOn("fees") ? [["fees", "ফি", "ফি ও বকেয়া"]] : []),
       ...(moduleOn("routine") ? [["routine", "রু", "রুটিন"]] : []),
@@ -4837,13 +4857,14 @@
   }
   // ---------- অভিভাবক পোর্টাল (সন্তান + হাজিরা + ফি) ----------
   async function pageGuardian(view) {
-    if (!["home","child","attendance","diary","results","fees","routine","notices","leave","pin"].includes(view)) view = "home";
+    if (!["home","child","attendance","diary","complaints","results","fees","routine","notices","leave","pin"].includes(view)) view = "home";
     if (!store.guardian) { location.hash = "#/guardian-login"; return; }
     guardianShell(`<div class="spinner">লোড হচ্ছে…</div>`, view);
     try {
       const children = await API.rpc("guardian_children", { p_token: store.guardian.token });
       const viewTitle = { home: "আমার সন্তান", child: "সন্তানের তথ্য",
         attendance: "হাজিরা", diary: "ডায়েরি ও হোমওয়ার্ক",
+        complaints: "অভিযোগ বাক্স",
         results: "পরীক্ষার ফলাফল", fees: "ফি ও বকেয়া",
         routine: "ক্লাস রুটিন", notices: "নোটিশ",
         leave: "ছুটির আবেদন", pin: "পিন বদলান" }[view] || "আমার সন্তান";
@@ -4928,6 +4949,19 @@
     }
     if (view === "diary") html += `<div class="sub-box"><h3>ডায়েরি ও হোমওয়ার্ক</h3>
       <div id="g-diary-${c.id}"><button class="btn plain small" type="button" data-g-load="g-diary">ডায়েরি দেখুন</button></div></div>`;
+    if (view === "complaints") {
+      html += `<div class="sub-box"><h3>অভিযোগ বাক্স</h3>
+        <p class="muted" style="margin:0 0 8px">সন্তানের বিষয়ে কোনো অভিযোগ বা মতামত থাকলে এখানে লিখুন। মাদ্রাসার উত্তর এখানেই দেখতে পাবেন।</p>
+        <div id="g-comp-msg-${c.id}"></div>
+        <form id="g-comp-form-${c.id}">
+          <label>বিষয়</label>
+          <input name="subject" maxlength="200" placeholder="যেমন: হাজিরা নিয়ে কথা">
+          <label>অভিযোগ / মতামত *</label>
+          <textarea name="body" rows="3" required maxlength="2000" placeholder="আপনার কথা লিখুন"></textarea>
+          <div class="btn-row"><button class="btn" type="submit">জমা দিন</button></div>
+        </form>
+        <div id="g-comp-${c.id}" style="margin-top:12px"><button class="btn plain small" type="button" id="g-comp-load-${c.id}">আগের অভিযোগ দেখুন</button></div></div>`;
+    }
     if (view === "fees" && moduleOn("bkash")) {
       const bk = settings().bkash_number;
       html += `<div class="sub-box"><h3>বিকাশে ফি দিন</h3>
@@ -4993,18 +5027,24 @@
       if (!el) return;
       el.innerHTML = `<div class="spinner">লোড হচ্ছে…</div>`;
       try {
-        const r = await API.rpc("guardian_attendance", {
+        const r = await API.rpc("guardian_attendance_calendar", {
           p_token: store.guardian.token, p_student_id: c.id,
           p_month: document.getElementById("g-att-month-" + c.id).value || monthStr() });
         el.innerHTML = `
           <div class="stat-grid">
-            <div class="stat"><strong>${r.present}</strong><span>উপস্থিত</span></div>
-            <div class="stat"><strong>${r.absent}</strong><span>অনুপস্থিত</span></div>
-            <div class="stat"><strong>${r.leave}</strong><span>ছুটি</span></div>
+            <div class="stat"><strong>${bnNum(r.present)}</strong><span>উপস্থিত</span></div>
+            <div class="stat"><strong>${bnNum(r.absent)}</strong><span>অনুপস্থিত</span></div>
+            <div class="stat"><strong>${bnNum(r.leave)}</strong><span>ছুটি</span></div>
+            <div class="stat"><strong>${r.percent == null ? "—" : bnNum(r.percent) + "%"}</strong><span>উপস্থিতির হার</span></div>
           </div>
-          ${r.recent.length ? `<p class="muted" style="margin:10px 0 4px">সাম্প্রতিক দিনগুলো:</p>
-          <div>${r.recent.map((d) => `<span class="badge ${d.status === "present" ? "" : d.status === "absent" ? "off" : "warn"}" style="margin:2px">${bnDate(d.date)} — ${ATT[d.status] || d.status}</span>`).join("")}</div>`
-          : `<p class="muted">এখনো হাজিরা দেওয়া হয়নি।</p>`}`;
+          ${r.class_rank ? `<p class="muted" style="margin:10px 0 0">জামাতে উপস্থিতির হিসাবে অবস্থান: <strong>${bnNum(r.class_rank)}</strong>${r.class_total ? " / " + bnNum(r.class_total) + " জন" : ""}</p>` : ""}
+          ${attCalendarHtml(r.days, r.today)}
+          <p class="pa-cal-legend">
+            <span class="pa-cal-dot present"></span>উপস্থিত
+            <span class="pa-cal-dot absent"></span>অনুপস্থিত
+            <span class="pa-cal-dot leave"></span>ছুটি
+            <span class="pa-cal-dot none"></span>হাজিরা হয়নি
+          </p>`;
       } catch (e) { el.innerHTML = alertBox("error", e.message); }
     };
     if (view === "attendance" && moduleOn("attendance")) {
@@ -5123,6 +5163,43 @@
       else if (k === "g-routine") loadRoutine();
       else if (k === "g-diary") loadDiary();
     });
+    if (view === "complaints") {
+      const el = document.getElementById("g-comp-" + c.id);
+      const msg = document.getElementById("g-comp-msg-" + c.id);
+      const COMP = { new: "নতুন", seen: "দেখা হয়েছে", resolved: "সমাধান হয়েছে" };
+      const loadComp = async () => {
+        el.innerHTML = `<div class="spinner">লোড হচ্ছে…</div>`;
+        try {
+          const list = await API.rpc("guardian_complaints",
+            { p_token: store.guardian.token, p_student_id: c.id });
+          el.innerHTML = list.length ? list.map((x) => `
+            <div style="padding:8px 0;border-bottom:1px dashed var(--line)">
+              <span class="badge ${x.status === "resolved" ? "" : x.status === "seen" ? "warn" : "off"}">${COMP[x.status] || x.status}</span>
+              <span class="name-font">${esc(x.subject || "অভিযোগ")}</span>
+              <span class="muted">· ${bnDate(x.created_at)}</span>
+              <div style="margin-top:4px">${esc(x.body)}</div>
+              ${x.reply ? `<div class="pa-comp-reply"><strong>মাদ্রাসার উত্তর:</strong> ${esc(x.reply)}</div>` : ""}
+            </div>`).join("")
+            : `<p class="muted">এখনো কোনো অভিযোগ জমা দেননি।</p>`;
+        } catch (e) { el.innerHTML = alertBox("error", e.message); }
+      };
+      document.getElementById("g-comp-form-" + c.id).onsubmit = async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target);
+        const btn = ev.target.querySelector("button[type=submit]");
+        btn.disabled = true; btn.textContent = "জমা হচ্ছে…"; msg.innerHTML = "";
+        try {
+          await API.rpc("guardian_complaint_submit", {
+            p_token: store.guardian.token, p: { student_id: c.id,
+              subject: fd.get("subject"), body: fd.get("body") } });
+          ev.target.reset();
+          msg.innerHTML = alertBox("ok", "অভিযোগ জমা হয়েছে। মাদ্রাসার উত্তর এখানেই দেখতে পাবেন।");
+          loadComp();
+        } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+        finally { btn.disabled = false; btn.textContent = "জমা দিন"; }
+      };
+      document.getElementById("g-comp-load-" + c.id).onclick = loadComp;
+    }
     if (view === "fees" && moduleOn("bkash")) {
       const el = document.getElementById("g-bk-" + c.id);
       const msg = document.getElementById("g-bk-msg-" + c.id);
@@ -5318,7 +5395,7 @@
     accounts: ["accounts"], bkash: ["bkash"], exams: ["exams"],
     routine: ["routine"], leave: ["leave"], library: ["library"],
     gallery: ["gallery"], files: ["files"], notices: ["notices"],
-    diary: ["diary"] };
+    diary: ["diary"], complaints: ["complaints"] };
   function teacherMenuKeys() {
     const keys = ["home", "attendance", "diary", "exams", "routine", "leave", "notices"];
     const a = store.admin;
@@ -5341,6 +5418,7 @@
     ["donors", "দাতা ও যাকাত", true], ["accounts", "আয়-ব্যয়", true],
     ["exams", "পরীক্ষা ও ফলাফল", true], ["routine", "রুটিন", true],
     ["leave", "ছুটির আবেদন", true], ["diary", "ডায়েরি ও হোমওয়ার্ক", true],
+    ["complaints", "অভিযোগ বাক্স", true],
     ["files", "ফাইল / পিডিএফ", true],
     ["notices", "নোটিশ", true], ["gallery", "ছবি গ্যালারি", true],
     ["library", "লাইব্রেরি", true], ["teachers", "শিক্ষক ও বেতন", true],
@@ -5494,7 +5572,8 @@
     const menu = ADMIN_MENU.filter(([k, t, ready, mod]) => moduleOn(mod || k) &&
       (!isTeacher || teacherMenuKeys().includes(k)) &&
       ((k !== "subscription" && k !== "sajan" && k !== "assistant"
-        && k !== "duty") || isInstitutionAdmin()));
+        && k !== "duty") || isInstitutionAdmin()) &&
+      (k !== "complaints" || isInstitutionAdmin() || hasDuty("complaints")));
     const plusLinks = [
       ["add-student", "নতুন ছাত্র"],
       ["applications", "ভর্তি আবেদন"],
@@ -6368,6 +6447,148 @@
   }
 
   // ---------- অ্যাডমিন: হাজিরা ----------
+  // ---------- QR হাজিরা (step40) ----------
+  function qrSvg(text, size) {
+    if (typeof qrcode !== "function") return "";
+    const qr = qrcode(0, "M");
+    qr.addData(text);
+    qr.make();
+    return qr.createSvgTag({ cellSize: 6, margin: 12, scalable: true });
+  }
+  function initQrAttendance(refreshDay, refreshMonth) {
+    const msg = document.getElementById("qr-msg");
+    const result = document.getElementById("qr-result");
+    if (!msg || !result) return;
+    let stream = null, scanning = false, lastCode = "", lastAt = 0;
+    const stopCam = () => {
+      scanning = false;
+      if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; }
+      const v = document.getElementById("qr-video");
+      if (v) v.style.display = "none";
+      const sb = document.getElementById("qr-stop");
+      if (sb) sb.style.display = "none";
+    };
+    const submitCode = async (code) => {
+      code = String(code || "").trim();
+      if (!code) return;
+      const now = Date.now();
+      if (code === lastCode && now - lastAt < 3000) return;
+      lastCode = code; lastAt = now;
+      msg.innerHTML = "";
+      try {
+        const r = await API.rpc("admin_qr_attendance", {
+          p_token: store.admin.token, p_code: code, p_date: null });
+        result.innerHTML = `<div class="pa-qr-result">
+          ${r.photo_data ? `<img class="avatar" src="${esc(r.photo_data)}" alt="">` : `<div class="avatar"></div>`}
+          <div><span class="name-font">${esc(r.name)}</span>
+            <span class="badge">${r.already ? "আগেই উপস্থিত" : "উপস্থিত হয়েছে"}</span>
+            <div class="muted">আইডি: ${esc(r.student_code)}${r.roll_no ? " · রোল: " + esc(r.roll_no) : ""}${r.class_name ? " · " + esc(r.class_name) : ""} · ${bnDate(r.date)}</div>
+          </div></div>` + result.innerHTML;
+        refreshDay(); refreshMonth();
+      } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+    };
+    document.getElementById("qr-form").onsubmit = (ev) => {
+      ev.preventDefault();
+      const input = ev.target.querySelector("[name=code]");
+      submitCode(input.value);
+      input.value = "";
+    };
+    document.getElementById("qr-stop").onclick = stopCam;
+    document.getElementById("qr-scan").onclick = async () => {
+      if (!("BarcodeDetector" in window) || !navigator.mediaDevices) {
+        msg.innerHTML = alertBox("error",
+          "এই ব্রাউজারে ক্যামেরা স্ক্যান চলবে না। কোড লিখে হাজিরা দিন, অথবা Chrome-এ খুলুন।");
+        return;
+      }
+      try {
+        const detector = new BarcodeDetector({ formats: ["qr_code"] });
+        stream = await navigator.mediaDevices.getUserMedia(
+          { video: { facingMode: "environment" } });
+        const video = document.getElementById("qr-video");
+        video.srcObject = stream;
+        video.style.display = "";
+        document.getElementById("qr-stop").style.display = "";
+        await video.play();
+        scanning = true;
+        const tick = async () => {
+          if (!scanning) return;
+          try {
+            const codes = await detector.detect(video);
+            if (codes.length) submitCode(codes[0].rawValue);
+          } catch (_) {}
+          if (scanning) setTimeout(tick, 400);
+        };
+        tick();
+      } catch (e) {
+        msg.innerHTML = alertBox("error",
+          "ক্যামেরা খোলা যায়নি। অনুমতি দিন, অথবা কোড লিখে হাজিরা দিন।");
+      }
+    };
+    // ছাত্রের QR কার্ড (একবারই বাঁধা)
+    if (window.__paQrBound) return;
+    window.__paQrBound = true;
+    document.addEventListener("click", async (ev) => {
+      const btn = ev.target.closest && ev.target.closest("[data-qr-student]");
+      if (!btn) return;
+      btn.disabled = true;
+      try {
+        const r = await API.rpc("admin_student_qr", {
+          p_token: store.admin.token, p_student_id: btn.dataset.qrStudent });
+        const back = document.createElement("div");
+        back.className = "modal-back";
+        back.innerHTML = `<div class="modal" style="max-width:380px;text-align:center">
+          <h2 style="margin:0 0 4px">${esc(r.name)}</h2>
+          <div class="muted">আইডি: ${esc(r.student_code)}${r.roll_no ? " · রোল: " + esc(r.roll_no) : ""}${r.class_name ? " · " + esc(r.class_name) : ""}</div>
+          <div class="pa-qr-card" id="qr-card-svg">${qrSvg(r.qr_text)}</div>
+          <div class="muted" style="word-break:break-all;font-size:.8rem">${esc(r.qr_text)}</div>
+          <div id="qr-card-msg" style="margin-top:8px"></div>
+          <div class="btn-row" style="justify-content:center">
+            <button class="btn" type="button" id="qr-print">ছাপুন</button>
+            ${isInstitutionAdmin()
+              ? `<button class="btn danger" type="button" id="qr-reset">নতুন কোড বানান</button>` : ""}
+            <button class="btn plain" type="button" id="qr-close">বন্ধ করুন</button>
+          </div>
+          <p class="muted" style="font-size:.85rem">নতুন কোড বানালে পুরনো কার্ড আর চলবে না।</p>
+        </div>`;
+        document.body.appendChild(back);
+        back.querySelector("#qr-close").onclick = () => back.remove();
+        back.querySelector("#qr-print").onclick = () => {
+          const w = window.open("", "_blank");
+          w.document.write(`<html><head><title>QR কার্ড</title></head>
+            <body style="text-align:center;font-family:sans-serif">
+            <h2>${esc(r.name)}</h2>
+            <div>আইডি: ${esc(r.student_code)}${r.class_name ? " · " + esc(r.class_name) : ""}</div>
+            <div style="width:260px;margin:12px auto">${qrSvg(r.qr_text)}</div>
+            <div>${esc(settings().name || "")}</div>
+            </body></html>`);
+          w.document.close();
+          w.focus(); w.print();
+        };
+        const resetBtn = back.querySelector("#qr-reset");
+        if (resetBtn) resetBtn.onclick = async () => {
+          if (!confirm("নতুন QR কোড বানাবেন? পুরনো কার্ড আর চলবে না।")) return;
+          resetBtn.disabled = true;
+          try {
+            const nr = await API.rpc("admin_qr_reset", {
+              p_token: store.admin.token,
+              p_student_id: btn.dataset.qrStudent });
+            r.qr_text = nr.qr_text;
+            back.querySelector("#qr-card-svg").innerHTML = qrSvg(nr.qr_text);
+            back.querySelector("#qr-card-msg").innerHTML =
+              alertBox("ok", "নতুন কোড হয়েছে। নতুন কার্ড ছাপুন।");
+          } catch (e) {
+            back.querySelector("#qr-card-msg").innerHTML =
+              alertBox("error", e.message);
+          } finally { resetBtn.disabled = false; }
+        };
+      } catch (e) {
+        const m = document.getElementById("qr-msg");
+        if (m) m.innerHTML = alertBox("error", e.message);
+      }
+      finally { btn.disabled = false; }
+    });
+  }
+
   async function pageAdminAttendance() {
     if (!adminGuard()) return;
     if (!moduleOn("attendance")) { location.hash = "#/admin/students"; return; }
@@ -6391,12 +6612,38 @@
           <div id="att-list" style="margin-top:12px"><div class="spinner">লোড হচ্ছে…</div></div>`
           : `<p class="muted">আগে জামাত বানান, তারপর ছাত্র যোগ করুন।</p>`}
         </section>
+        ${classes.length && canMark ? `<section class="card"><h2>QR হাজিরা</h2>
+          <p class="muted" style="margin:0 0 8px">ছাত্রের কার্ডের QR স্ক্যান করলেই আজ উপস্থিত হয়ে যাবে। ছাত্রের নামের পাশের QR বোতামে কার্ডের কোড পাবেন।</p>
+          <div id="qr-msg"></div>
+          <div class="btn-row">
+            <button class="btn" type="button" id="qr-scan">ক্যামেরা দিয়ে স্ক্যান করুন</button>
+            <button class="btn plain" type="button" id="qr-stop" style="display:none">ক্যামেরা বন্ধ করুন</button>
+          </div>
+          <video id="qr-video" playsinline muted style="display:none;width:100%;max-width:420px;border-radius:12px;margin-top:10px"></video>
+          <form id="qr-form" style="margin-top:10px">
+            <label>অথবা কোড লিখুন</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <input name="code" placeholder="PAQR:…" style="flex:1;min-width:200px" autocomplete="off">
+              <button class="btn plain" type="submit">হাজিরা দিন</button>
+            </div>
+          </form>
+          <div id="qr-result" style="margin-top:10px"></div>
+        </section>` : ""}
         ${classes.length ? `<section class="card"><h2>মাসিক হাজিরা রিপোর্ট</h2>
           <div class="grid2">
             <div><label>জামাত</label><select id="att-m-class">${classOptions(classes, "", "সব জামাত")}</select></div>
             <div><label>মাস</label><input type="month" id="att-month" value="${monthStr()}"></div>
           </div>
           <div id="att-month-list" style="margin-top:12px"><div class="spinner">লোড হচ্ছে…</div></div>
+        </section>
+        <section class="card"><h2>হাজিরার ক্যালেন্ডার</h2>
+          <div id="att-cal" style="margin-top:4px"><div class="spinner">লোড হচ্ছে…</div></div>
+          <p class="pa-cal-legend">
+            <span class="pa-cal-dot present"></span>বেশিরভাগ উপস্থিত
+            <span class="pa-cal-dot leave"></span>আংশিক
+            <span class="pa-cal-dot absent"></span>কম উপস্থিত
+            <span class="pa-cal-dot none"></span>হাজিরা হয়নি
+          </p>
         </section>` : ""}`);
       if (!classes.length) return;
       const msg = document.getElementById("att-msg");
@@ -6422,6 +6669,7 @@
               ${s.photo_data ? `<img class="avatar" src="${esc(s.photo_data)}" alt="">` : `<div class="avatar"></div>`}
               <div style="flex:1;min-width:130px"><span class="name-font">${esc(s.name)}</span>
               <div class="muted" style="font-size:.85rem">আইডি: ${esc(s.student_code)}${s.roll_no ? " · রোল: " + esc(s.roll_no) : ""}${s.class_name ? " · " + esc(s.class_name) : ""}</div></div>
+              ${canMark ? `<button type="button" class="btn plain small" data-qr-student="${s.id}">QR</button>` : ""}
               <div class="seg" role="group">
                 ${["present", "absent", "leave"].map((st) =>
                   `<button type="button" data-status="${st}" class="${marks[s.id] === st ? "on " + st : ""}" ${canMark ? "" : "disabled"}>${ATT[st]}</button>`).join("")}
@@ -6484,7 +6732,43 @@
           finally { btn.disabled = false; btn.textContent = "হাজিরা সংরক্ষণ করুন"; }
         };
       }
-      loadDay(); loadMonth();
+      const loadCal = async () => {
+        const el = document.getElementById("att-cal");
+        if (!el) return;
+        el.innerHTML = `<div class="spinner">লোড হচ্ছে…</div>`;
+        try {
+          const r = await API.rpc("admin_attendance_calendar", {
+            p_token: store.admin.token,
+            p_class_id: document.getElementById("att-m-class").value || null,
+            p_month: document.getElementById("att-month").value || monthStr() });
+          const days = (r.days || []).map((d) => ({
+            date: d.date,
+            status: !d.marked ? null
+              : d.present >= Math.max(1, r.students * 0.8) ? "present"
+              : d.present >= Math.max(1, r.students * 0.4) ? "leave"
+              : "absent",
+            _d: d }));
+          el.innerHTML = `<p class="muted" style="margin:0 0 6px">মোট ছাত্র ${bnNum(r.students)} জন · দিনে চাপ দিলে হিসাব দেখা যাবে</p>`
+            + attCalendarHtml(days, r.today)
+            + `<div id="att-cal-detail" class="muted" style="margin-top:8px"></div>`;
+          el.querySelectorAll(".pa-cal-day:not(.blank)").forEach((cell, i) => {
+            cell.style.cursor = "pointer";
+            cell.onclick = () => {
+              const d = days[i]._d;
+              document.getElementById("att-cal-detail").textContent =
+                bnDate(d.date) + " — উপস্থিত " + bnNum(d.present)
+                + ", অনুপস্থিত " + bnNum(d.absent)
+                + ", ছুটি " + bnNum(d.leave)
+                + (d.marked ? "" : " (হাজিরা হয়নি)");
+            };
+          });
+        } catch (e) { el.innerHTML = alertBox("error", e.message); }
+      };
+      const loadMonthCal = () => { loadMonth(); loadCal(); };
+      document.getElementById("att-m-class").onchange = loadMonthCal;
+      document.getElementById("att-month").onchange = loadMonthCal;
+      if (canMark) initQrAttendance(loadDay, loadMonthCal);
+      loadDay(); loadMonthCal();
     } catch (e) { adminError(e); }
   }
 
@@ -9808,6 +10092,92 @@
 
 
   // ---------- অ্যাডমিন/শিক্ষক: ডায়েরি ও হোমওয়ার্ক (step37) ----------
+  // ---------- অ্যাডমিন: অভিযোগ বাক্স (step38) ----------
+  async function pageAdminComplaints() {
+    if (!adminGuard()) return;
+    if (!isInstitutionAdmin() && !hasDuty("complaints")) {
+      location.hash = "#/admin/home"; return;
+    }
+    adminShell("complaints", `<div class="spinner">লোড হচ্ছে…</div>`);
+    const COMP = { new: "নতুন", seen: "দেখা হয়েছে", resolved: "সমাধান হয়েছে" };
+    try {
+      const render = async (status) => {
+        const d = await API.rpc("admin_complaint_list",
+          { p_token: store.admin.token, p_status: status || null });
+        const list = d.complaints || [];
+        adminShell("complaints", `
+          <section class="card"><h2>অভিযোগ বাক্স${d.new_count
+            ? ` <span class="badge off">নতুন ${bnNum(d.new_count)}টি</span>` : ""}</h2>
+            <div id="comp-msg"></div>
+            <div class="btn-row" style="margin-bottom:10px">
+              ${[["", "সব"], ["new", "নতুন"], ["seen", "দেখা হয়েছে"],
+                 ["resolved", "সমাধান হয়েছে"]].map(([k, t]) =>
+                `<button type="button" class="btn ${k === (status || "") ? "" : "plain"} small"
+                  data-comp-filter="${k}">${t}</button>`).join("")}
+            </div>
+            ${list.length ? list.map((x) => `
+            <div class="pa-comp-item" data-comp="${x.id}">
+              <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                ${x.photo_data ? `<img class="avatar" src="${esc(x.photo_data)}" alt="">` : `<div class="avatar"></div>`}
+                <div style="flex:1;min-width:160px">
+                  <span class="name-font">${esc(x.student_name)}</span>
+                  <span class="badge ${x.status === "resolved" ? "" : x.status === "seen" ? "warn" : "off"}">${COMP[x.status] || x.status}</span>
+                  <div class="muted" style="font-size:.85rem">আইডি: ${esc(x.student_code)}${x.roll_no ? " · রোল: " + esc(x.roll_no) : ""}${x.class_name ? " · " + esc(x.class_name) : ""} · অভিভাবক: ${esc(x.guardian_name || "")} ${esc(x.guardian_mobile || "")} · ${bnDate(x.created_at)}</div>
+                </div>
+              </div>
+              <div style="margin-top:8px"><strong>${esc(x.subject || "অভিযোগ")}</strong>
+                <div>${esc(x.body)}</div></div>
+              ${x.reply ? `<div class="pa-comp-reply"><strong>আপনাদের উত্তর:</strong> ${esc(x.reply)}
+                ${x.replied_by_name ? `<span class="muted">— ${esc(x.replied_by_name)}</span>` : ""}</div>` : ""}
+              <form data-comp-form="${x.id}" style="margin-top:8px">
+                <label>উত্তর</label>
+                <textarea name="reply" rows="2" maxlength="2000"
+                  placeholder="অভিভাবককে উত্তর লিখুন">${esc(x.reply || "")}</textarea>
+                <div class="btn-row">
+                  <button class="btn small" type="submit" data-comp-status="resolved">উত্তর দিয়ে সমাধান করুন</button>
+                  <button class="btn plain small" type="submit" data-comp-status="seen">দেখা হয়েছে করুন</button>
+                  <button class="btn danger small" type="button" data-comp-del="${x.id}">মুছুন</button>
+                </div>
+              </form>
+            </div>`).join("")
+            : `<p class="muted">এই অবস্থায় কোনো অভিযোগ নেই।</p>`}
+          </section>`);
+        const msg = document.getElementById("comp-msg");
+        document.querySelectorAll("[data-comp-filter]").forEach((b) =>
+          b.onclick = () => render(b.dataset.compFilter));
+        document.querySelectorAll("[data-comp-form]").forEach((form) => {
+          form.onsubmit = async (ev) => {
+            ev.preventDefault();
+            const st = (ev.submitter && ev.submitter.dataset.compStatus)
+              || "resolved";
+            const btns = form.querySelectorAll("button");
+            btns.forEach((b) => b.disabled = true);
+            try {
+              await API.rpc("admin_complaint_reply", {
+                p_token: store.admin.token, p_id: form.dataset.compForm,
+                p_reply: new FormData(form).get("reply") || "",
+                p_status: st });
+              render(status);
+            } catch (e) {
+              msg.innerHTML = alertBox("error", e.message);
+              btns.forEach((b) => b.disabled = false);
+            }
+          };
+        });
+        document.querySelectorAll("[data-comp-del]").forEach((b) =>
+          b.onclick = async () => {
+            if (!confirm("এই অভিযোগ মুছে ফেলবেন?")) return;
+            try {
+              await API.rpc("admin_complaint_delete",
+                { p_token: store.admin.token, p_id: b.dataset.compDel });
+              render(status);
+            } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+          });
+      };
+      await render("");
+    } catch (e) { adminError(e); }
+  }
+
   async function pageAdminDiary() {
     if (!adminGuard()) return;
     const canWrite = ["muhtamim", "teacher"].includes(store.admin.role)
@@ -11414,6 +11784,7 @@
     else if (h === "#/admin/files") pageAdminFiles();
     else if (h === "#/admin/notices") pageAdminNotices();
     else if (h === "#/admin/diary") pageAdminDiary();
+    else if (h === "#/admin/complaints") pageAdminComplaints();
     else if (h === "#/admin/teachers") pageAdminTeachers();
     else if (h === "#/admin/reports") pageAdminReports();
     else if (h === "#/admin/backup") pageAdminBackup();
