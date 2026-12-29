@@ -4,6 +4,33 @@
   const app = document.getElementById("app");
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  // XSS: ব্যবহারকারীর দেওয়া URL-এ scheme যাচাই — javascript:/data:text/html
+  // জাতীয় লিংক href/src-তে বসবে না। শুধু http(s)/mailto/tel, নিজের
+  // পেজের (#/...) ও আপেক্ষিক পথ চলবে।
+  const safeUrl = (u, fallback) => {
+    const v = String(u ?? "").replace(/[\u0000-\u0020\u007f]/g, "");
+    if (!v) return fallback || "#";
+    if (/^(https?:|mailto:|tel:)/i.test(v)) return v;
+    if (v.startsWith("#") || (v.startsWith("/") && !v.startsWith("//")))
+      return v;
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(v) && !v.startsWith("//")) return v;
+    return fallback || "#";
+  };
+  // ছবির src: উপরের নিয়ম + data:image (লোগো/ছবি data URL-এ থাকে)
+  const safeImgUrl = (u) => {
+    const v = String(u ?? "").trim();
+    if (/^data:image\/(png|jpe?g|gif|webp);base64,/i.test(v)) return v;
+    const r = safeUrl(v, "");
+    return r === "#" ? "" : r;
+  };
+  // রিনিউ বোতাম: href="#renew-box" দিলে hash বদলে রাউটার হোমে ফেলে দিত;
+  // তাই বোতাম + scroll, hash অপরিবর্তিত।
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest && e.target.closest("[data-renew-scroll]");
+    if (!b) return;
+    const box = document.getElementById("renew-box");
+    if (box) box.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
   const bnDate = (d) => d ? new Date(d).toLocaleDateString("bn-BD", { day: "numeric", month: "long", year: "numeric" }) : "";
 
   let site = null; // public_site-এর ফলাফল
@@ -77,7 +104,7 @@
     const s = settings();
     const instName = String(s.name || "").trim() || "প্রতিষ্ঠান";
     const logo = s.logo_data
-      ? `<span class="pa-logo pa-logo-img"><img src="${esc(s.logo_data)}" alt=""></span>`
+      ? `<span class="pa-logo pa-logo-img"><img src="${esc(safeImgUrl(s.logo_data))}" alt=""></span>`
       : `<span class="pa-logo pa-logo-letter" aria-hidden="true">${esc(instName.charAt(0))}</span>`;
     return `<div class="pa-brand">
       ${logo}
@@ -137,7 +164,7 @@
             ? `<button type="button" data-pa-super-tab="${esc(x.superTab)}">${esc(x.t)}</button>`
             : x.superAdd
               ? `<button type="button" data-pa-super-add="1">${esc(x.t)}</button>`
-              : `<a href="${esc(x.href)}">${esc(x.t)}</a>`).join("")
+              : `<a href="${esc(safeUrl(x.href))}">${esc(x.t)}</a>`).join("")
         : `<span class="pa-search-none">কিছু পাওয়া যায়নি</span>`;
       box.hidden = false;
       box.querySelectorAll("[data-pa-super-tab]").forEach((b) => {
@@ -271,7 +298,7 @@
   // শিক্ষকের ছবি থাকলে ছবি, না হলে নামের প্রথম অক্ষর
   function teacherAva(t, cls) {
     return t && t.photo_data
-      ? `<img class="${cls} teacher-photo" src="${esc(t.photo_data)}" alt="" loading="lazy">`
+      ? `<img class="${cls} teacher-photo" src="${esc(safeImgUrl(t.photo_data))}" alt="" loading="lazy">`
       : `<span class="${cls}" aria-hidden="true">${esc(String((t && t.name) || "").trim().charAt(0))}</span>`;
   }
 
@@ -355,7 +382,7 @@
   }
   function logoHtml(cls) {
     const s = settings();
-    if (s.logo_data) return `<img class="${cls}" src="${esc(s.logo_data)}" alt="">`;
+    if (s.logo_data) return `<img class="${cls}" src="${esc(safeImgUrl(s.logo_data))}" alt="">`;
     if (isSchool()) return `<span class="${cls} logo-emblem" aria-hidden="true"><svg viewBox="0 0 64 64">
       <path d="M32 6 4 20l28 14 28-14z" fill="currentColor"/>
       <path d="M14 27v15c0 6 8 11 18 11s18-5 18-11V27L32 36z" fill="none" stroke="currentColor" stroke-width="3.2"/>
@@ -383,7 +410,7 @@
       ["call", s.phone ? "tel:" + String(s.phone).replace(/[^0-9+]/g, "") : "#/contact", "কল করুন"],
     ];
     return items.map(([kind, href, label]) =>
-      `<a class="social-dot social-${kind}" href="${esc(href || "#/contact")}" ${/^https?:/.test(href || "") ? 'target="_blank" rel="noopener"' : ""} aria-label="${label}" title="${label}">${SOCIAL_SVG[kind]}</a>`).join("");
+      `<a class="social-dot social-${kind}" href="${esc(safeUrl(href || "#/contact"))}" ${/^https?:/.test(href || "") ? 'target="_blank" rel="noopener"' : ""} aria-label="${label}" title="${label}">${SOCIAL_SVG[kind]}</a>`).join("");
   }
   function applyTheme() {
     document.body.classList.toggle("theme-dark", localStorage.getItem("mm_theme") === "dark");
@@ -486,7 +513,7 @@
       <header class="tpl2-head"><div class="tpl2-hd">
         <a class="tpl2-brand" href="#/">
           <span class="tpl2-logo">${s.logo_data
-            ? `<img src="${esc(s.logo_data)}" alt="">` : bookSvg}</span>
+            ? `<img src="${esc(safeImgUrl(s.logo_data))}" alt="">` : bookSvg}</span>
           <span><span class="tpl2-bname">${esc(s.name || "মাদ্রাসা")}</span>
           ${enName ? `<span class="tpl2-ben">${esc(enName)}</span>` : ""}
           ${s.slogan ? `<span class="tpl2-bslogan">${esc(s.slogan)}</span>` : ""}</span>
@@ -549,7 +576,7 @@
       <header class="tpl3-head">
         <div class="tpl3-brand">
           <a class="tpl3-logo" href="#/" aria-label="হোম">${s.logo_data
-            ? `<img src="${esc(s.logo_data)}" alt="">` : bookSvg}</a>
+            ? `<img src="${esc(safeImgUrl(s.logo_data))}" alt="">` : bookSvg}</a>
           <div class="tpl3-bname">${esc(s.name || "মাদ্রাসা")}</div>
           ${enName ? `<div class="tpl3-ben">${esc(enName)}</div>` : ""}
           ${s.slogan ? `<div class="tpl3-bslogan">${esc(s.slogan)}</div>` : ""}
@@ -621,7 +648,7 @@
       <aside class="tpl4-sidebar" id="tpl4-sidebar">
         <div class="tpl4-logo">
           <span class="tpl4-logo-mark">${s.logo_data
-            ? `<img src="${esc(s.logo_data)}" alt="">`
+            ? `<img src="${esc(safeImgUrl(s.logo_data))}" alt="">`
             : `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10l8-6 8 6v10"/><path d="M9 20v-6h6v6"/></svg>`}</span>
           <span>
             <span class="tpl4-logo-name">${esc(s.name || "মাদ্রাসা")}</span>
@@ -693,7 +720,7 @@
       app.innerHTML = `
       <header class="tpl5-head"><div class="tpl5-hd">
         <a class="tpl5-logo" href="#/" aria-label="হোম">${s.logo_data
-          ? `<img src="${esc(s.logo_data)}" alt="">` : bookSvg}</a>
+          ? `<img src="${esc(safeImgUrl(s.logo_data))}" alt="">` : bookSvg}</a>
         <a class="tpl5-brand" href="#/"><b>${esc(s.name || "মাদ্রাসা")}</b>
           ${s.slogan ? `<span>${esc(s.slogan)}</span>` : ""}</a>
         <nav class="tpl5-nav" id="nav-links">${navLinks.map(([h, tx]) =>
@@ -756,7 +783,7 @@
       const capSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 8l10 5 10-5-10-5Z"/><path d="M6 10.5V16c0 1.7 2.7 3 6 3s6-1.3 6-3v-5.5"/><path d="M22 8v6"/></svg>`;
       const enName = cleanText(s.name_en || s.english_name || "");
       const logo2 = s.logo_data
-        ? `<img src="${esc(s.logo_data)}" alt="">` : capSvg;
+        ? `<img src="${esc(safeImgUrl(s.logo_data))}" alt="">` : capSvg;
       const phone2 = s.phone ? String(s.phone).replace(/[^0-9+]/g, "") : "";
       const email2 = s.email && !/^demo@/i.test(s.email) ? s.email : "";
       app.innerHTML = `
@@ -808,8 +835,8 @@
             ${s.address ? `<li>${esc(cleanText(s.address))}</li>` : ""}
             ${phone2 ? `<li>ফোন: <a href="tel:${esc(phone2)}">${esc(s.phone)}</a></li>` : ""}
             ${email2 ? `<li><a href="mailto:${esc(email2)}">${esc(email2)}</a></li>` : ""}
-            ${s.facebook_url ? `<li><a href="${esc(s.facebook_url)}" target="_blank" rel="noopener">Facebook পেজ</a></li>` : ""}
-            ${s.youtube_url ? `<li><a href="${esc(s.youtube_url)}" target="_blank" rel="noopener">YouTube চ্যানেল</a></li>` : ""}
+            ${s.facebook_url ? `<li><a href="${esc(safeUrl(s.facebook_url))}" target="_blank" rel="noopener">Facebook পেজ</a></li>` : ""}
+            ${s.youtube_url ? `<li><a href="${esc(safeUrl(s.youtube_url))}" target="_blank" rel="noopener">YouTube চ্যানেল</a></li>` : ""}
           </ul></div>
         </div>
         <div class="sch2x-foot-bottom">© ${bnDigits(new Date().getFullYear())} ${esc(s.name || "")} · সর্বস্বত্ব সংরক্ষিত</div>
@@ -858,7 +885,7 @@
       app.innerHTML = `
       <header class="sch3x-topbar"><div class="wrap">
         <a class="sch3x-logo-badge" href="#/" aria-label="হোম">${s.logo_data
-          ? `<img src="${esc(s.logo_data)}" alt="">` : bookSvg}</a>
+          ? `<img src="${esc(safeImgUrl(s.logo_data))}" alt="">` : bookSvg}</a>
         <div class="sch3x-school-name">${esc(s.name || "বিদ্যালয়")}</div>
         ${enName ? `<div class="sch3x-school-en">${esc(enName)}</div>` : ""}
         ${s.slogan ? `<div class="sch3x-slogan">${esc(s.slogan)}</div>` : ""}
@@ -901,8 +928,8 @@
             ${s.address ? `<li>${esc(cleanText(s.address))}</li>` : ""}
             ${phone3 ? `<li>ফোন: <a href="tel:${esc(phone3)}">${esc(s.phone)}</a></li>` : ""}
             ${email3 ? `<li>ইমেইল: <a href="mailto:${esc(email3)}">${esc(email3)}</a></li>` : ""}
-            ${s.facebook_url ? `<li><a href="${esc(s.facebook_url)}" target="_blank" rel="noopener">Facebook পেজ</a></li>` : ""}
-            ${s.youtube_url ? `<li><a href="${esc(s.youtube_url)}" target="_blank" rel="noopener">YouTube চ্যানেল</a></li>` : ""}
+            ${s.facebook_url ? `<li><a href="${esc(safeUrl(s.facebook_url))}" target="_blank" rel="noopener">Facebook পেজ</a></li>` : ""}
+            ${s.youtube_url ? `<li><a href="${esc(safeUrl(s.youtube_url))}" target="_blank" rel="noopener">YouTube চ্যানেল</a></li>` : ""}
           </ul></div>
         </div>
         <div class="sch3x-copy">© ${bnDigits(new Date().getFullYear())} ${esc(s.name || "")} — সর্বস্বত্ব সংরক্ষিত</div>
@@ -952,8 +979,8 @@
         s.address ? `<li><a href="#/contact">${esc(cleanText(s.address))}</a></li>` : "",
         phone4 ? `<li><a href="tel:${esc(phone4)}">${esc(s.phone)}</a></li>` : "",
         email4 ? `<li><a href="mailto:${esc(email4)}">${esc(email4)}</a></li>` : "",
-        s.facebook_url ? `<li><a href="${esc(s.facebook_url)}" target="_blank" rel="noopener">Facebook পেজ</a></li>` : "",
-        s.youtube_url ? `<li><a href="${esc(s.youtube_url)}" target="_blank" rel="noopener">YouTube চ্যানেল</a></li>` : "",
+        s.facebook_url ? `<li><a href="${esc(safeUrl(s.facebook_url))}" target="_blank" rel="noopener">Facebook পেজ</a></li>` : "",
+        s.youtube_url ? `<li><a href="${esc(safeUrl(s.youtube_url))}" target="_blank" rel="noopener">YouTube চ্যানেল</a></li>` : "",
       ].filter(Boolean);
       document.body.style.overflow = "";
       const headBtns = `
@@ -963,7 +990,7 @@
       <header class="sch4x-head"><div class="wrap sch4x-head-in">
         <a class="sch4x-brand" href="#/" aria-label="${esc(s.name || "বিদ্যালয়")} — হোম">
           <span class="sch4x-crest">${s.logo_data
-            ? `<img src="${esc(s.logo_data)}" alt="">` : crestSvg}</span>
+            ? `<img src="${esc(safeImgUrl(s.logo_data))}" alt="">` : crestSvg}</span>
           <span><span class="sch4x-brand-name">${esc(s.name || "বিদ্যালয়")}</span>
           ${enName ? `<span class="sch4x-brand-en">${esc(enName)}</span>` : ""}
           ${subLine ? `<span class="sch4x-brand-slogan">${esc(subLine)}</span>` : ""}</span>
@@ -1063,8 +1090,8 @@
         s.address ? `<p>${esc(cleanText(s.address))}</p>` : "",
         phone5 ? `<p>ফোন: <a href="tel:${esc(phone5)}">${esc(s.phone)}</a></p>` : "",
         email5 ? `<p><a href="mailto:${esc(email5)}">${esc(email5)}</a></p>` : "",
-        s.facebook_url ? `<a href="${esc(s.facebook_url)}" target="_blank" rel="noopener">Facebook পেজ</a>` : "",
-        s.youtube_url ? `<a href="${esc(s.youtube_url)}" target="_blank" rel="noopener">YouTube চ্যানেল</a>` : "",
+        s.facebook_url ? `<a href="${esc(safeUrl(s.facebook_url))}" target="_blank" rel="noopener">Facebook পেজ</a>` : "",
+        s.youtube_url ? `<a href="${esc(safeUrl(s.youtube_url))}" target="_blank" rel="noopener">YouTube চ্যানেল</a>` : "",
       ].filter(Boolean);
       document.body.style.overflow = "";
       const headBtns = onHome
@@ -1076,7 +1103,7 @@
       <header class="sch5x-head"><div class="wrap sch5x-hbar">
         <a class="sch5x-brand" href="#/" aria-label="${esc(s.name || "বিদ্যালয়")} — হোম">
           <span class="sch5x-logo">${s.logo_data
-            ? `<img src="${esc(s.logo_data)}" alt="">` : lampSvg}</span>
+            ? `<img src="${esc(safeImgUrl(s.logo_data))}" alt="">` : lampSvg}</span>
           <span><b>${esc(s.name || "বিদ্যালয়")}</b>
           ${enName ? `<span class="sch5x-brand-en">${esc(enName)}</span>` : ""}
           ${subLine ? `<span>${esc(subLine)}</span>` : ""}</span>
@@ -1235,6 +1262,11 @@
   }
 
   const taka = (n) => "৳" + Number(n || 0).toLocaleString("bn-BD", { maximumFractionDigits: 2 });
+  // step45: বেশি দেওয়া টাকা advance, ইভেন্টের পরিশোধ is_event
+  const advanceStat = (v, label) => Number(v) > 0
+    ? `<div class="stat"><strong>${taka(v)}</strong><span>${label || "অগ্রিম জমা"}</span></div>` : "";
+  const eventBadge = (pay) => pay && pay.is_event
+    ? ` <span class="badge warn">ইভেন্ট ফি</span>` : "";
   const todayStr = () => { const d = new Date(); return d.getFullYear() + "-" +
     String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
   const monthStr = () => todayStr().slice(0, 7);
@@ -1536,11 +1568,11 @@
       email ? [P.mail, "ইমেইল", `<a href="mailto:${esc(email)}">${esc(email)}</a>`] : null,
       [P.clock, "অফিস সময়", esc(s.office_hours || "শনিবার–বৃহস্পতিবার, সকাল ৯টা – বিকাল ৪টা")],
       s.facebook_url ? [P.fb, "Facebook",
-        `<a href="${esc(s.facebook_url)}" target="_blank" rel="noopener">Facebook পেজ</a>`] : null,
+        `<a href="${esc(safeUrl(s.facebook_url))}" target="_blank" rel="noopener">Facebook পেজ</a>`] : null,
       s.youtube_url ? [P.yt, "YouTube",
-        `<a href="${esc(s.youtube_url)}" target="_blank" rel="noopener">YouTube চ্যানেল</a>`] : null,
+        `<a href="${esc(safeUrl(s.youtube_url))}" target="_blank" rel="noopener">YouTube চ্যানেল</a>`] : null,
       s.map_url ? [P.pin, "মানচিত্র",
-        `<a href="${esc(s.map_url)}" target="_blank" rel="noopener">মানচিত্রে দেখুন</a>`] : null,
+        `<a href="${esc(safeUrl(s.map_url))}" target="_blank" rel="noopener">মানচিত্রে দেখুন</a>`] : null,
     ].filter(Boolean);
     const showContact = secOn("contact") &&
       (s.address || phone || email || s.facebook_url || s.youtube_url || s.map_url);
@@ -1556,7 +1588,7 @@
             <a class="tpl2-btn tpl2-btn-ghost" href="#/about">আমাদের সম্পর্কে জানুন</a>
           </div>
         </div>
-        <div class="tpl2-hero-img"><img src="${esc(d.photos[0].src)}" alt="${esc(d.photos[0].caption || s.name || "")}"></div>
+        <div class="tpl2-hero-img"><img src="${esc(safeImgUrl(d.photos[0].src))}" alt="${esc(d.photos[0].caption || s.name || "")}"></div>
       </div></div>
 
       ${stats.length ? `<div class="tpl2-stats"><div class="tpl2-stats-in"
@@ -1575,7 +1607,7 @@
           ${d.notices.slice(0, 4).map(noticeRow).join("")}
         </div>` : ""}
         ${showPrincipal ? `<div class="tpl2-card tpl2-principal">
-          <img src="${esc(principalPhoto)}" alt="${esc(principalName)}" loading="lazy">
+          <img src="${esc(safeImgUrl(principalPhoto))}" alt="${esc(principalName)}" loading="lazy">
           <div class="tpl2-card-pad">
             <h2>প্রিন্সিপালের বার্তা</h2>
             <blockquote>“${esc(principalMsg)}”</blockquote>
@@ -1620,7 +1652,7 @@
         ${secHead(P.image, "ছবির গ্যালারি")}
         <p class="tpl2-sec-intro">মাদ্রাসার কিছু ছবি।</p>
         <div class="tpl2-gallery">${d.photos.slice(0, 6).map((ph) => `
-          <figure><img src="${esc(ph.src)}" alt="${esc(ph.caption || "")}" loading="lazy">
+          <figure><img src="${esc(safeImgUrl(ph.src))}" alt="${esc(ph.caption || "")}" loading="lazy">
           ${ph.caption ? `<figcaption>${esc(ph.caption)}</figcaption>` : ""}</figure>`).join("")}
         </div></section>` : ""}
 
@@ -1756,18 +1788,18 @@
       email ? ["ইমেইল", `<a href="mailto:${esc(email)}">${esc(email)}</a>`] : null,
       ["অফিস সময়", esc(s.office_hours || "শনিবার–বৃহস্পতিবার, সকাল ৯টা – বিকাল ৪টা")],
       s.facebook_url ? ["Facebook",
-        `<a href="${esc(s.facebook_url)}" target="_blank" rel="noopener">Facebook পেজ</a>`] : null,
+        `<a href="${esc(safeUrl(s.facebook_url))}" target="_blank" rel="noopener">Facebook পেজ</a>`] : null,
       s.youtube_url ? ["YouTube",
-        `<a href="${esc(s.youtube_url)}" target="_blank" rel="noopener">YouTube চ্যানেল</a>`] : null,
+        `<a href="${esc(safeUrl(s.youtube_url))}" target="_blank" rel="noopener">YouTube চ্যানেল</a>`] : null,
       s.map_url ? ["মানচিত্র",
-        `<a href="${esc(s.map_url)}" target="_blank" rel="noopener">মানচিত্রে দেখুন</a>`] : null,
+        `<a href="${esc(safeUrl(s.map_url))}" target="_blank" rel="noopener">মানচিত্রে দেখুন</a>`] : null,
     ].filter(Boolean);
     const showContact = secOn("contact") &&
       (s.address || phone || email || s.facebook_url || s.youtube_url || s.map_url);
     shell(`
       ${tplAlerts()}
       <div class="tpl3-hero">
-        <img src="${esc(d.photos[0].src)}" alt="${esc(d.photos[0].caption || s.name || "")}">
+        <img src="${esc(safeImgUrl(d.photos[0].src))}" alt="${esc(d.photos[0].caption || s.name || "")}">
         <div class="tpl3-hero-shade"></div>
         <div class="tpl3-hero-text"><div class="tpl3-hero-in">
           <div class="tpl3-bismillah">بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ</div>
@@ -1808,7 +1840,7 @@
         ${showPrincipal ? `<div class="tpl3-principal">
           <div class="tpl3-sec-head"><h2>প্রিন্সিপালের বার্তা</h2></div>
           <p class="tpl3-sec-sub">&nbsp;</p>
-          <img src="${esc(principalPhoto)}" alt="${esc(principalName)}" loading="lazy">
+          <img src="${esc(safeImgUrl(principalPhoto))}" alt="${esc(principalName)}" loading="lazy">
           <blockquote>“${esc(principalMsg)}”</blockquote>
           <div class="tpl3-who"><b>${esc(principalName)}</b>
           <span>${esc(principalDesig)}${s.name ? ", " + esc(s.name) : ""}</span></div>
@@ -1839,7 +1871,7 @@
         <div class="tpl3-sec-head"><h2>ছবির গ্যালারি</h2></div>
         <p class="tpl3-sec-sub">মাদ্রাসার কিছু ছবি।</p>
         <div class="tpl3-gallery">${d.photos.slice(0, 6).map((ph) => `
-          <figure><img src="${esc(ph.src)}" alt="${esc(ph.caption || "")}" loading="lazy">
+          <figure><img src="${esc(safeImgUrl(ph.src))}" alt="${esc(ph.caption || "")}" loading="lazy">
           ${ph.caption ? `<figcaption>${esc(ph.caption)}</figcaption>` : ""}</figure>`).join("")}
         </div>
       </div></section>` : ""}
@@ -2047,18 +2079,18 @@
       email ? ["ইমেইল", `<a href="mailto:${esc(email)}">${esc(email)}</a>`] : null,
       ["অফিস সময়", esc(s.office_hours || "শনিবার — বৃহস্পতিবার, সকাল ৯টা — বিকেল ৪টা")],
       s.facebook_url ? ["Facebook",
-        `<a href="${esc(s.facebook_url)}" target="_blank" rel="noopener">Facebook পেজ</a>`] : null,
+        `<a href="${esc(safeUrl(s.facebook_url))}" target="_blank" rel="noopener">Facebook পেজ</a>`] : null,
       s.youtube_url ? ["YouTube",
-        `<a href="${esc(s.youtube_url)}" target="_blank" rel="noopener">YouTube চ্যানেল</a>`] : null,
+        `<a href="${esc(safeUrl(s.youtube_url))}" target="_blank" rel="noopener">YouTube চ্যানেল</a>`] : null,
       s.map_url ? ["মানচিত্র",
-        `<a href="${esc(s.map_url)}" target="_blank" rel="noopener">মানচিত্রে দেখুন</a>`] : null,
+        `<a href="${esc(safeUrl(s.map_url))}" target="_blank" rel="noopener">মানচিত্রে দেখুন</a>`] : null,
     ].filter(Boolean);
     const showContact = secOn("contact") &&
       (s.address || phone || email || s.facebook_url || s.youtube_url || s.map_url);
     shell(`
       ${tplAlerts()}
       <section class="tpl4-hero">
-        ${heroPhoto ? `<img class="tpl4-hero-img" src="${esc(heroPhoto.src)}" alt="${esc(heroPhoto.caption || s.name || "")}">` : ""}
+        ${heroPhoto ? `<img class="tpl4-hero-img" src="${esc(safeImgUrl(heroPhoto.src))}" alt="${esc(heroPhoto.caption || s.name || "")}">` : ""}
         <div class="wrap">
           <div class="tpl4-hero-grid${showNotices ? "" : " tpl4-grid1"}">
             <div>
@@ -2095,7 +2127,7 @@
 
       ${(showPrincipal || showAbout) ? `<section class="tpl4-sec tpl4-band"><div class="wrap">
         ${(showPrincipal || aboutText) ? `<div class="tpl4-split${splitPhoto ? "" : " tpl4-grid1"}">
-          ${splitPhoto ? `<img src="${esc(splitPhoto)}" alt="${esc(showPrincipal ? principalName : (s.name || ""))}" loading="lazy">` : ""}
+          ${splitPhoto ? `<img src="${esc(safeImgUrl(splitPhoto))}" alt="${esc(showPrincipal ? principalName : (s.name || ""))}" loading="lazy">` : ""}
           <div>
             ${showPrincipal ? `<h2>প্রিন্সিপালের বার্তা</h2>
             ${paras(principalMsg)}
@@ -2122,7 +2154,7 @@
       ${secOn("gallery") && moduleOn("gallery") && realPhotos.length ? `<section class="tpl4-sec tpl4-band"><div class="wrap">
         ${secHead("গ্যালারি", "মাদ্রাসার কিছু মুহূর্ত")}
         <div class="tpl4-gal-grid">${realPhotos.slice(0, 6).map((ph) => `
-          <img src="${esc(ph.src)}" alt="${esc(ph.caption || "")}" loading="lazy">`).join("")}
+          <img src="${esc(safeImgUrl(ph.src))}" alt="${esc(ph.caption || "")}" loading="lazy">`).join("")}
         </div>
       </div></section>` : ""}
 
@@ -2244,7 +2276,7 @@
               <a class="tpl5-btn" href="#/about">আমাদের সম্পর্কে</a>
             </div>
           </div>
-          <div class="tpl5-hero-img"><img src="${esc(d.photos[0].src)}" alt="${esc(d.photos[0].caption || s.name || "")}"></div>
+          <div class="tpl5-hero-img"><img src="${esc(safeImgUrl(d.photos[0].src))}" alt="${esc(d.photos[0].caption || s.name || "")}"></div>
         </div>
         ${d.stats.length ? `<div class="tpl5-stats">${d.stats.map(([n, l]) =>
           `<div class="tpl5-stat"><b>${bnDigits(n)}</b><span>${l}</span></div>`).join("")}</div>` : ""}
@@ -2258,7 +2290,7 @@
       ${(principalName && principalMsg) ? `<section class="tpl5-sec">
         ${secHead("মুহতামিমের বার্তা")}
         <div class="tpl5-principal">
-          <img src="${esc(principalPhoto)}" alt="${esc(principalName)}" loading="lazy">
+          <img src="${esc(safeImgUrl(principalPhoto))}" alt="${esc(principalName)}" loading="lazy">
           <div>
             <blockquote>${esc(principalMsg)}</blockquote>
             <div class="tpl5-who"><b>${esc(principalName)}</b>
@@ -2296,7 +2328,7 @@
       ${moduleOn("gallery") && d.photos.length > 1 ? `<section class="tpl5-sec">
         ${secHead("ছবির গ্যালারি")}
         <div class="tpl5-gal">${d.photos.map((ph) => `
-          <figure><img src="${esc(ph.src)}" alt="${esc(ph.caption || "")}" loading="lazy">
+          <figure><img src="${esc(safeImgUrl(ph.src))}" alt="${esc(ph.caption || "")}" loading="lazy">
           ${ph.caption ? `<figcaption>${esc(ph.caption)}</figcaption>` : ""}</figure>`).join("")}
         </div>
       </section>` : ""}
@@ -2444,7 +2476,7 @@
     return `<section class="${p}-sec ${mode === "scroll" ? "" : p + "-band"}"><div class="wrap">
       <div class="${p}-sec-head"><h2>ছবির গ্যালারি</h2><a href="#/gallery">সব ছবি →</a></div>
       <div class="${p}-gallery">${d.photos.slice(0, mode === "scroll" ? 8 : 4).map((ph) => `
-        <figure><img src="${esc(ph.src)}" alt="${esc(ph.caption || "")}" loading="lazy">
+        <figure><img src="${esc(safeImgUrl(ph.src))}" alt="${esc(ph.caption || "")}" loading="lazy">
         ${ph.caption ? `<figcaption>${esc(ph.caption)}</figcaption>` : ""}</figure>`).join("")}</div>
     </div></section>`;
   }
@@ -2452,7 +2484,7 @@
     if (!d.principalName && !d.principalText) return "";
     return `<section class="${p}-sec"><div class="wrap ${p}-principal">
       ${d.principalPhoto
-        ? `<img class="${p}-ava ${p}-ava-lg teacher-photo" src="${esc(d.principalPhoto)}" alt="" loading="lazy">`
+        ? `<img class="${p}-ava ${p}-ava-lg teacher-photo" src="${esc(safeImgUrl(d.principalPhoto))}" alt="" loading="lazy">`
         : `<span class="${p}-ava ${p}-ava-lg" aria-hidden="true">${esc((d.principalName || "প").charAt(0))}</span>`}
       <div><div class="${p}-sec-head"><h2>প্রধান শিক্ষকের বাণী</h2></div>
       ${d.principalText ? `<p>${esc(d.principalText)}</p>` : ""}
@@ -2546,7 +2578,7 @@
       const initial = String(t.name || "").trim().replace(/^মোঃ\s*/, "").charAt(0);
       return `<div class="sch2x-teacher">
         ${t.photo_data
-          ? `<img class="sch2x-avatar teacher-photo" src="${esc(t.photo_data)}" alt="" loading="lazy">`
+          ? `<img class="sch2x-avatar teacher-photo" src="${esc(safeImgUrl(t.photo_data))}" alt="" loading="lazy">`
           : `<div class="sch2x-avatar" aria-hidden="true">${esc(initial)}</div>`}
         <h3>${esc(t.name)}</h3>
         ${t.designation ? `<div class="sch2x-role">${esc(t.designation)}</div>` : ""}
@@ -2566,16 +2598,16 @@
       email ? [`<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>`,
         "ইমেইল", `<a href="mailto:${esc(email)}">${esc(email)}</a>`] : null,
       s.facebook_url ? [`<path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z"/>`,
-        "Facebook", `<a href="${esc(s.facebook_url)}" target="_blank" rel="noopener">Facebook পেজ</a>`] : null,
+        "Facebook", `<a href="${esc(safeUrl(s.facebook_url))}" target="_blank" rel="noopener">Facebook পেজ</a>`] : null,
       s.youtube_url ? [`<rect x="2" y="5" width="20" height="14" rx="4"/><path d="m10 9 5 3-5 3z"/>`,
-        "YouTube", `<a href="${esc(s.youtube_url)}" target="_blank" rel="noopener">YouTube চ্যানেল</a>`] : null,
+        "YouTube", `<a href="${esc(safeUrl(s.youtube_url))}" target="_blank" rel="noopener">YouTube চ্যানেল</a>`] : null,
       s.map_url ? [`<path d="M12 21s-7-5.5-7-11a7 7 0 0 1 14 0c0 5.5-7 11-7 11Z"/><circle cx="12" cy="10" r="2.6"/>`,
-        "মানচিত্র", `<a href="${esc(s.map_url)}" target="_blank" rel="noopener">মানচিত্রে দেখুন</a>`] : null,
+        "মানচিত্র", `<a href="${esc(safeUrl(s.map_url))}" target="_blank" rel="noopener">মানচিত্রে দেখুন</a>`] : null,
     ].filter(Boolean);
     const showContact = secOn("contact") && cinfo.length;
     shell(`${schAlerts()}
       <div class="sch2x-hero${heroPhoto ? "" : " sch2x-hero-plain"}">
-        ${heroPhoto ? `<img src="${esc(heroPhoto.src)}" alt="${esc(heroPhoto.caption || s.name || "")}">` : ""}
+        ${heroPhoto ? `<img src="${esc(safeImgUrl(heroPhoto.src))}" alt="${esc(heroPhoto.caption || s.name || "")}">` : ""}
         <div class="sch2x-hero-shade"></div>
         <div class="sch2x-hero-text"><div class="wrap">
           <h1>${esc(heroTitle("আলোকিত মানুষ গড়ার প্রত্যয়ে এগিয়ে চলা"))}</h1>
@@ -2617,7 +2649,7 @@
       ${showPrincipal ? `<section class="sch2x-sec"><div class="wrap">
         <div class="sch2x-headmaster">
           ${d.principalPhoto
-            ? `<img src="${esc(d.principalPhoto)}" alt="${esc(d.principalName)}" loading="lazy">`
+            ? `<img src="${esc(safeImgUrl(d.principalPhoto))}" alt="${esc(d.principalName)}" loading="lazy">`
             : `<div class="sch2x-hm-ava" aria-hidden="true">${esc(String(d.principalName).trim().replace(/^মোঃ\s*/, "").charAt(0))}</div>`}
           <div class="sch2x-hm-text">
             <h2>প্রধান শিক্ষকের বাণী</h2>
@@ -2641,7 +2673,7 @@
         <div class="sch2x-gallery-grid"
           ${galleryPhotos.length < 4 ? `style="grid-template-columns:repeat(${galleryPhotos.length},1fr)"` : ""}>
           ${galleryPhotos.slice(0, 4).map((ph) => `<figure>
-            <img src="${esc(ph.src)}" alt="${esc(ph.caption || "")}" loading="lazy">
+            <img src="${esc(safeImgUrl(ph.src))}" alt="${esc(ph.caption || "")}" loading="lazy">
             ${ph.caption ? `<figcaption>${esc(ph.caption)}</figcaption>` : ""}
           </figure>`).join("")}
         </div>
@@ -2923,7 +2955,7 @@
       const exp = cleanText(t.experience || "");
       return `<div class="sch3x-list-row">
         ${t.photo_data
-          ? `<img class="sch3x-avatar teacher-photo" src="${esc(t.photo_data)}" alt="" loading="lazy">`
+          ? `<img class="sch3x-avatar teacher-photo" src="${esc(safeImgUrl(t.photo_data))}" alt="" loading="lazy">`
           : `<div class="sch3x-avatar" aria-hidden="true">${esc(initial(t.name))}</div>`}
         <div class="sch3x-main"><b>${esc(t.name)}</b>${t.designation ? `<span>${esc(t.designation)}</span>` : ""}</div>
         ${(qual || exp) ? `<div class="sch3x-side">${qual ? `<b>${esc(qual)}</b>` : ""}${exp ? esc(exp) : ""}</div>` : ""}
@@ -2938,11 +2970,11 @@
       email ? [P.mail, "ইমেইল", `<a href="mailto:${esc(email)}">${esc(email)}</a>`] : null,
       s.office_hours ? [P.clock, "অফিস সময়", esc(s.office_hours)] : null,
       s.facebook_url ? [P.fb, "Facebook",
-        `<a href="${esc(s.facebook_url)}" target="_blank" rel="noopener">Facebook পেজ</a>`] : null,
+        `<a href="${esc(safeUrl(s.facebook_url))}" target="_blank" rel="noopener">Facebook পেজ</a>`] : null,
       s.youtube_url ? [P.yt, "YouTube",
-        `<a href="${esc(s.youtube_url)}" target="_blank" rel="noopener">YouTube চ্যানেল</a>`] : null,
+        `<a href="${esc(safeUrl(s.youtube_url))}" target="_blank" rel="noopener">YouTube চ্যানেল</a>`] : null,
       s.map_url ? [P.pin, "মানচিত্র",
-        `<a href="${esc(s.map_url)}" target="_blank" rel="noopener">মানচিত্রে দেখুন</a>`] : null,
+        `<a href="${esc(safeUrl(s.map_url))}" target="_blank" rel="noopener">মানচিত্রে দেখুন</a>`] : null,
     ].filter(Boolean);
     const showContact = secOn("contact") && cinfo.length;
     shell(`${schAlerts()}
@@ -2958,12 +2990,12 @@
             ${stats.map(([n, l]) => `<div><b>${esc(n)}</b><span>${esc(l)}</span></div>`).join("")}
           </div>` : ""}
         </div>
-        ${heroPhoto ? `<div class="sch3x-hero-img"><img src="${esc(heroPhoto.src)}" alt="${esc(heroPhoto.caption || s.name || "")}"></div>` : ""}
+        ${heroPhoto ? `<div class="sch3x-hero-img"><img src="${esc(safeImgUrl(heroPhoto.src))}" alt="${esc(heroPhoto.caption || s.name || "")}"></div>` : ""}
       </div></section>
 
       ${showPrincipal ? `<section class="sch3x-sec"><div class="wrap sch3x-head-grid">
         ${d.principalPhoto
-          ? `<div class="sch3x-head-photo"><img src="${esc(d.principalPhoto)}" alt="${esc(d.principalName)}" loading="lazy"></div>`
+          ? `<div class="sch3x-head-photo"><img src="${esc(safeImgUrl(d.principalPhoto))}" alt="${esc(d.principalName)}" loading="lazy"></div>`
           : `<div class="sch3x-head-photo sch3x-head-ava" aria-hidden="true">${esc(initial(d.principalName))}</div>`}
         <div class="sch3x-head-text">
           <h2>প্রধান শিক্ষকের বাণী</h2>
@@ -3009,7 +3041,7 @@
         <div class="sch3x-gallery"
           ${galleryPhotos.length < 3 ? `style="grid-template-columns:repeat(${galleryPhotos.length},1fr)"` : ""}>
           ${galleryPhotos.slice(0, 6).map((ph) => `<figure>
-            <img src="${esc(ph.src)}" alt="${esc(ph.caption || "")}" loading="lazy">
+            <img src="${esc(safeImgUrl(ph.src))}" alt="${esc(ph.caption || "")}" loading="lazy">
             ${ph.caption ? `<figcaption>${esc(ph.caption)}</figcaption>` : ""}
           </figure>`).join("")}
         </div>
@@ -3555,7 +3587,7 @@
       const meta = [qual, exp].filter(Boolean).join(" · ");
       return `<article class="sch4x-card sch4x-teacher">
         ${t.photo_data
-          ? `<img class="sch4x-avatar teacher-photo" src="${esc(t.photo_data)}" alt="" loading="lazy">`
+          ? `<img class="sch4x-avatar teacher-photo" src="${esc(safeImgUrl(t.photo_data))}" alt="" loading="lazy">`
           : `<div class="sch4x-avatar" aria-hidden="true">${esc(initial(t.name))}</div>`}
         <h3>${esc(t.name)}</h3>
         ${t.designation ? `<div class="sch4x-teacher-sub">${esc(t.designation)}</div>` : ""}
@@ -3588,11 +3620,11 @@
         `<a href="mailto:${esc(email)}">${esc(email)}</a>`] : null,
       s.office_hours ? [SCH4X_P.clock, "অফিস সময়", esc(s.office_hours)] : null,
       s.facebook_url ? [SCH4X_P.fb, "Facebook",
-        `<a href="${esc(s.facebook_url)}" target="_blank" rel="noopener">Facebook পেজ</a>`] : null,
+        `<a href="${esc(safeUrl(s.facebook_url))}" target="_blank" rel="noopener">Facebook পেজ</a>`] : null,
       s.youtube_url ? [SCH4X_P.yt, "YouTube",
-        `<a href="${esc(s.youtube_url)}" target="_blank" rel="noopener">YouTube চ্যানেল</a>`] : null,
+        `<a href="${esc(safeUrl(s.youtube_url))}" target="_blank" rel="noopener">YouTube চ্যানেল</a>`] : null,
       s.map_url ? [SCH4X_P.pin, "মানচিত্র",
-        `<a href="${esc(s.map_url)}" target="_blank" rel="noopener">মানচিত্রে দেখুন</a>`] : null,
+        `<a href="${esc(safeUrl(s.map_url))}" target="_blank" rel="noopener">মানচিত্রে দেখুন</a>`] : null,
     ].filter(Boolean);
     const showContact = secOn("contact") && cinfo.length;
     shell(`${schAlerts()}
@@ -3600,7 +3632,7 @@
       <div class="sch4x-main-col">
         <div class="sch4x-card sch4x-hero">
           <div class="sch4x-hero-fig${heroPhoto ? "" : " sch4x-hero-plain"}">
-            ${heroPhoto ? `<img src="${esc(heroPhoto.src)}" alt="${esc(heroPhoto.caption || s.name || "")}">` : ""}
+            ${heroPhoto ? `<img src="${esc(safeImgUrl(heroPhoto.src))}" alt="${esc(heroPhoto.caption || s.name || "")}">` : ""}
             <div class="sch4x-hero-cap">
               <h1>${esc(heroTitle("জ্ঞান, শৃঙ্খলা ও মানবিকতায় গড়ে উঠুক প্রতিটি শিক্ষার্থী"))}</h1>
               <p>${esc(heroText("মানসম্মত শিক্ষা, শৃঙ্খলা ও নৈতিক মূল্যবোধে শিক্ষার্থীদের গড়ে তোলাই আমাদের অঙ্গীকার।").slice(0, 220))}</p>
@@ -3624,7 +3656,7 @@
                 ${features.length ? `<ul class="sch4x-features">${features.map((f) =>
                   `<li>${sch4xIcon(SCH4X_P.check, 2.2)}${esc(f)}</li>`).join("")}</ul>` : ""}
               </div>
-              ${welcomePhoto ? `<img src="${esc(welcomePhoto.src)}" alt="${esc(welcomePhoto.caption || s.name || "")}" loading="lazy">` : ""}
+              ${welcomePhoto ? `<img src="${esc(safeImgUrl(welcomePhoto.src))}" alt="${esc(welcomePhoto.caption || s.name || "")}" loading="lazy">` : ""}
             </div>
           </div>
         </section>` : ""}
@@ -3648,7 +3680,7 @@
           ${secHead("গ্যালারি")}
           <div class="sch4x-gallery">
             ${galleryPhotos.slice(0, 4).map((ph) => `<button class="sch4x-g-item" type="button" data-sch4x-lightbox="" data-sch4x-caption="${esc(ph.caption || "")}">
-              <img src="${esc(ph.src)}" alt="${esc(ph.caption || "")}" loading="lazy">
+              <img src="${esc(safeImgUrl(ph.src))}" alt="${esc(ph.caption || "")}" loading="lazy">
               ${ph.caption ? `<figcaption>${esc(ph.caption)}</figcaption>` : ""}
             </button>`).join("")}
           </div>
@@ -3677,7 +3709,7 @@
           <div class="sch4x-side-head">${sch4xIcon(SCH4X_P.chat)}<h3>প্রধান শিক্ষকের বাণী</h3></div>
           <div class="sch4x-side-body sch4x-principal">
             ${d.principalPhoto
-              ? `<img class="sch4x-avatar sch4x-avatar-lg teacher-photo" src="${esc(d.principalPhoto)}" alt="${esc(d.principalName)}" loading="lazy">`
+              ? `<img class="sch4x-avatar sch4x-avatar-lg teacher-photo" src="${esc(safeImgUrl(d.principalPhoto))}" alt="${esc(d.principalName)}" loading="lazy">`
               : `<div class="sch4x-avatar sch4x-avatar-lg" aria-hidden="true">${esc(initial(d.principalName))}</div>`}
             <h4>${esc(d.principalName)}</h4>
             <div class="sch4x-principal-role">${esc(d.principalDesignation)}</div>
@@ -3821,7 +3853,7 @@
         .filter(Boolean).join(" · ");
       return `<div class="sch5x-row">
         ${t.photo_data
-          ? `<img class="sch5x-avatar teacher-photo" src="${esc(t.photo_data)}" alt="" loading="lazy">`
+          ? `<img class="sch5x-avatar teacher-photo" src="${esc(safeImgUrl(t.photo_data))}" alt="" loading="lazy">`
           : `<span class="sch5x-avatar" aria-hidden="true">${esc(initial(t.name))}</span>`}
         <div><h3>${esc(t.name)}</h3>${sub ? `<p>${esc(sub)}</p>` : ""}</div>
       </div>`;
@@ -3837,11 +3869,11 @@
         `<a href="mailto:${esc(email)}">${esc(email)}</a>`] : null,
       s.office_hours ? [P.clock, "অফিস সময়", esc(s.office_hours)] : null,
       s.facebook_url ? [P.fb, "Facebook",
-        `<a href="${esc(s.facebook_url)}" target="_blank" rel="noopener">Facebook পেজ</a>`] : null,
+        `<a href="${esc(safeUrl(s.facebook_url))}" target="_blank" rel="noopener">Facebook পেজ</a>`] : null,
       s.youtube_url ? [P.yt, "YouTube",
-        `<a href="${esc(s.youtube_url)}" target="_blank" rel="noopener">YouTube চ্যানেল</a>`] : null,
+        `<a href="${esc(safeUrl(s.youtube_url))}" target="_blank" rel="noopener">YouTube চ্যানেল</a>`] : null,
       s.map_url ? [P.pin, "মানচিত্র",
-        `<a href="${esc(s.map_url)}" target="_blank" rel="noopener">মানচিত্রে দেখুন</a>`] : null,
+        `<a href="${esc(safeUrl(s.map_url))}" target="_blank" rel="noopener">মানচিত্রে দেখুন</a>`] : null,
     ].filter(Boolean);
     const showContact = secOn("contact") && cinfo.length;
     shell(`${schAlerts()}
@@ -3856,7 +3888,7 @@
             ? `<button class="sch5x-btn" type="button" data-sch5x-scroll="sch5x-classes">শ্রেণিসমূহ দেখুন</button>`
             : `<a class="sch5x-btn" href="#/departments">শ্রেণিসমূহ দেখুন</a>`}
         </div>
-        ${heroPhoto ? `<img src="${esc(heroPhoto.src)}" alt="${esc(heroPhoto.caption || s.name || "")}">` : ""}
+        ${heroPhoto ? `<img src="${esc(safeImgUrl(heroPhoto.src))}" alt="${esc(heroPhoto.caption || s.name || "")}">` : ""}
       </div>
 
       ${stats.length ? `<div class="sch5x-stats sch5x-stats-${stats.length}">
@@ -3882,7 +3914,7 @@
       ${showPrincipal ? `<section class="sch5x-sec" id="sch5x-principal">
         <div class="sch5x-principal">
           ${d.principalPhoto
-            ? `<img src="${esc(d.principalPhoto)}" alt="${esc(d.principalName)}" loading="lazy">`
+            ? `<img src="${esc(safeImgUrl(d.principalPhoto))}" alt="${esc(d.principalName)}" loading="lazy">`
             : `<div class="sch5x-principal-ava" aria-hidden="true">${esc(initial(d.principalName))}</div>`}
           <div>
             <div class="sch5x-sec-head sch5x-sec-head-tight"><small>প্রধান শিক্ষকের বাণী</small></div>
@@ -3903,7 +3935,7 @@
         ${secHead("গ্যালারি", "বিদ্যালয় জীবনের ঝলক")}
         <div class="sch5x-gal">
           ${galleryPhotos.slice(0, 8).map((ph) => `<figure>
-            <img src="${esc(ph.src)}" alt="${esc(ph.caption || "")}" loading="lazy">
+            <img src="${esc(safeImgUrl(ph.src))}" alt="${esc(ph.caption || "")}" loading="lazy">
             ${ph.caption ? `<figcaption>${esc(ph.caption)}</figcaption>` : ""}
           </figure>`).join("")}
         </div>
@@ -4114,7 +4146,7 @@
           ${slides.length ? `<div class="hero3-photo">
             <div class="hero-arch">
               ${slides.map((p, i) => `<div class="hero-arch-slide ${i === 0 ? "on" : ""}">
-                <img src="${esc(p.src)}" alt="${esc(p.caption || "")}" ${i ? 'loading="lazy"' : ""}>
+                <img src="${esc(safeImgUrl(p.src))}" alt="${esc(p.caption || "")}" ${i ? 'loading="lazy"' : ""}>
               </div>`).join("")}
               <span class="hero-arch-caption" id="hero-caption">${esc(slides[0].caption || "")}</span>
             </div>
@@ -4179,7 +4211,7 @@
       </div></section>`}
       <section class="home-sec band-soft"><div class="wrap about-cols">
         ${slides.length ? `<div class="about-photo-wrap">
-          <img class="about-photo" src="${esc(school ? slides[0].src : "/img/building.webp")}" alt="${esc(school ? (slides[0].caption || s.name || "") : "মাদ্রাসা ভবন")}">
+          <img class="about-photo" src="${esc(safeImgUrl(school ? slides[0].src : "/img/building.webp"))}" alt="${esc(school ? (slides[0].caption || s.name || "") : "মাদ্রাসা ভবন")}">
           <div class="about-badge">${esc(s.name || "")}</div>
         </div>` : ""}
         <div class="about-text">
@@ -4191,7 +4223,7 @@
       ${moduleOn("gallery") && slides.length ? `<section class="home-sec"><div class="wrap">
         ${secHead("ছবি গ্যালারি", "আমাদের আঙিনার ঝলক")}
         <div class="home-gallery">${slides.slice(0, 4).map((p) => `
-          <figure><img src="${esc(p.src)}" alt="${esc(p.caption || "")}" loading="lazy">
+          <figure><img src="${esc(safeImgUrl(p.src))}" alt="${esc(p.caption || "")}" loading="lazy">
           <figcaption>${esc(p.caption || "")}</figcaption></figure>`).join("")}
         </div>
         <div class="btn-row" style="justify-content:center"><a class="btn btn-outline" href="#/gallery">সব ছবি দেখুন</a></div>
@@ -4507,7 +4539,7 @@
               <span class="dl-ic">${ICON.file}</span>
               <span class="dl-meta"><strong>${esc(cleanText(f.title))}</strong>
               ${f.category_name ? `<small>${esc(f.category_name)}</small>` : ""}</span>
-              <a class="btn plain small" href="${esc(f.file_url)}" download="${esc(f.file_name || f.title)}">${ICON.dl} ডাউনলোড</a>
+              <a class="btn plain small" href="${esc(safeUrl(f.file_url))}" download="${esc(f.file_name || f.title)}">${ICON.dl} ডাউনলোড</a>
             </div>`).join("")
           : `<p class="muted files-note">এখন আর কোনো ফাইল দেওয়া নেই। নতুন ফাইল এলে এখান থেকে ডাউনলোড করা যাবে।</p>`}
         </div>
@@ -4521,7 +4553,7 @@
     const g = sitePhotos();
     pageWrap("গ্যালারি", "ছবি গ্যালারি",
       `<div class="card page-card"><div class="gallery-grid gallery-big">${g.map((p) =>
-        `<figure><img src="${esc(p.src)}" alt="${esc(p.caption || "")}" loading="lazy"><figcaption>${esc(p.caption || "")}</figcaption></figure>`).join("")}</div></div>`,
+        `<figure><img src="${esc(safeImgUrl(p.src))}" alt="${esc(p.caption || "")}" loading="lazy"><figcaption>${esc(p.caption || "")}</figcaption></figure>`).join("")}</div></div>`,
       "#/gallery");
   }
   function pageContact() {
@@ -4560,7 +4592,7 @@
           <div class="head-social contact-social">${socialIcons()}</div>
         </div>
         <div class="contact-map">
-          ${s.map_url ? `<iframe title="মানচিত্র" src="${esc(s.map_url)}" loading="lazy"
+          ${s.map_url ? `<iframe title="মানচিত্র" src="${esc(safeImgUrl(s.map_url))}" loading="lazy"
               referrerpolicy="no-referrer-when-downgrade"></iframe>`
           : `<img src="/img/building.webp" alt="মাদ্রাসা ভবন">
              <div class="contact-map-info"><h3>${esc(s.name || "")}</h3>
@@ -4982,7 +5014,7 @@
     if (/ফ্রি ট্রায়ালের মেয়াদ পূর্ণ/.test(message || "")) {
       return `<div class="alert error">${esc(message)}
         <div class="btn-row" style="margin-top:10px">
-          <a class="btn" href="${esc(paymentUrl || "https://pathangon.com/payment")}"
+          <a class="btn" href="${esc(safeUrl(paymentUrl || "https://pathangon.com/payment"))}"
             target="_blank" rel="noopener">প্যাকেজ কিনুন</a></div></div>`;
     }
     return alertBox("error", message);
@@ -4992,7 +5024,13 @@
   // ১) নম্বর/ইউজারনেম ২) কোডের পেজ (উপরে নম্বর, নিচে আবার পাঠান)
   // ৩) নতুন পাসওয়ার্ডের পেজ ৪) নাম বসানো লগইন পেজ
   function passwordResetBox(msg, kind) {
+    // সুপার অ্যাডমিনের প্রতিষ্ঠান (slug) নেই, তাই slug-ওয়ালা
+    // password_reset_lookup তাঁর জন্য কাজ করে না। সুপারের ক্ষেত্রে
+    // slug-ছাড়া app_password_reset_* পথ: মোবাইল → কোড → সুপার
+    // অ্যাকাউন্ট বেছে নতুন PIN।
+    const isSuperReset = kind === "super";
     let resetId = null, verifyToken = null, identifier = "", masked = "";
+    let superChoice = null;
     const page = (title, inner) => {
       const isSuper = kind === "super";
       shell(`<section class="card${isSuper ? " super-login-card" : ""}" style="max-width:440px;margin:0 auto">
@@ -5014,17 +5052,33 @@
     // পেজ ১: নম্বর বা ইউজারনেম
     const pageId = () => {
       const prMsg = page("পাসওয়ার্ড ভুলে গেছেন?", `
-        <label>ব্যবহারকারীর নাম অথবা মোবাইল নম্বর</label>
-        <input id="pr-id" autocomplete="username" value="${esc(identifier)}">
+        <label>${isSuperReset ? "সুপার অ্যাডমিনের মোবাইল নম্বর"
+          : "ব্যবহারকারীর নাম অথবা মোবাইল নম্বর"}</label>
+        <input id="pr-id" autocomplete="username" value="${esc(identifier)}"
+          ${isSuperReset ? 'inputmode="tel" placeholder="01XXXXXXXXX"' : ""}>
         <div class="btn-row"><button class="btn" id="pr-lookup" type="button" style="flex:1">কোড পাঠান</button></div>`);
       const btn = document.getElementById("pr-lookup");
       document.getElementById("pr-id").focus();
       btn.onclick = busy(btn, "পাঠানো হচ্ছে…", prMsg, async () => {
         const ident = document.getElementById("pr-id").value.trim();
-        if (!ident) throw new Error("ব্যবহারকারীর নাম অথবা মোবাইল নম্বর দিন।");
+        if (!ident) throw new Error(isSuperReset
+          ? "সুপার অ্যাডমিনের মোবাইল নম্বর দিন।"
+          : "ব্যবহারকারীর নাম অথবা মোবাইল নম্বর দিন।");
         identifier = ident;
         const mobileLike = /^\+?8801[0-9]{9}$/.test(ident.replace(/[\s-]/g, ""))
           || /^01[0-9]{9}$/.test(ident.replace(/[\s-]/g, ""));
+        if (isSuperReset) {
+          if (!mobileLike) throw new Error(
+            "সঠিক মোবাইল নম্বর দিন (01 দিয়ে শুরু, ১১ সংখ্যা)।");
+          // এই RPC নিজেই কোড পাঠায় — আলাদা password_reset_send নয়
+          const r = await API.rpc("app_password_reset_start",
+            { p_mobile: ident });
+          if (!r || r.ok !== true)
+            throw new Error((r && r.error) || "কোড পাঠানো যায়নি।");
+          resetId = r.reset_id; masked = r.masked_mobile || "";
+          pageCode();
+          return;
+        }
         let r;
         try {
           r = await API.rpc("password_reset_lookup", {
@@ -5063,6 +5117,16 @@
         if (!r || r.ok !== true)
           throw new Error((r && r.error) || "কোড মেলেনি। আবার চেষ্টা করুন।");
         verifyToken = r.verify_token;
+        if (isSuperReset) {
+          const ch = await API.rpc("app_password_reset_choices", {
+            p_reset_id: resetId, p_verify_token: verifyToken });
+          if (!ch || ch.ok !== true)
+            throw new Error((ch && ch.error) || "আবার শুরু করুন।");
+          const mine = (ch.choices || []).find((c) => c.role === "super");
+          if (!mine) throw new Error(
+            "এই নম্বরে সুপার অ্যাডমিন অ্যাকাউন্ট পাওয়া যায়নি।");
+          superChoice = mine.choice_id;
+        }
         pageNewPin();
       });
       document.getElementById("pr-resend").onclick = async (ev) => {
@@ -5084,10 +5148,15 @@
       document.getElementById("pr-pin").focus();
       const btn = document.getElementById("pr-confirm");
       btn.onclick = busy(btn, "বদলানো হচ্ছে…", prMsg, async () => {
-        const r = await API.rpc("password_reset_set_pin", {
-          p_reset_id: resetId, p_verify_token: verifyToken,
-          p_new_pin: document.getElementById("pr-pin").value,
-        });
+        const r = isSuperReset
+          ? await API.rpc("app_password_reset_set_pin", {
+              p_reset_id: resetId, p_verify_token: verifyToken,
+              p_new_pin: document.getElementById("pr-pin").value,
+              p_choice: superChoice })
+          : await API.rpc("password_reset_set_pin", {
+              p_reset_id: resetId, p_verify_token: verifyToken,
+              p_new_pin: document.getElementById("pr-pin").value,
+            });
         if (!r || r.ok !== true)
           throw new Error((r && r.error) || "PIN বদল হয়নি। আবার চেষ্টা করুন।");
         // পেজ ৪: লগইন, উপরে ইউজারনেম/নম্বর বসানো, নিচে পাসওয়ার্ড
@@ -5168,7 +5237,7 @@
         <section class="card pa-child-card" id="g-children"><h2>${viewTitle}</h2>
         ${children.length ? children.map((c) => `
           <div class="pa-child-hero">
-            ${c.photo_data ? `<img class="pa-child-photo" src="${esc(c.photo_data)}" alt="">`
+            ${c.photo_data ? `<img class="pa-child-photo" src="${esc(safeImgUrl(c.photo_data))}" alt="">`
               : `<span class="pa-child-ava" aria-hidden="true">${esc(String(c.name || "").trim().charAt(0))}</span>`}
             <div><div class="pa-child-name name-font">${esc(c.name)}</div>
             <div class="pa-child-meta">${esc(c.class_name || "জামাত বসানো হয়নি")}${c.roll_no ? " · রোল " + esc(c.roll_no) : ""} · ${esc(settings().name || "")}</div>
@@ -5209,9 +5278,14 @@
       if (view !== "pin" && view !== "notices") for (const c of children) guardianChildSections(c, view);
       if (view === "notices") guardianExtraSections();
     } catch (e) {
-      store.guardian = null;
+      // শুধু লগইনের মেয়াদ শেষ হলেই টোকেন মোছা; নেটওয়ার্ক/সার্ভার
+      // এররে লগআউট নয় — আবার চেষ্টার বোতাম থাকবে।
+      const expired = /লগইন মেয়াদ/.test(e.message || "");
+      if (expired) store.guardian = null;
       guardianShell(`<section class="card">${alertBox("error", e.message)}
-        <div class="btn-row"><a class="btn" href="#/guardian-login">আবার লগইন করুন</a></div></section>`, view);
+        <div class="btn-row">${expired
+          ? `<a class="btn" href="#/guardian-login">আবার লগইন করুন</a>`
+          : `<button class="btn" type="button" onclick="location.reload()">আবার চেষ্টা করুন</button>`}</div></section>`, view);
     }
   }
 
@@ -5310,6 +5384,8 @@
               Number(at.leave) ? "ছুটি " + bnNum(at.leave) + " দিন" : "এই মাসে") : ""}
           ${fe ? (Number(fe.balance) > 0
             ? paStat("fees", "c-purple", taka(fe.balance), "বকেয়া ফি", "ফি বকেয়া আছে")
+            : Number(fe.advance) > 0
+            ? paStat("fees", "c-purple", taka(fe.advance), "অগ্রিম জমা", "বকেয়া নেই")
             : paStat("fees", "c-purple", "বকেয়া নেই", "ফি", "সব পরিশোধ")) : ""}
           ${moduleOn("exams") ? (ex
             ? paStat("results", "c-blue", bnNum(ex.obtained) + " / " + bnNum(ex.full_total),
@@ -5363,21 +5439,25 @@
             <div class="stat"><strong>${taka(r.total_due)}</strong><span>মোট নির্ধারিত</span></div>
             <div class="stat"><strong>${taka(r.total_paid)}</strong><span>পরিশোধ হয়েছে</span></div>
             <div class="stat"><strong>${taka(r.balance)}</strong><span>বকেয়া</span></div>
+            ${advanceStat(r.advance)}
           </div>
+          ${Number(r.advance) > 0 ? `<p class="muted">নির্ধারিত ফির বেশি ${taka(r.advance)} অগ্রিম জমা আছে — পরের ফিতে সমন্বয় হবে। ইভেন্ট ফির টাকা এই হিসাবে ধরা হয়নি।</p>` : ""}
           ${r.payments.length ? `<p class="muted" style="margin:12px 0 4px">পরিশোধের ইতিহাস ও ডিজিটাল রসিদ:</p>
           <div class="table-scroll"><table class="list">
             <thead><tr><th>তারিখ</th><th>খাত</th><th>পরিমাণ</th><th>রসিদ</th><th></th></tr></thead>
-            <tbody>${r.payments.map((p) => `<tr><td>${bnDate(p.paid_on)}</td><td>${esc(p.title)}<br><span class="muted">${METHOD[p.method] || p.method}</span></td><td>${taka(p.amount)}</td><td>${esc(p.receipt_no || "—")}</td><td><button class="btn plain small" type="button" data-g-receipt="${p.id}">রসিদ দেখুন</button></td></tr>`).join("")}</tbody>
+            <tbody>${r.payments.map((p, i) => `<tr><td>${bnDate(p.paid_on)}</td><td>${esc(p.title)}${eventBadge(p)}<br><span class="muted">${METHOD[p.method] || p.method}</span></td><td>${taka(p.amount)}</td><td>${esc(p.receipt_no || "—")}</td><td><button class="btn plain small" type="button" data-g-receipt="${i}">রসিদ দেখুন</button></td></tr>`).join("")}</tbody>
           </table></div>` : `<p class="muted">এখনো কোনো পরিশোধ হয়নি।</p>`}`;
         el.querySelectorAll("[data-g-receipt]").forEach((b) => b.onclick = () => {
-          const pay = r.payments.find((x) => x.id === b.dataset.gReceipt);
+          const pay = r.payments[Number(b.dataset.gReceipt)];
+          if (!pay) return;
           const st = r.student || c;
           receiptModal({ receipt_no: pay.receipt_no, paid_on: pay.paid_on,
             student_name: st.name, student_code: st.student_code,
             photo_data: st.photo_data, class_name: st.class_name,
             title: pay.title, amount: pay.amount, method: pay.method,
+            is_event: pay.is_event,
             total_due: r.total_due, total_paid: r.total_paid,
-            balance: r.balance });
+            balance: r.balance, advance: r.advance });
         });
       } catch (e) { el.innerHTML = alertBox("error", e.message); }
     }
@@ -5446,9 +5526,112 @@
             <span class="muted">· ${bnDate(d.diary_date)}${d.teacher_name ? " · " + esc(d.teacher_name) : ""}</span>
             ${d.homework ? `<div style="margin-top:4px"><strong>বাড়ির কাজ:</strong> ${esc(d.homework)}</div>` : ""}
             ${d.note ? `<div class="muted" style="margin-top:2px">${esc(d.note)}</div>` : ""}
+            <div class="btn-row" style="margin-top:6px">
+              <button class="btn plain small" type="button"
+                data-g-diary-comments="${d.id}" aria-expanded="false">মন্তব্য${Number(d.my_comment_count) > 0
+                  ? " (" + bnNum(d.my_comment_count) + ")" : ""} — দেখুন / লিখুন</button>
+            </div>
+            <div class="diary-comments" id="g-dc-${c.id}-${d.id}" hidden></div>
           </div>`).join("")
           : `<p class="muted">এখনো কোনো ডায়েরি দেওয়া হয়নি।</p>`;
+        el.querySelectorAll("[data-g-diary-comments]").forEach((btn) => {
+          btn.onclick = () => toggleGuardianDiaryComments(btn, c.id);
+        });
       } catch (e) { el.innerHTML = alertBox("error", e.message); }
+    };
+    // অভিভাবকের ডায়েরি মন্তব্য (step41 RPC): দেখা, লেখা, বদলানো, মোছা
+    const toggleGuardianDiaryComments = async (btn, studentId) => {
+      const entryId = btn.dataset.gDiaryComments;
+      const box = document.getElementById("g-dc-" + studentId + "-" + entryId);
+      if (!box) return;
+      if (!box.hidden) { box.hidden = true;
+        btn.setAttribute("aria-expanded", "false"); return; }
+      box.hidden = false; btn.setAttribute("aria-expanded", "true");
+      box.innerHTML = `<div class="spinner">মন্তব্য লোড হচ্ছে…</div>`;
+      const render = (list) => {
+        box.innerHTML = `
+          <div class="diary-comment-list">${list.length ? list.map((x) => `
+            <div class="diary-comment">
+              <div>${esc(x.body)}</div>
+              <div class="muted">${bnDate(x.created_at)}${x.updated_at
+                && x.updated_at !== x.created_at ? " · বদলানো হয়েছে" : ""}</div>
+              <div class="btn-row" style="margin-top:4px">
+                <button class="btn plain small" type="button"
+                  data-g-dc-edit="${x.id}">বদলান</button>
+                <button class="btn danger small" type="button"
+                  data-g-dc-del="${x.id}">মুছুন</button>
+              </div>
+            </div>`).join("")
+            : `<p class="muted">এখনো কোনো মন্তব্য দেননি।</p>`}</div>
+          <div class="g-dc-msg"></div>
+          <form class="g-dc-form">
+            <input type="hidden" name="comment_id">
+            <label>আপনার মন্তব্য</label>
+            <textarea name="body" rows="2" required maxlength="2000"
+              placeholder="শিক্ষকের জন্য কিছু লিখুন"></textarea>
+            <div class="btn-row">
+              <button class="btn small" type="submit">মন্তব্য পাঠান</button>
+              <button class="btn plain small" type="button"
+                data-g-dc-cancel hidden>বদলানো বাতিল</button>
+            </div>
+          </form>`;
+        const form = box.querySelector(".g-dc-form");
+        const msgEl = box.querySelector(".g-dc-msg");
+        const cancel = box.querySelector("[data-g-dc-cancel]");
+        const resetForm = () => { form.reset();
+          form.querySelector("[name=comment_id]").value = "";
+          form.querySelector("[type=submit]").textContent = "মন্তব্য পাঠান";
+          cancel.hidden = true; };
+        cancel.onclick = resetForm;
+        box.querySelectorAll("[data-g-dc-edit]").forEach((b) =>
+          b.onclick = () => {
+            const x = list.find((y) => y.id === b.dataset.gDcEdit);
+            if (!x) return;
+            form.querySelector("[name=comment_id]").value = x.id;
+            form.querySelector("[name=body]").value = x.body;
+            form.querySelector("[type=submit]").textContent = "মন্তব্য বদলে দিন";
+            cancel.hidden = false;
+            form.querySelector("[name=body]").focus();
+          });
+        box.querySelectorAll("[data-g-dc-del]").forEach((b) =>
+          b.onclick = async () => {
+            if (!confirm("মন্তব্যটা মুছে ফেলবেন?")) return;
+            b.disabled = true;
+            try {
+              await API.rpc("guardian_diary_comment_delete", {
+                p_token: store.guardian.token,
+                p_student_id: studentId, p_id: b.dataset.gDcDel });
+              load();
+            } catch (e) { msgEl.innerHTML = alertBox("error", e.message);
+              b.disabled = false; }
+          });
+        form.onsubmit = async (ev) => {
+          ev.preventDefault();
+          const fd = new FormData(form);
+          const body = String(fd.get("body") || "").trim();
+          if (!body) { msgEl.innerHTML =
+            alertBox("error", "মন্তব্য লিখুন।"); return; }
+          const submit = form.querySelector("[type=submit]");
+          submit.disabled = true; msgEl.innerHTML = "";
+          try {
+            await API.rpc("guardian_diary_comment_save", {
+              p_token: store.guardian.token,
+              p: { student_id: studentId, diary_entry_id: entryId,
+                id: fd.get("comment_id") || null, body } });
+            load();
+          } catch (e) { msgEl.innerHTML = alertBox("error", e.message); }
+          finally { submit.disabled = false; }
+        };
+      };
+      const load = async () => {
+        try {
+          const list = await API.rpc("guardian_diary_comments", {
+            p_token: store.guardian.token,
+            p_student_id: studentId, p_diary_entry_id: entryId });
+          render(Array.isArray(list) ? list : []);
+        } catch (e) { box.innerHTML = alertBox("error", e.message); }
+      };
+      load();
     };
     box.querySelectorAll("[data-g-load]").forEach((b) => b.onclick = () => {
       const k = b.dataset.gLoad;
@@ -5666,7 +5849,7 @@
         el.innerHTML = list.length ? list.map((f) => `<div class="notice-item file-row">
           <span><span class="name-font">${esc(f.title)}</span>
           ${f.category_name ? `<br><span class="muted">${esc(f.category_name)}</span>` : ""}</span>
-          <a class="btn plain small" href="${esc(f.file_url)}" download="${esc(f.file_name || f.title)}">ডাউনলোড</a>
+          <a class="btn plain small" href="${esc(safeUrl(f.file_url))}" download="${esc(f.file_name || f.title)}">ডাউনলোড</a>
           </div>`).join("")
           : `<p class="muted">এখন কোনো ফাইল নেই।</p>`;
       } catch (e) { el.innerHTML = alertBox("error", e.message); }
@@ -5693,7 +5876,7 @@
     gallery: ["gallery"], files: ["files"], notices: ["notices"],
     diary: ["diary"], complaints: ["complaints"] };
   function teacherMenuKeys() {
-    const keys = ["home", "home", "diary", "exams", "routine", "leave", "notices"];
+    const keys = ["home", "attendance", "diary", "exams", "routine", "leave", "notices"];
     const a = store.admin;
     (Array.isArray(a && a.duties) ? a.duties : []).forEach((d) => {
       (DUTY_MENU_KEYS[d] || []).forEach((k) => {
@@ -5703,20 +5886,20 @@
     return keys;
   }
   const ADMIN_MENU = [
-    ["home", "home", true],
+    ["home", "হোম", true],
     ["students", "ছাত্র", true], ["applications", "ভর্তি আবেদন", true],
     ["classes", "জামাত / ক্লাস", true], ["settings", "সেটিংস", true],
     ["sajan", "ওয়েবসাইট সাজান", true],
     ["assistant", "সহকারী শেখান", true],
     ["duty", "দায়িত্ব দিন", true],
-    ["attendance", "attendance", true], ["fees", "fees", true],
+    ["attendance", "হাজিরা", true], ["fees", "ফি ও বকেয়া", true],
     ["event-fees", "ইভেন্ট ফি", true, "fees"],
     ["donors", "দাতা ও যাকাত", true], ["accounts", "আয়-ব্যয়", true],
-    ["exams", "পরীক্ষা ও ফলাফল", true], ["routine", "routine", true],
-    ["leave", "leave", true], ["diary", "diary", true],
-    ["complaints", "complaints", true],
+    ["exams", "পরীক্ষা ও ফলাফল", true], ["routine", "রুটিন", true],
+    ["leave", "ছুটি", true], ["diary", "ডায়েরি", true],
+    ["complaints", "অভিযোগ বাক্স", true],
     ["files", "ফাইল / পিডিএফ", true],
-    ["notices", "notices", true], ["gallery", "ছবি গ্যালারি", true],
+    ["notices", "নোটিশ", true], ["gallery", "ছবি গ্যালারি", true],
     ["library", "লাইব্রেরি", true], ["teachers", "শিক্ষক ও বেতন", true],
     ["bkash", "বিকাশ পেমেন্ট", true], ["sms", "SMS", true],
     ["reports", "রিপোর্ট", true], ["backup", "ব্যাকআপ", true, "reports"],
@@ -5834,7 +6017,7 @@
         "এখনো কোনো প্যাকেজ নেওয়া হয়নি। নিচ থেকে প্যাকেজ বেছে এখান থেকেই নিতে পারবেন।") : ""}
       <div class="btn-row">
         ${onPage
-          ? `<a class="btn" href="#renew-box">${hasPackage ? "রিনিউ করুন" : "প্যাকেজ নিন"}</a>`
+          ? `<button type="button" class="btn" data-renew-scroll>${hasPackage ? "রিনিউ করুন" : "প্যাকেজ নিন"}</button>`
           : `<a class="btn" href="#/admin/subscription">${hasPackage ? "রিনিউ করুন" : "প্যাকেজ নিন"}</a>`}
       </div>
     </section>`;
@@ -5865,8 +6048,12 @@
     const a = store.admin;
     const isTeacher = a.role === "teacher";
     const roleName = { muhtamim: "মুহতামিম", accountant: "হিসাবরক্ষক", teacher: "শিক্ষক" }[a.role] || a.role;
+    // হিসাবরক্ষকের মৃত মেনু: ছুটি/ডায়েরি/SMS/ব্যাকআপ/সেটিংস পেজে
+    // হিসাবরক্ষকের অনুমতি নেই (পেজ/সার্ভার আটকায়), তাই মেনুতেও নয়।
+    const accountantHidden = ["leave", "diary", "sms", "backup", "settings"];
     const menu = ADMIN_MENU.filter(([k, t, ready, mod]) => moduleOn(mod || k) &&
       (!isTeacher || teacherMenuKeys().includes(k)) &&
+      (a.role !== "accountant" || !accountantHidden.includes(k)) &&
       ((k !== "subscription" && k !== "sajan" && k !== "assistant"
         && k !== "duty") || isInstitutionAdmin()) &&
       (k !== "complaints" || isInstitutionAdmin() || hasDuty("complaints")));
@@ -6416,6 +6603,7 @@
               <div class="stat"><strong>${taka(f.month_expected)}</strong><span>মাসের মাসিক ফি মোট</span></div>
               <div class="stat"><strong>${taka(f.month_remaining)}</strong><span>এই মাসে বাকি</span></div>
               <div class="stat"><strong>${taka(f.balance)}</strong><span>মোট বকেয়া</span></div>
+              ${advanceStat(f.advance, "মোট অগ্রিম জমা")}
             </div>` : ""}
           </section>
           <section class="card"><h2>আমার লগইনে ইমেইল কোড (2FA)</h2>
@@ -6451,7 +6639,7 @@
         && (["muhtamim", "accountant"].includes(store.admin.role)
           || hasDuty("fees"));
       const rowHtml = (st) => `<tr>
-          <td>${st.photo_data ? `<img class="avatar" src="${esc(st.photo_data)}" alt="">` : `<div class="avatar"></div>`}</td>
+          <td>${st.photo_data ? `<img class="avatar" src="${esc(safeImgUrl(st.photo_data))}" alt="">` : `<div class="avatar"></div>`}</td>
           <td><span class="name-font">${esc(st.name)}</span><br><span class="muted">আইডি: ${esc(st.student_code)}${st.roll_no ? " · রোল: " + esc(st.roll_no) : ""}</span></td>
           <td>${esc(st.class_name || "—")}</td><td>${esc(st.guardian_mobile)}</td>
           <td>${st.has_pin ? `<span class="badge">আছে</span>` : `<span class="badge warn">নেই</span>`}</td>
@@ -6507,7 +6695,7 @@
     back.innerHTML = `<div class="modal"><h2>${isNew ? "নতুন ছাত্র" : "ছাত্র সম্পাদনা"}</h2>
       <div id="sm-msg"></div><form id="sm-form">
       <div style="display:flex;gap:14px;align-items:flex-start">
-        <img class="photo-preview" id="sm-photo-img" src="${esc(st.photo_data || "")}" alt="">
+        <img class="photo-preview" id="sm-photo-img" src="${esc(safeImgUrl(st.photo_data || ""))}" alt="">
         <div style="flex:1"><label>ছবি (নিজে থেকে ছোট হয়ে যাবে)</label>
         <input type="file" id="sm-photo" accept="image/*"></div>
       </div>
@@ -6624,7 +6812,7 @@
       adminShell("applications", `<section class="card"><h2>ভর্তি আবেদন (অপেক্ষমাণ: ${apps.length})</h2>
         <div id="app-msg"></div>
         ${apps.length ? apps.map((a) => `<div style="display:flex;gap:14px;padding:12px 0;border-bottom:1px dashed var(--line);flex-wrap:wrap">
-          ${a.photo_data ? `<img class="avatar" src="${esc(a.photo_data)}" alt="">` : `<div class="avatar"></div>`}
+          ${a.photo_data ? `<img class="avatar" src="${esc(safeImgUrl(a.photo_data))}" alt="">` : `<div class="avatar"></div>`}
           <div style="flex:1;min-width:220px">
             <div class="name-font" style="font-size:1.1rem">${esc(a.student_name)}</div>
             <div class="muted">পিতা: ${esc(a.father_name || "—")} · জামাত: ${esc(a.class_label || a.class_name || "—")}<br>
@@ -6756,7 +6944,7 @@
         const r = await API.rpc("admin_qr_attendance", {
           p_token: store.admin.token, p_code: code, p_date: null });
         result.innerHTML = `<div class="pa-qr-result">
-          ${r.photo_data ? `<img class="avatar" src="${esc(r.photo_data)}" alt="">` : `<div class="avatar"></div>`}
+          ${r.photo_data ? `<img class="avatar" src="${esc(safeImgUrl(r.photo_data))}" alt="">` : `<div class="avatar"></div>`}
           <div><span class="name-font">${esc(r.name)}</span>
             <span class="badge">${r.already ? "আগেই উপস্থিত" : "উপস্থিত হয়েছে"}</span>
             <div class="muted">আইডি: ${esc(r.student_code)}${r.roll_no ? " · রোল: " + esc(r.roll_no) : ""}${r.class_name ? " · " + esc(r.class_name) : ""} · ${bnDate(r.date)}</div>
@@ -6943,7 +7131,7 @@
             lastClass = s.class_name;
             return head + `
             <div class="att-row" data-student="${s.id}">
-              ${s.photo_data ? `<img class="avatar" src="${esc(s.photo_data)}" alt="">` : `<div class="avatar"></div>`}
+              ${s.photo_data ? `<img class="avatar" src="${esc(safeImgUrl(s.photo_data))}" alt="">` : `<div class="avatar"></div>`}
               <div style="flex:1;min-width:130px"><span class="name-font">${esc(s.name)}</span>
               <div class="muted" style="font-size:.85rem">আইডি: ${esc(s.student_code)}${s.roll_no ? " · রোল: " + esc(s.roll_no) : ""}${s.class_name ? " · " + esc(s.class_name) : ""}</div></div>
               ${canMark ? `<button type="button" class="btn plain small" data-qr-student="${s.id}">QR</button>` : ""}
@@ -6977,7 +7165,7 @@
             ${r.students.length ? `<div class="table-scroll"><table class="list">
               <thead><tr><th>নাম</th><th>উপস্থিত</th><th>অনুপস্থিত</th><th>ছুটি</th></tr></thead>
               <tbody>${r.students.map((s) => `<tr>
-                <td><span style="display:flex;gap:10px;align-items:center">${s.photo_data ? `<img class="avatar" src="${esc(s.photo_data)}" alt="">` : `<div class="avatar"></div>`}<span><span class="name-font">${esc(s.name)}</span><br><span class="muted">আইডি: ${esc(s.student_code)}${s.roll_no ? " · রোল: " + esc(s.roll_no) : ""}</span></span></span></td>
+                <td><span style="display:flex;gap:10px;align-items:center">${s.photo_data ? `<img class="avatar" src="${esc(safeImgUrl(s.photo_data))}" alt="">` : `<div class="avatar"></div>`}<span><span class="name-font">${esc(s.name)}</span><br><span class="muted">আইডি: ${esc(s.student_code)}${s.roll_no ? " · রোল: " + esc(s.roll_no) : ""}</span></span></span></td>
                 <td>${s.present}</td><td>${s.absent}</td><td>${s.leave}</td></tr>`).join("")}</tbody>
             </table></div>` : `<p class="muted">এই জামাতে কোনো ছাত্র নেই।</p>`}`;
         } catch (e) { el.innerHTML = alertBox("error", e.message); }
@@ -7056,7 +7244,7 @@
     back.className = "modal-back";
     back.innerHTML = `<div class="modal" style="max-width:720px">
       <div style="display:flex;gap:14px;align-items:center">
-        ${st.photo_data ? `<img class="avatar" src="${esc(st.photo_data)}" alt="">` : `<div class="avatar"></div>`}
+        ${st.photo_data ? `<img class="avatar" src="${esc(safeImgUrl(st.photo_data))}" alt="">` : `<div class="avatar"></div>`}
         <div><h2 style="margin:0">ফি ও রসিদ — ${esc(st.name)}</h2>
         <div class="muted">আইডি: ${esc(st.student_code)}${st.class_name ? " · " + esc(st.class_name) : ""}</div></div>
       </div>
@@ -7078,6 +7266,7 @@
             <div class="stat"><strong>${taka(r.total_due)}</strong><span>মোট নির্ধারিত</span></div>
             <div class="stat"><strong>${taka(r.total_paid)}</strong><span>পরিশোধ হয়েছে</span></div>
             <div class="stat"><strong>${taka(r.balance)}</strong><span>বকেয়া</span></div>
+            ${advanceStat(r.advance)}
           </div>
           ${r.fee_items && r.fee_items.length ? `<p class="muted" style="margin:10px 0 4px">নির্ধারিত খাত:
             ${r.fee_items.map((f) => `${esc(f.title)} ${taka(f.amount)}`).join(" · ")}</p>` : ""}
@@ -7100,7 +7289,7 @@
           ${r.payments.length ? `<div class="table-scroll"><table class="list">
             <thead><tr><th>তারিখ</th><th>খাত</th><th>পরিমাণ</th><th>রসিদ</th><th></th></tr></thead>
             <tbody>${r.payments.map((pay) => `<tr><td>${bnDate(pay.paid_on)}</td>
-              <td>${esc(pay.title)}<br><span class="muted">${METHOD[pay.method] || pay.method}</span></td>
+              <td>${esc(pay.title)}${eventBadge(pay)}<br><span class="muted">${METHOD[pay.method] || pay.method}</span></td>
               <td>${taka(pay.amount)}</td><td>${esc(pay.receipt_no || "—")}</td>
               <td style="white-space:nowrap"><button class="btn plain small" data-sf-receipt="${pay.id}">রসিদ</button>
               ${store.admin.role === "muhtamim" ? `<button class="btn danger small" data-sf-del="${pay.id}">মুছুন</button>` : ""}</td></tr>`).join("")}</tbody>
@@ -7117,7 +7306,7 @@
                 amount: fd.get("amount"), paid_on: fd.get("paid_on") || null,
                 method: fd.get("method") } });
             msg.innerHTML = alertBox("ok",
-              `টাকা গ্রহণ হয়েছে। রসিদ নম্বর: ${res.receipt_no} · বকেয়া এখন ${taka(res.balance)}।`);
+              `টাকা গ্রহণ হয়েছে। রসিদ নম্বর: ${res.receipt_no} · বকেয়া এখন ${taka(res.balance)}${Number(res.advance) > 0 ? " · অগ্রিম জমা " + taka(res.advance) : ""}।`);
             receiptModal(res);
             load();
           } catch (e) { msg.innerHTML = alertBox("error", e.message); }
@@ -7129,7 +7318,9 @@
             student_name: st.name, student_code: st.student_code,
             photo_data: st.photo_data, class_name: st.class_name,
             title: pay.title, amount: pay.amount, method: pay.method,
-            total_due: r.total_due, total_paid: r.total_paid, balance: r.balance });
+            is_event: pay.is_event,
+            total_due: r.total_due, total_paid: r.total_paid,
+            balance: r.balance, advance: r.advance });
         });
         body.querySelectorAll("[data-sf-del]").forEach((b) => b.onclick = async () => {
           if (!confirm("এই পরিশোধটা মুছে ফেলবেন? বকেয়া আবার বেড়ে যাবে।")) return;
@@ -7154,18 +7345,19 @@
         <h2 style="text-align:center;margin:0">${esc(s.name || "মাদ্রাসা")}</h2>
         ${s.address ? `<p class="muted" style="text-align:center;margin:2px 0">${esc(s.address)}</p>` : ""}
         <h3 style="text-align:center;margin:10px 0">টাকা গ্রহণের রসিদ</h3>
-        ${r.photo_data ? `<div style="text-align:center"><img class="avatar" src="${esc(r.photo_data)}" alt=""></div>` : ""}
+        ${r.photo_data ? `<div style="text-align:center"><img class="avatar" src="${esc(safeImgUrl(r.photo_data))}" alt=""></div>` : ""}
         <table class="list">
           <tr><td>রসিদ নম্বর</td><td><strong>${esc(r.receipt_no)}</strong></td></tr>
           <tr><td>তারিখ</td><td>${bnDate(r.paid_on)}</td></tr>
           <tr><td>ছাত্রের নাম</td><td><span class="name-font">${esc(r.student_name)}</span></td></tr>
           <tr><td>আইডি নম্বর</td><td>${esc(r.student_code)}</td></tr>
           ${r.class_name ? `<tr><td>জামাত</td><td>${esc(r.class_name)}</td></tr>` : ""}
-          <tr><td>খাত</td><td>${esc(r.title)}</td></tr>
+          <tr><td>খাত</td><td>${esc(r.title)}${eventBadge(r)}</td></tr>
           <tr><td>পরিমাণ</td><td><strong>${taka(r.amount)}</strong> (${METHOD[r.method] || r.method})</td></tr>
           <tr><td>মোট নির্ধারিত</td><td>${taka(r.total_due)}</td></tr>
           <tr><td>মোট পরিশোধ</td><td>${taka(r.total_paid)}</td></tr>
           <tr><td>বকেয়া</td><td><strong>${taka(r.balance)}</strong></td></tr>
+          ${Number(r.advance) > 0 ? `<tr><td>অগ্রিম জমা</td><td><strong>${taka(r.advance)}</strong></td></tr>` : ""}
         </table>
         <p class="muted" style="margin-top:14px">গ্রহণকারী: __________________</p>
       </div>
@@ -7270,6 +7462,7 @@
             <div class="stat"><strong>${taka(f.month_remaining)}</strong><span>এই মাসে বাকি</span></div>
             <div class="stat"><strong>${taka(f.total_paid)}</strong><span>মোট পরিশোধ</span></div>
             <div class="stat"><strong>${taka(f.balance)}</strong><span>মোট বকেয়া</span></div>
+            ${advanceStat(f.advance, "মোট অগ্রিম জমা")}
           </div>`;
         } catch (e) { el.innerHTML = alertBox("error", e.message); }
       };
@@ -7343,7 +7536,7 @@
             ${due.length ? `<div class="table-scroll" style="margin-top:10px"><table class="list">
               <thead><tr><th>নাম</th><th>জামাত</th><th>নির্ধারিত</th><th>পরিশোধ</th><th>বকেয়া</th></tr></thead>
               <tbody>${due.map((r) => `<tr>
-                <td><span style="display:flex;gap:10px;align-items:center">${r.photo_data ? `<img class="avatar" src="${esc(r.photo_data)}" alt="">` : `<div class="avatar"></div>`}<span><span class="name-font">${esc(r.name)}</span><br><span class="muted">${esc(r.student_code)} · ${esc(r.guardian_mobile)}</span></span></span></td>
+                <td><span style="display:flex;gap:10px;align-items:center">${r.photo_data ? `<img class="avatar" src="${esc(safeImgUrl(r.photo_data))}" alt="">` : `<div class="avatar"></div>`}<span><span class="name-font">${esc(r.name)}</span><br><span class="muted">${esc(r.student_code)} · ${esc(r.guardian_mobile)}</span></span></span></td>
                 <td>${esc(r.class_name || "—")}</td><td>${taka(r.total_due)}</td>
                 <td>${taka(r.total_paid)}</td><td><strong>${taka(r.balance)}</strong></td></tr>`).join("")}</tbody>
             </table></div>` : `<p class="muted" style="margin-top:10px">কারো বকেয়া নেই। আলহামদুলিল্লাহ।</p>`}`;
@@ -7364,11 +7557,12 @@
               <div class="stat"><strong>${taka(r.total_due)}</strong><span>মোট নির্ধারিত</span></div>
               <div class="stat"><strong>${taka(r.total_paid)}</strong><span>পরিশোধ হয়েছে</span></div>
               <div class="stat"><strong>${taka(r.balance)}</strong><span>বকেয়া</span></div>
+              ${advanceStat(r.advance)}
             </div>
             ${r.payments.length ? `<div class="table-scroll" style="margin-top:10px"><table class="list">
               <thead><tr><th>তারিখ</th><th>খাত</th><th>পরিমাণ</th><th>রসিদ</th><th></th></tr></thead>
               <tbody>${r.payments.map((p) => `<tr><td>${bnDate(p.paid_on)}</td>
-                <td>${esc(p.title)}<br><span class="muted">${METHOD[p.method] || p.method}</span></td>
+                <td>${esc(p.title)}${eventBadge(p)}<br><span class="muted">${METHOD[p.method] || p.method}</span></td>
                 <td>${taka(p.amount)}</td><td>${esc(p.receipt_no || "—")}</td>
                 <td>${store.admin.role === "muhtamim" ? `<button class="btn danger small" data-pay-del="${p.id}">মুছুন</button>` : ""}</td></tr>`).join("")}</tbody>
             </table></div>` : `<p class="muted" style="margin-top:10px">এখনো কোনো পরিশোধ হয়নি।</p>`}`;
@@ -7397,7 +7591,7 @@
         el.textContent = "হিসাব দেখা হচ্ছে…";
         try {
           const r = await API.rpc("admin_student_fees", { p_token: store.admin.token, p_student_id: payStudent.value });
-          el.innerHTML = `মোট নির্ধারিত: <strong>${taka(r.total_due)}</strong> · পরিশোধ: <strong>${taka(r.total_paid)}</strong> · বকেয়া: <strong>${taka(r.balance)}</strong>`;
+          el.innerHTML = `মোট নির্ধারিত: <strong>${taka(r.total_due)}</strong> · পরিশোধ: <strong>${taka(r.total_paid)}</strong> · বকেয়া: <strong>${taka(r.balance)}</strong>${Number(r.advance) > 0 ? " · অগ্রিম জমা: <strong>" + taka(r.advance) + "</strong>" : ""}`;
         } catch (e) { el.innerHTML = alertBox("error", e.message); }
       };
       document.getElementById("pay-form").onsubmit = async (ev) => {
@@ -7411,7 +7605,7 @@
             student_id: fd.get("student_id"), title: fd.get("title"),
             amount: fd.get("amount"), paid_on: fd.get("paid_on") || null,
             method: fd.get("method") } });
-          msg.innerHTML = alertBox("ok", `টাকা গ্রহণ হয়েছে। রসিদ নম্বর: ${r.receipt_no} · বকেয়া এখন ${taka(r.balance)}।`);
+          msg.innerHTML = alertBox("ok", `টাকা গ্রহণ হয়েছে। রসিদ নম্বর: ${r.receipt_no} · বকেয়া এখন ${taka(r.balance)}${Number(r.advance) > 0 ? " · অগ্রিম জমা " + taka(r.advance) : ""}।`);
           receiptModal(r);
           ev.target.querySelector("[name=amount]").value = "";
           payStudent.onchange(); loadDues(); loadSummary();
@@ -8019,7 +8213,7 @@
 
   function sheetHeadHtml(s) {
     return `<div class="sheet-head">
-      ${s.logo_data ? `<img src="${esc(s.logo_data)}" alt="" style="width:72px;height:72px;object-fit:contain">` : ""}
+      ${s.logo_data ? `<img src="${esc(safeImgUrl(s.logo_data))}" alt="" style="width:72px;height:72px;object-fit:contain">` : ""}
       <h1 style="margin:4px 0">${esc(s.name || "মাদ্রাসা")}</h1>
       ${s.slogan ? `<p style="margin:0">${esc(s.slogan)}</p>` : ""}
       ${(s.address || s.phone) ? `<p class="muted" style="margin:2px 0">${esc(s.address || "")}${s.address && s.phone ? " · " : ""}${esc(s.phone || "")}</p>` : ""}
@@ -8568,6 +8762,8 @@
 
   async function pageAdminSettings() {
     if (!adminGuard()) return;
+    if (roleBlock("settings", ["muhtamim"],
+      "সেটিংস শুধু মুহতামিম দেখতে ও বদলাতে পারেন।")) return;
     adminShell("settings", `<div class="spinner">লোড হচ্ছে…</div>`);
     try {
       const s = await API.rpc("admin_get_settings", { p_token: store.admin.token });
@@ -8582,7 +8778,7 @@
           <div><label>বিকাশ নম্বর</label><input name="bkash_number" value="${esc(s.bkash_number || "")}"></div>
         </div>
         <label>লোগো</label><input type="file" id="set-logo" accept="image/*">
-        ${s.logo_data ? `<div style="margin-top:8px"><img class="photo-preview" id="set-logo-img" src="${esc(s.logo_data)}" alt=""></div>` : `<div style="margin-top:8px"><img class="photo-preview" id="set-logo-img" alt="" style="display:none"></div>`}
+        ${s.logo_data ? `<div style="margin-top:8px"><img class="photo-preview" id="set-logo-img" src="${esc(safeImgUrl(s.logo_data))}" alt=""></div>` : `<div style="margin-top:8px"><img class="photo-preview" id="set-logo-img" alt="" style="display:none"></div>`}
         <label>ঠিকানা</label><input name="address" value="${esc(s.address || "")}">
         <label>আমাদের সম্পর্কে</label><textarea name="about" rows="4">${esc(s.about || "")}</textarea>
         <label>বিভাগসমূহ (প্রতি লাইনে একটি)</label><textarea name="departments" rows="4">${esc(s.departments || "")}</textarea>
@@ -8628,6 +8824,28 @@
             { p_token: store.admin.token });
           box.checked = !!h.is_enabled;
           box.disabled = store.admin.role !== "muhtamim";
+          // ভয়েস বাকি থাকলে দোকানের endpoint-এ ping: নিজের
+          // অ্যাডমিন token পাঠাতে হয় (token ছাড়া endpoint
+          // 401 দেয় — অডিট 2026-12-29), প্রতিষ্ঠান token
+          // থেকেই বের হয়। তৈরি হলে অবস্থা আবার দেখানো হয়।
+          if (h.voice_ready < h.voice_total) {
+            const apiBase = location.hostname === "pathangon.com" ||
+              location.hostname === "www.pathangon.com"
+              ? "" : "https://pathangon.com";
+            fetch(apiBase + "/api/hajira-voice", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ token: store.admin.token }),
+            }).then(async (r) => {
+              if (!r.ok) return;
+              const h2 = await API.rpc("admin_hajira_call_get",
+                { p_token: store.admin.token });
+              state.textContent = "ভয়েস তৈরি: " + h2.voice_ready +
+                "/" + h2.voice_total + (h2.voice_ready < h2.voice_total
+                  ? " — বাকিগুলো নিজে থেকে তৈরি হয়ে যাবে।"
+                  : " — সব তৈরি।");
+            }).catch(() => { /* পরের বার পেজ খুললে আবার ping হবে */ });
+          }
           state.textContent = "ভয়েস তৈরি: " + h.voice_ready + "/" +
             h.voice_total + (h.voice_ready < h.voice_total
               ? " — বাকিগুলো নিজে থেকে তৈরি হয়ে যাবে।" : " — সব তৈরি।");
@@ -8973,7 +9191,7 @@
       ${hint ? `<p class="muted">${hint}</p>` : ""}
       <div style="margin-top:8px;display:flex;gap:10px;align-items:flex-end">
         <img class="photo-preview" id="sajan-img-${key}" alt=""
-             src="${esc(current || "")}" ${current ? "" : `style="display:none"`}>
+             src="${esc(safeImgUrl(current || ""))}" ${current ? "" : `style="display:none"`}>
         <button class="btn plain small" type="button" data-sajan-img-remove="${key}"
                 ${current ? "" : `style="display:none"`}>ছবি সরান</button>
       </div>`;
@@ -9438,7 +9656,7 @@
       const renderGallery = () => {
         listEl.innerHTML = gallery.length ? `<div class="gallery-admin-grid">
           ${gallery.map((p, i) => `<figure>
-            <img src="${esc(p.photo_data)}" alt="">
+            <img src="${esc(safeImgUrl(p.photo_data))}" alt="">
             <figcaption style="text-align:center"><span class="name-font">${esc(p.caption || "—")}</span>
             <div class="btn-row" style="justify-content:center;margin-top:6px">
               <button class="btn plain small" data-gal-up="${p.id}" ${i === 0 ? "disabled" : ""}>↑ আগে</button>
@@ -9572,7 +9790,7 @@
                 Transaction ID: <strong>${esc(b.trx_id)}</strong> · জমা: ${bnDate(b.created_at)}
                 ${b.receipt_no ? `<br>রসিদ নম্বর: ${esc(b.receipt_no)}` : ""}
                 ${b.decision_note ? `<br>মন্তব্য: ${esc(b.decision_note)}` : ""}</div>
-              ${b.screenshot_data ? `<div style="margin-top:8px"><img class="bkash-shot" src="${esc(b.screenshot_data)}" alt="বিকাশ স্ক্রিনশট"></div>` : ""}
+              ${b.screenshot_data ? `<div style="margin-top:8px"><img class="bkash-shot" src="${esc(safeImgUrl(b.screenshot_data))}" alt="বিকাশ স্ক্রিনশট"></div>` : ""}
               ${b.status === "pending" ? `<div class="btn-row">
                 <button class="btn small" data-bk-approve="${b.id}">অনুমোদন করুন</button>
                 <button class="btn danger small" data-bk-reject="${b.id}">বাতিল করুন</button></div>` : ""}
@@ -9900,7 +10118,7 @@
         <div class="btn-row"><button class="btn" type="submit">ছবি যোগ করুন</button></div></form>` : ""}
         <div class="gallery-admin-grid" style="margin-top:16px">
         ${photos.length ? photos.map((p, i) => `<figure>
-          <img src="${esc(p.photo_data)}" alt="">
+          <img src="${esc(safeImgUrl(p.photo_data))}" alt="">
           <figcaption style="text-align:center"><span class="name-font">${esc(p.caption || "—")}</span>
           ${canWrite ? `<div class="btn-row" style="justify-content:center;margin-top:6px">
             <button class="btn plain small" data-gal-up="${p.id}" ${i === 0 ? "disabled" : ""}>↑ আগে</button>
@@ -9992,7 +10210,7 @@
               <div class="muted">${esc(f.category_name || "ক্যাটাগরি ছাড়া")}${f.size_bytes ? " · " + fmtSize(f.size_bytes) : ""}
               · ${f.is_public ? "ওয়েবসাইটে আছে" : "শুধু অভিভাবকদের জন্য"}</div></div>
             <span>
-              <a class="btn plain small" href="${esc(f.file_url)}" download="${esc(f.file_name || f.title)}">ডাউনলোড</a>
+              <a class="btn plain small" href="${esc(safeUrl(f.file_url))}" download="${esc(f.file_name || f.title)}">ডাউনলোড</a>
               ${canWrite ? `<button class="btn plain small" data-file-edit="${f.id}">সম্পাদনা</button>` : ""}
               ${store.admin.role === "muhtamim" ? `<button class="btn danger small" data-file-del="${f.id}">মুছুন</button>` : ""}
             </span></div>`).join("") : `<p class="muted">এখনো কোনো ফাইল যোগ হয়নি।</p>`}
@@ -10395,7 +10613,7 @@
             ${list.length ? list.map((x) => `
             <div class="pa-comp-item" data-comp="${x.id}">
               <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-                ${x.photo_data ? `<img class="avatar" src="${esc(x.photo_data)}" alt="">` : `<div class="avatar"></div>`}
+                ${x.photo_data ? `<img class="avatar" src="${esc(safeImgUrl(x.photo_data))}" alt="">` : `<div class="avatar"></div>`}
                 <div style="flex:1;min-width:160px">
                   <span class="name-font">${esc(x.student_name)}</span>
                   <span class="badge ${x.status === "resolved" ? "" : x.status === "seen" ? "warn" : "off"}">${COMP[x.status] || x.status}</span>
@@ -10512,11 +10730,16 @@
               e.teacher_name ? " · " + esc(e.teacher_name) : ""}</div>
             ${e.homework ? `<p><strong>বাড়ির কাজ:</strong> ${esc(e.homework)}</p>` : ""}
             ${e.note ? `<p class="muted">${esc(e.note)}</p>` : ""}
-            ${(e.mine || store.admin.role === "muhtamim") ? `
             <div class="btn-row" style="margin-top:6px">
+              <button class="btn plain small" type="button"
+                data-diary-comments="${e.id}" aria-expanded="false">অভিভাবকের মন্তব্য${Number(e.comment_count) > 0
+                  ? " (" + bnNum(e.comment_count) + ")" : ""}</button>
+              ${(e.mine || store.admin.role === "muhtamim") ? `
               <button class="btn plain small" data-diary-edit="${e.id}">সম্পাদনা</button>
-              <button class="btn danger small" data-diary-del="${e.id}">মুছুন</button>
-            </div>` : ""}</div>`).join("")
+              <button class="btn danger small" data-diary-del="${e.id}">মুছুন</button>` : ""}
+            </div>
+            <div class="diary-comments" id="a-dc-${e.id}" hidden></div>
+            </div>`).join("")
             : `<p class="muted">এখনো কোনো ডায়েরি দেওয়া হয়নি।</p>`}
         </section>`);
       const msg = document.getElementById("diary-msg");
@@ -10562,6 +10785,30 @@
         } catch (e) { msg.innerHTML = alertBox("error", e.message); }
         finally { btn.disabled = false; }
       };
+      document.querySelectorAll("[data-diary-comments]").forEach((btn) =>
+        btn.onclick = async () => {
+          const box = document.getElementById("a-dc-" + btn.dataset.diaryComments);
+          if (!box) return;
+          if (!box.hidden) { box.hidden = true;
+            btn.setAttribute("aria-expanded", "false"); return; }
+          box.hidden = false; btn.setAttribute("aria-expanded", "true");
+          box.innerHTML = `<div class="spinner">মন্তব্য লোড হচ্ছে…</div>`;
+          try {
+            const r = await API.rpc("admin_diary_comments", {
+              p_token: store.admin.token,
+              p_diary_entry_id: btn.dataset.diaryComments });
+            const list = (r && r.comments) || [];
+            box.innerHTML = list.length ? list.map((x) => `
+              <div class="diary-comment">
+                <div><span class="name-font">${esc(x.student_name || "ছাত্র")}</span>${x.class_name
+                  ? ` <span class="muted">· ${esc(x.class_name)}</span>` : ""}${x.guardian_name
+                  ? ` <span class="muted">· অভিভাবক: ${esc(x.guardian_name)}</span>` : ""}
+                  <span class="muted">· ${bnDate(x.created_at)}</span></div>
+                <div style="margin-top:2px">${esc(x.body)}</div>
+              </div>`).join("")
+              : `<p class="muted">এই ডায়েরিতে এখনো কোনো মন্তব্য আসেনি।</p>`;
+          } catch (e) { box.innerHTML = alertBox("error", e.message); }
+        });
       document.querySelectorAll("[data-diary-edit]").forEach((btn) => btn.onclick = () => {
         const e = entries.find((x) => x.id === btn.dataset.diaryEdit);
         if (!e) return;
