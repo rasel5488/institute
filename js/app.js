@@ -88,7 +88,7 @@
   }
   function paBrandSuper() {
     return `<div class="pa-brand">
-      <span class="pa-logo" aria-hidden="true"><i></i></span>
+      <span class="pa-logo pa-logo-img"><img src="/img/pathangon-logo.png" alt="পাঠাঙ্গন লোগো"></span>
       <span class="pa-brand-txt"><strong>পাঠাঙ্গন</strong><small>PathAngon</small></span>
     </div>
     <span class="pa-pill">সুপার অ্যাডমিন</span>
@@ -97,7 +97,7 @@
   // সুপার অ্যাডমিন লগইন: শুধু পাঠাঙ্গন, কোনো প্রতিষ্ঠানের নাম/লোগো নয়
   function superLoginBrand() {
     return `<div class="super-login-brand">
-      <span class="pa-logo" aria-hidden="true"><i></i></span>
+      <span class="pa-logo pa-logo-img"><img src="/img/pathangon-logo.png" alt="পাঠাঙ্গন লোগো"></span>
       <span class="super-login-brand-txt"><strong>পাঠাঙ্গন</strong>
         <small>PathAngon · সুপার অ্যাডমিন</small></span>
     </div>`;
