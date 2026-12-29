@@ -109,7 +109,7 @@
 
   var ws = null, stream = null, audioCtx = null, processor = null, sourceNode = null;
   var playCtx = null, nextPlayTime = 0, playing = [], analyser = null, gainNode = null, levelRaf = null, muted = false, volume = 0.8;
-  var active = false, timer = null, modelName = "";
+  var active = false, timer = null, modelName = "", voiceGen = 0;
   var ringCtx = null, ringNodes = null, ringTimer = null, ringsPlayed = 0, setupReady = false, greetingSent = false;
   // সহকারী নিজে কল কাটা (end_call tool): বিদায়ের শব্দ বাজানো শেষ না হলে কাটা হয় না
   var endPending = false, endTimer = null, endDeadline = null, lastAudioAt = 0, endAwaitGoodbye = false;
@@ -242,6 +242,7 @@
   }
 
   function cleanup() {
+    voiceGen++; // চলমান মাইক/token অনুরোধ ফিরলে যেন কল আবার না খোলে
     active = false;
     stopRing(); setupReady = false; greetingSent = false;
     endPending = false; endAwaitGoodbye = false;
@@ -393,17 +394,25 @@
       return;
     }
     active = true;
+    var gen = ++voiceGen;
     startBtn.hidden = true; stopBtn.hidden = false;
     setState("connecting");
     startRing();
     navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
       .then(function (s) {
+        if (!active || gen !== voiceGen) {
+          s.getTracks().forEach(function (t) { t.stop(); });
+          return null;
+        }
         stream = s;
         return fetch((window.PA_ASSISTANT_API || "") + "/api/institute-voice-token", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slug: window.PA_ASSISTANT_SLUG || "" }) });
       })
-      .then(function (r) { return r.json().then(function (d) { return { status: r.status, data: d }; }); })
+      .then(function (r) {
+        if (!r) return null;
+        return r.json().then(function (d) { return { status: r.status, data: d }; });
+      })
       .then(function (res) {
-        if (!active) return;
+        if (!res || !active || gen !== voiceGen) return;
         if (res.status === 429) return stopVoice("একটু বেশি চেষ্টা হয়ে গেছে। কিছুক্ষণ পরে আবার কথা বলুন, অথবা লিখে প্রশ্ন করুন।");
         if (res.status !== 200 || !res.data.token) {
           return stopVoice("দুঃখিত, ভয়েস এখন চালু করা যাচ্ছে না। লিখে প্রশ্ন করুন, অথবা লিখে প্রশ্ন করুন।");
@@ -412,6 +421,7 @@
         ws = new WebSocket(res.data.wsUrl + "?access_token=" + encodeURIComponent(res.data.token));
         ws.binaryType = "arraybuffer"; // Gemini বার্তা বাইনারি ফ্রেমে পাঠায়
         ws.onopen = function () {
+          if (!active || gen !== voiceGen) { try { ws.close(); } catch (e) {} return; }
           ws.send(JSON.stringify({ setup: { model: "models/" + modelName } }));
           startCapture();
         };
@@ -423,10 +433,26 @@
         }, (res.data.maxSeconds || 300) * 1000);
       })
       .catch(function () {
-        stopVoice("মাইকের অনুমতি পাওয়া যায়নি। অনুমতি দিয়ে আবার চেষ্টা করুন, অথবা লিখে প্রশ্ন করুন।");
+        if (active && gen === voiceGen)
+          stopVoice("মাইকের অনুমতি পাওয়া যায়নি। অনুমতি দিয়ে আবার চেষ্টা করুন, অথবা লিখে প্রশ্ন করুন।");
       });
   }
 
+  var closeBtn = panel.querySelector("#chat-close");
+  if (closeBtn) closeBtn.addEventListener("click", function () {
+    if (active) stopVoice("কল শেষ করা হয়েছে।");
+  });
+  var floatBtn = document.getElementById("pa-support-btn");
+  if (floatBtn) floatBtn.addEventListener("click", function () {
+    // প্যানেল খোলা থাকা অবস্থায় বাটন চাপলে প্যানেল বন্ধ হয় — মাইকও বন্ধ
+    if (active && !panel.hidden) stopVoice("কল শেষ করা হয়েছে।");
+  });
+  window.addEventListener("hashchange", function () {
+    var h = location.hash || "#/";
+    if (active && (/^#\/(admin|guardian|super|login)/.test(h) ||
+        h === "#porichalona" || h === "#superadmin"))
+      stopVoice("কল শেষ করা হয়েছে।");
+  });
   startBtn.addEventListener("click", startVoice);
   stopBtn.addEventListener("click", function () { stopVoice("কল শেষ করা হয়েছে।"); });
   muteBtn.addEventListener("click", function () {

@@ -27,6 +27,16 @@
   "use strict";
   const esc = (s) => String(s ?? "").replace(/[&<>\"']/g, (c) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  // ছবির src-এ scheme যাচাই (javascript: জাতীয় মান বসবে না)
+  const safeImgUrl = (u) => {
+    const v = String(u ?? "").trim();
+    if (/^data:image\/(png|jpe?g|gif|webp);base64,/i.test(v)) return v;
+    if (/^https?:/i.test(v) || (v.startsWith("/") && !v.startsWith("//")))
+      return v;
+    if (v && !/^[a-z][a-z0-9+.-]*:/i.test(v) && !v.startsWith("//"))
+      return v;
+    return "";
+  };
 
   const TEMPLATES = [
     ["green-wave", "সবুজ ঢেউ"],
@@ -51,18 +61,23 @@
     return Math.max(12, Math.round(base - (n - 18) * 0.45));
   }
 
-  const TERMS = [
-    "এই কার্ড মাদ্রাসার সম্পত্তি; মাদ্রাসায় থাকাকালীন সঙ্গে রাখতে হবে।",
-    "কার্ড হারালে সঙ্গে সঙ্গে মাদ্রাসার অফিসে জানান।",
-    "কার্ডটি পেলে অনুগ্রহ করে মাদ্রাসার ঠিকানায় পৌঁছে দিন অথবা ফোন করুন।",
-  ];
-  const termsHtml = (cls, style) =>
-    `<ul class="${cls}" style="${style}">${TERMS.map((t) => `<li>${t}</li>`).join("")}</ul>`;
+  const termsFor = (s) => {
+    const inst = s && s.institution_type === "school" ? "বিদ্যালয়" : "মাদ্রাসা";
+    const poss = s && s.institution_type === "school" ? "বিদ্যালয়ের" : "মাদ্রাসার";
+    const loc = s && s.institution_type === "school" ? "বিদ্যালয়ে" : "মাদ্রাসায়";
+    return [
+      `এই কার্ড ${poss} সম্পত্তি; ${loc} থাকাকালীন সঙ্গে রাখতে হবে।`,
+      `কার্ড হারালে সঙ্গে সঙ্গে ${poss} অফিসে জানান।`,
+      `কার্ডটি পেলে অনুগ্রহ করে ${poss} ঠিকানায় পৌঁছে দিন অথবা ফোন করুন।`,
+    ];
+  };
+  const termsHtml = (cls, style, s) =>
+    `<ul class="${cls}" style="${style}">${termsFor(s).map((t) => `<li>${t}</li>`).join("")}</ul>`;
 
   // ছবি: গোল ফ্রেমে কাটা, মুখ উপরে-কেন্দ্রে; ছবি না থাকলে ছায়ামূর্তি
   function photoHtml(st, style) {
     const inner = st.photo_data
-      ? `<img src="${esc(st.photo_data)}" alt="">`
+      ? `<img src="${esc(safeImgUrl(st.photo_data))}" alt="">`
       : `<svg viewBox="0 0 100 100" style="width:100%;height:100%;display:block;background:#e2e8f0" aria-hidden="true">
            <circle cx="50" cy="38" r="17" fill="#94a3b8"/>
            <rect x="22" y="58" width="56" height="46" rx="24" fill="#94a3b8"/></svg>`;
@@ -91,8 +106,8 @@
        <circle cy="-2" r="6" fill="#7cc243"/>
        <polygon fill="#b5cf4b" points="0,-22 16,-14 0,-8 -16,-14"/></g>`;
   const barcode = (style) => `<div class="idc-barcode" style="${style}"></div>`;
-  const signHtml = (style, color) =>
-    `<div class="idc-sign" style="${style}"><div style="border-bottom:1.5px solid ${color}"></div><span>মুহতামিমের স্বাক্ষর</span></div>`;
+  const signHtml = (style, color, s) =>
+    `<div class="idc-sign" style="${style}"><div style="border-bottom:1.5px solid ${color}"></div><span>${s && s.institution_type === "school" ? "প্রধান শিক্ষকের স্বাক্ষর" : "মুহতামিমের স্বাক্ষর"}</span></div>`;
   const contactRows = (s, st, style, color) => {
     const rows = [];
     if (s.phone) rows.push(["ফোন", s.phone]);
@@ -128,9 +143,9 @@
             <path d="M0 0H320V50C258 92 200 48 140 68C80 88 40 78 0 92Z" fill="#0b6e35"/></svg>
           <div class="idc-hole"></div>
           <div class="idc-terms-title" style="top:128px;color:#0b6e35">শর্তাবলি</div>
-          ${termsHtml("idc-terms idc-terms-ring", "top:158px;left:28px;right:28px;--idc-accent:#0b6e35")}
+          ${termsHtml("idc-terms idc-terms-ring", "top:158px;left:28px;right:28px;--idc-accent:#0b6e35", s)}
           ${contactRows(s, st, "top:296px;left:28px;right:28px", "#333")}
-          ${signHtml("top:378px;left:28px;right:28px", "#333")}
+          ${signHtml("top:378px;left:28px;right:28px", "#333", s)}
           <svg class="idc-bg" style="bottom:0" width="320" height="70" viewBox="0 0 320 70" aria-hidden="true">
             <path d="M0 40C60 10 110 62 180 36C240 14 285 22 320 4V70H0Z" fill="#3cb54a"/>
             <path d="M0 54C70 28 120 76 190 50C250 30 290 42 320 28V70H0Z" fill="#0b6e35"/></svg>
@@ -162,9 +177,9 @@
             <polygon fill="#1c2a3a" points="0,480 300,480 300,410 150,347 0,410"/>
             ${chevronMark(150, 402, 0.85)}</svg>
           <div style="position:absolute;top:30px;left:28px;font-size:15px;font-weight:700;color:#7cc243">শর্তাবলি</div>
-          ${termsHtml("idc-terms idc-terms-dot", "top:58px;left:28px;right:28px;--idc-accent:#7cc243")}
+          ${termsHtml("idc-terms idc-terms-dot", "top:58px;left:28px;right:28px;--idc-accent:#7cc243", s)}
           ${contactRows(s, st, "top:168px;left:28px;right:28px", "#1c2a3a")}
-          ${signHtml("top:252px;left:70px;right:70px", "#b5cf4b")}
+          ${signHtml("top:252px;left:70px;right:70px", "#b5cf4b", s)}
           <div class="idc-brand" style="top:440px;color:#fff">
             <b style="font-size:${brandSize(s.name, 16)}px">${esc(s.name || "")}</b>
             ${s.slogan ? `<small style="color:#7cc243">${esc(s.slogan)}</small>` : ""}</div>`;
@@ -191,9 +206,9 @@
             <path d="M0 88Q160 58 320 88V338Q160 404 0 338Z" fill="#fff"/>
             <path d="M0 350Q160 416 320 350" fill="none" stroke="#0a8a57" stroke-width="6"/></svg>
           <div class="idc-terms-title" style="top:20px;color:#fff;font-size:15px">শর্তাবলি</div>
-          ${termsHtml("idc-terms idc-terms-dot", "top:94px;left:28px;right:26px;--idc-accent:#16a066")}
+          ${termsHtml("idc-terms idc-terms-dot", "top:94px;left:28px;right:26px;--idc-accent:#16a066", s)}
           ${contactRows(s, st, "top:202px;left:40px;right:26px", "#333")}
-          ${signHtml("top:286px;left:80px;right:80px", "#555")}
+          ${signHtml("top:286px;left:80px;right:80px", "#555", s)}
           <div style="position:absolute;left:22px;bottom:24px;color:#fff;max-width:180px">
             <b style="display:block;font-size:${brandSize(s.name, 16)}px;line-height:1.3">${esc(s.name || "")}</b>
             ${s.slogan ? `<small style="display:block;font-size:10px">${esc(s.slogan)}</small>` : ""}</div>
@@ -223,9 +238,9 @@
             <circle cx="320" cy="500" r="190" fill="none" stroke="#ff6a00" stroke-width="2.5"/>
             <circle cx="320" cy="500" r="175" fill="#ff6a00"/></svg>
           <div class="idc-pill" style="top:24px;background:#e85d00;color:#fff">শর্তাবলি</div>
-          ${termsHtml("idc-terms idc-terms-dot", "top:80px;left:26px;right:24px;--idc-accent:#ff6a00")}
+          ${termsHtml("idc-terms idc-terms-dot", "top:80px;left:26px;right:24px;--idc-accent:#ff6a00", s)}
           ${contactRows(s, st, "top:196px;left:26px;right:24px", "#333")}
-          ${signHtml("top:316px;left:28px;width:130px", "#555")}
+          ${signHtml("top:316px;left:28px;width:130px", "#555", s)}
           <div style="position:absolute;top:392px;left:186px;width:122px;text-align:center;color:#2b2b2b">
             ${markSvg("#2b2b2b", 30)}
             <b style="display:block;margin-top:6px;font-size:${brandSize(s.name, 14)}px;line-height:1.3">${esc(s.name || "")}</b>
@@ -251,11 +266,11 @@
             <path d="M0,395C50,350 130,328 200,326C240,325 262,327 280,330V444H0Z" fill="#2d3891"/>
             <path d="M0,405C50,355 130,340 200,345C240,344 262,346 280,349V444H0Z" fill="#1a75bc"/></svg>
           <div class="idc-terms-title" style="top:27px;color:#fff;font-size:15px">শর্তাবলি</div>
-          ${termsHtml("idc-terms idc-terms-dot", "top:66px;left:26px;right:26px;--idc-accent:#2d3891")}
+          ${termsHtml("idc-terms idc-terms-dot", "top:66px;left:26px;right:26px;--idc-accent:#2d3891", s)}
           ${contactRows(s, st, "top:178px;left:40px;right:26px", "#3c3c3c")}
-          ${signHtml("top:262px;left:80px;right:80px", "#444")}
+          ${signHtml("top:262px;left:80px;right:80px", "#444", s)}
           <div style="position:absolute;left:218px;top:398px;width:62px;height:62px;background:#f6f6f6;border:1.5px solid #2d3891;display:flex;align-items:center;justify-content:center">
-            ${s.logo_data ? `<img src="${esc(s.logo_data)}" alt="" style="width:100%;height:100%;object-fit:contain">` : markSvg("#2d3891", 34)}</div>
+            ${s.logo_data ? `<img src="${esc(safeImgUrl(s.logo_data))}" alt="" style="width:100%;height:100%;object-fit:contain">` : markSvg("#2d3891", 34)}</div>
           <div style="position:absolute;right:92px;bottom:34px;text-align:right;color:#fff;max-width:200px">
             <b style="display:block;font-size:${brandSize(s.name, 16)}px;line-height:1.3">${esc(s.name || "")}</b>
             ${s.slogan ? `<small style="display:block;font-size:10px">${esc(s.slogan)}</small>` : ""}</div>`;
@@ -292,9 +307,9 @@
             ${markSvg("#fff", 26)}
             <b style="font-size:${brandSize(s.name, 17)}px;line-height:1.3">${esc(s.name || "")}</b></div>
           <div class="idc-pill" style="top:122px;background:#e6efff;color:#0d3fc8">শর্তাবলি</div>
-          ${termsHtml("idc-terms idc-terms-dot", "top:166px;left:28px;right:26px;--idc-accent:#2a6bff")}
+          ${termsHtml("idc-terms idc-terms-dot", "top:166px;left:28px;right:26px;--idc-accent:#2a6bff", s)}
           ${contactRows(s, st, "top:272px;left:28px;right:26px", "#2b3348")}
-          ${signHtml("top:362px;left:85px;width:150px", "#14224a")}
+          ${signHtml("top:362px;left:85px;width:150px", "#14224a", s)}
           <svg class="idc-bg" style="bottom:0" width="320" height="40" viewBox="0 0 320 40" aria-hidden="true">
             <path d="M0 16Q80 2 160 16T320 12V40H0Z" fill="#7db4ff"/>
             <path d="M0 26Q80 12 160 26T320 22V40H0Z" fill="#0d3fc8"/></svg>
@@ -324,7 +339,7 @@
       `<div class="idc-print-page"><div class="idc-card idc-${key}">${RENDER[key][side](s, st)}</div></div>`;
     w.document.write(`<!DOCTYPE html><html lang="bn"><head><meta charset="utf-8">
       <title>ID কার্ড — ${esc(st.name || "")}</title>
-      <link rel="stylesheet" href="${base}css/app.css">
+      <link rel="stylesheet" href="${base}css/app.css?v=20261229-med1">
       <style>
         @page { size: 54mm 85.6mm; margin: 0; }
         body { margin: 0; background: #fff; }
