@@ -69,12 +69,20 @@
     } catch (_) { return bnDate(new Date()); }
   }
   function paBrand(pill, sub) {
+    const s = settings();
+    const instName = String(s.name || "").trim() || "প্রতিষ্ঠান";
+    const logo = s.logo_data
+      ? `<span class="pa-logo pa-logo-img"><img src="${esc(s.logo_data)}" alt=""></span>`
+      : `<span class="pa-logo pa-logo-letter" aria-hidden="true">${esc(instName.charAt(0))}</span>`;
     return `<div class="pa-brand">
-      <span class="pa-logo" aria-hidden="true"><i></i></span>
-      <span class="pa-brand-txt"><strong>পাঠাঙ্গন</strong><small>PathAngon</small></span>
+      ${logo}
+      <span class="pa-brand-txt"><strong>${esc(instName)}</strong>${s.slogan ? `<small>${esc(s.slogan)}</small>` : ""}</span>
     </div>
     <span class="pa-pill">${esc(pill)}</span>
     <div class="pa-side-sub">${esc(sub)}</div>`;
+  }
+  function paPowered() {
+    return `<div class="pa-powered">পাঠাঙ্গন <span>PathAngon</span></div>`;
   }
   function paTopbar(avatarLetter, actionHtml) {
     return `<header class="pa-topbar">
@@ -4891,6 +4899,7 @@
           <strong>সহকারী</strong>
           <span>${esc(settings().name || "")} · কিছু জানতে চাইলে ওয়েবসাইটের সহকারীকে জিজ্ঞেস করুন</span>
         </div>
+        ${paPowered()}
       </aside>
       <div class="pa-main">
         ${paTopbar("অ", "")}
@@ -5665,6 +5674,7 @@
           ${isInstitutionAdmin()
             ? `<a href="#/admin/assistant">সহকারী শেখান</a>` : ""}
         </div>
+        ${paPowered()}
       </aside>
       <div class="pa-main">
         ${paTopbar(String(a.display_name || roleName).trim().charAt(0), action)}
