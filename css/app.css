@@ -5780,3 +5780,35 @@ main.panel-main.panel-wide {
   .pa-search { width: 100%; }
   .pa-search-wrap { flex: 1 1 100%; order: 3; }
 }
+
+/* step38-40: অভিযোগ বাক্স, হাজিরার ক্যালেন্ডার, QR হাজিরা */
+.pa-comp-item { padding: 14px 0; border-bottom: 1px dashed var(--line); }
+.pa-comp-item:last-child { border-bottom: none; }
+.pa-comp-reply { margin-top: 8px; padding: 10px 12px; border-radius: 10px;
+  background: #eef6f0; border: 1px solid #cfe6d6; }
+.pa-cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px;
+  margin-top: 12px; max-width: 560px; }
+.pa-cal-head { text-align: center; font-size: .82rem; color: var(--muted, #667);
+  font-weight: 700; padding: 2px 0; }
+.pa-cal-day { text-align: center; padding: 10px 0; border-radius: 10px;
+  background: #f2f0e9; color: #8a8578; font-weight: 600; }
+.pa-cal-day.blank { background: transparent; }
+.pa-cal-day.present { background: #dff2e4; color: #14663a; }
+.pa-cal-day.absent { background: #fbe3e0; color: #a12b1f; }
+.pa-cal-day.leave { background: #fff0c9; color: #7a5b00; }
+.pa-cal-day.fri { opacity: .55; }
+.pa-cal-day.today { outline: 2px solid var(--green-dark, #14663a);
+  outline-offset: -2px; }
+.pa-cal-legend { display: flex; gap: 14px; flex-wrap: wrap;
+  margin: 10px 0 0; font-size: .88rem; color: var(--muted, #667); }
+.pa-cal-dot { display: inline-block; width: 12px; height: 12px;
+  border-radius: 4px; margin-right: 5px; vertical-align: -1px;
+  background: #f2f0e9; }
+.pa-cal-dot.present { background: #bfe6cc; }
+.pa-cal-dot.absent { background: #f6c6c0; }
+.pa-cal-dot.leave { background: #ffe29a; }
+.pa-qr-result { display: flex; gap: 12px; align-items: center;
+  padding: 10px 12px; border: 1px solid #cfe6d6; background: #eef6f0;
+  border-radius: 12px; margin-bottom: 8px; }
+.pa-qr-card { width: 240px; margin: 14px auto; }
+.pa-qr-card svg { width: 100%; height: auto; display: block; }
