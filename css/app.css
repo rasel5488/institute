@@ -5875,3 +5875,52 @@ main.panel-main.panel-wide {
 .pa-powered{margin-top:14px;text-align:center;color:rgba(255,255,255,.55);font-size:.82rem;letter-spacing:.02em}
 .pa-powered span{opacity:.75;font-size:.76rem}
 @media (max-width:900px){.pa-brand-txt strong{font-size:1.35rem}}
+
+/* ===== সুপার অ্যাডমিন: তিন প্যানেলের একই 3D আইকন ডিজাইন ===== */
+.pa-nav button{
+  display:flex;align-items:center;gap:14px;width:100%;text-align:left;
+  padding:11px 14px;border:0;border-radius:14px;background:none;
+  color:#eef6f0;font:inherit;font-size:1.06rem;cursor:pointer;
+  transition:background .15s,transform .15s;
+}
+.pa-nav button:hover{background:rgba(255,255,255,.12)}
+.pa-nav button:hover .pa-ic3d{transform:translateY(-1px) scale(1.06)}
+.pa-nav button.active{
+  background:#fff;color:var(--pa-ink);font-weight:700;
+  box-shadow:0 8px 22px rgba(0,0,0,.18);
+}
+.pa-nav button:focus-visible{outline:2px solid var(--pa-orange);outline-offset:2px}
+.pa-nav-badge{margin-left:auto}
+.pa-super .super-summary{grid-template-columns:repeat(5,minmax(0,1fr));gap:18px;margin:0 0 26px}
+.pa-super .pa-super-stat{
+  background:#fff;border:1px solid #eee7d6;border-top:1px solid #eee7d6;
+  border-radius:24px;padding:22px;gap:4px;
+  box-shadow:0 10px 30px rgba(70,65,35,.06);
+  transition:transform .18s,box-shadow .18s;
+}
+.pa-super button.pa-super-stat:hover{
+  background:#fff;border-color:#eee7d6;transform:translateY(-3px);
+  box-shadow:0 16px 36px rgba(70,65,35,.13);
+}
+.pa-super .pa-super-stat strong{font-size:1.9rem;color:var(--pa-ink)}
+.pa-super .super-stat-label{font-size:1.05rem;color:var(--pa-ink);margin-top:10px}
+.pa-super .super-summary-4{grid-template-columns:repeat(4,minmax(0,1fr));margin:12px 0 16px}
+.pa-h-icon{display:flex;align-items:center;gap:14px}
+.pa-h-ic{width:46px;height:46px}
+.pa-body .card > h2.pa-h-icon::after{left:60px}
+.pa-super .inst-title .pa-h-ic{vertical-align:middle;margin-right:10px}
+.pa-super .inst-name{font-size:1.35rem;color:var(--pa-ink)}
+.pa-super .btn{border-radius:999px}
+@media (max-width:1280px){.pa-super .super-summary{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:900px){
+  .pa-nav button{flex:none;padding:8px 12px}
+  .pa-super .super-summary{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  .pa-super .super-summary-4{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .pa-super .pa-super-stat{padding:16px}
+  .pa-h-ic{width:40px;height:40px}
+  .pa-body .card > h2.pa-h-icon::after{left:54px}
+}
+@media (max-width:560px){
+  .pa-super .super-summary{grid-template-columns:1fr}
+  .pa-super .super-summary > .super-stat:last-child{grid-column:auto}
+}
