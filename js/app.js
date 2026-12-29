@@ -94,6 +94,14 @@
     <span class="pa-pill">সুপার অ্যাডমিন</span>
     <div class="pa-side-sub">সব প্রতিষ্ঠানের নিয়ন্ত্রণ</div>`;
   }
+  // সুপার অ্যাডমিন লগইন: শুধু পাঠাঙ্গন, কোনো প্রতিষ্ঠানের নাম/লোগো নয়
+  function superLoginBrand() {
+    return `<div class="super-login-brand">
+      <span class="pa-logo" aria-hidden="true"><i></i></span>
+      <span class="super-login-brand-txt"><strong>পাঠাঙ্গন</strong>
+        <small>PathAngon · সুপার অ্যাডমিন</small></span>
+    </div>`;
+  }
   function paPowered() {
     return `<div class="pa-powered">পাঠাঙ্গন <span>PathAngon</span></div>`;
   }
@@ -407,7 +415,9 @@
 
   function shell(mainHtml, nav, bare) {
     const s = settings();
-    document.title = s.name || "মাদ্রাসা";
+    document.title = (mainHtml.includes("pa-super") ||
+        mainHtml.includes("super-login-card"))
+      ? "পাঠাঙ্গন — সুপার অ্যাডমিন" : (s.name || "মাদ্রাসা");
     clearPubTimers();
     applyTheme();
     // আগের পেজের খোলা মোডাল নতুন পেজে থেকে যাবে না
@@ -4706,22 +4716,26 @@
   }
 
   function loginPage(kind, notice, prefillId) {
-    shell(`<section class="card" style="max-width:440px;margin:0 auto">
-      <h2>লগইন</h2><div id="login-msg">${notice ? alertBox("ok", notice) : ""}</div>
+    const isSuper = kind === "super";
+    shell(`<section class="card${isSuper ? " super-login-card" : ""}" style="max-width:440px;margin:0 auto">
+      ${isSuper ? superLoginBrand() : ""}
+      <h2>${isSuper ? "সুপার অ্যাডমিন লগইন" : "লগইন"}</h2><div id="login-msg">${notice ? alertBox("ok", notice) : ""}</div>
       <form id="login-form">
         <label>ব্যবহারকারীর নাম অথবা মোবাইল নম্বর</label>
         <input name="id" required autocomplete="username" value="${esc(prefillId || "")}"
-               placeholder="অভিভাবক হলে মোবাইল নম্বরটাই username">
-        <p class="muted" style="margin:4px 0 0">অ্যাডমিন, শিক্ষক, হিসাবরক্ষক,
-          অভিভাবক — সবাই এই এক ঘরেই লগইন করবেন।</p>
+               placeholder="${isSuper ? "" : "অভিভাবক হলে মোবাইল নম্বরটাই username"}">
+        ${isSuper ? "" : `<p class="muted" style="margin:4px 0 0">অ্যাডমিন, শিক্ষক, হিসাবরক্ষক,
+          অভিভাবক — সবাই এই এক ঘরেই লগইন করবেন।</p>`}
         <label>পিন</label>
         <input name="pin" type="password" required inputmode="numeric" autocomplete="current-password">
         <div class="btn-row"><button class="btn" type="submit" style="flex:1">লগইন করুন</button></div>
       </form>
       <p class="muted" style="margin-top:14px">
         <a href="#" id="forgot-pin">পাসওয়ার্ড ভুলে গেছেন?</a></p>
-      <p class="muted" style="margin-top:14px"><a href="#/">← ওয়েবসাইটে ফিরে যান</a></p>
-      </section>`, publicNav(""));
+      <p class="muted" style="margin-top:14px">${isSuper
+        ? `<a href="https://pathangon.com/">← পাঠাঙ্গনে ফিরে যান</a>`
+        : `<a href="#/">← ওয়েবসাইটে ফিরে যান</a>`}</p>
+      </section>`, isSuper ? null : publicNav(""), isSuper);
     document.querySelector("main").classList.add("login-main");
     const form = document.getElementById("login-form");
     const msg = document.getElementById("login-msg");
@@ -4788,10 +4802,12 @@
   function passwordResetBox(msg, kind) {
     let resetId = null, verifyToken = null, identifier = "", masked = "";
     const page = (title, inner) => {
-      shell(`<section class="card" style="max-width:440px;margin:0 auto">
+      const isSuper = kind === "super";
+      shell(`<section class="card${isSuper ? " super-login-card" : ""}" style="max-width:440px;margin:0 auto">
+        ${isSuper ? superLoginBrand() : ""}
         <h2>${title}</h2><div id="pr-msg"></div>${inner}
         <p class="muted" style="margin-top:14px"><a href="#" id="pr-back">← লগইনে ফিরে যান</a></p>
-        </section>`, publicNav(""));
+        </section>`, isSuper ? null : publicNav(""), isSuper);
       document.querySelector("main").classList.add("login-main");
       document.getElementById("pr-back").onclick = (ev) => {
         ev.preventDefault(); loginPage(kind, "", identifier);
@@ -11839,7 +11855,9 @@
   }
   async function route() {
     const h = location.hash || "#/";
-    if (API.configured() && (site === null
+    const superRoute = isSuperPath() || h === "#superadmin" ||
+      h === "#/super-login" || h === "#/super";
+    if (API.configured() && !superRoute && (site === null
         || (needsFullSite(h) && !site._full)))
       await loadSite(needsFullSite(h));
     if (isSuperPath() && (h === "#/" || h === "")) {
