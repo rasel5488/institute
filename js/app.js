@@ -57,6 +57,11 @@
     search:["#34d399","#047857",'<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>'],
     subjects:["#38bdf8","#0369a1",'<path d="M5 4h13v16H5z"/><path d="M5 4v16M9 8h5M9 12h5"/>'],
     user:["#34d399","#047857",'<circle cx="12" cy="8" r="3.4" fill="#fff" stroke="none"/><path d="M4.5 20c1.2-3.6 4-5.2 7.5-5.2s6.3 1.6 7.5 5.2z" fill="#fff" stroke="none"/>'],
+    institutions:["#34d399","#047857",'<path d="M4 21V8l8-5 8 5v13"/><path d="M2.5 21h19M9.5 21v-6h5v6M8 10.5h.01M12 10.5h.01M16 10.5h.01"/>'],
+    leads:["#fbbf24","#d97706",'<circle cx="10" cy="8" r="3.4" fill="#fff" stroke="none"/><path d="M3.5 20c1-3.4 3.4-5 6.5-5 1.8 0 3.3.6 4.5 1.8M18 13v6M15 16h6"/>'],
+    payment:["#2dd4bf","#0d9488",'<rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10.5h18M7 15.5h4"/>'],
+    records:["#818cf8","#4f46e5",'<path d="M6 3h12v18H6z"/><path d="M9.5 8h5M9.5 12h5M9.5 16h3"/>'],
+    trial:["#fb923c","#ea580c",'<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/>'],
   };
   function paIcon(key, cls) {
     const d = PA_ICON_DEF[key] || PA_ICON_DEF.home;
@@ -81,13 +86,21 @@
     <span class="pa-pill">${esc(pill)}</span>
     <div class="pa-side-sub">${esc(sub)}</div>`;
   }
+  function paBrandSuper() {
+    return `<div class="pa-brand">
+      <span class="pa-logo" aria-hidden="true"><i></i></span>
+      <span class="pa-brand-txt"><strong>পাঠাঙ্গন</strong><small>PathAngon</small></span>
+    </div>
+    <span class="pa-pill">সুপার অ্যাডমিন</span>
+    <div class="pa-side-sub">সব প্রতিষ্ঠানের নিয়ন্ত্রণ</div>`;
+  }
   function paPowered() {
     return `<div class="pa-powered">পাঠাঙ্গন <span>PathAngon</span></div>`;
   }
-  function paTopbar(avatarLetter, actionHtml) {
+  function paTopbar(avatarLetter, actionHtml, subtitle) {
     return `<header class="pa-topbar">
       <div class="pa-greet"><h1>আসসালামু আলাইকুম</h1>
-        <p>${esc(settings().name || "")} <span aria-hidden="true">•</span> ${esc(paDateText())}</p></div>
+        <p>${esc(subtitle || settings().name || "")} <span aria-hidden="true">•</span> ${esc(paDateText())}</p></div>
       <div class="pa-top-actions">
         <div class="pa-search-wrap">
           <label class="pa-search">${paIcon("search","pa-ic-search")}
@@ -112,9 +125,27 @@
       box.innerHTML = hits.length
         ? hits.map((x) => x.k === "add-student"
           ? `<button type="button" data-pa-add-student="1">${esc(x.t)}</button>`
-          : `<a href="${esc(x.href)}">${esc(x.t)}</a>`).join("")
+          : x.superTab
+            ? `<button type="button" data-pa-super-tab="${esc(x.superTab)}">${esc(x.t)}</button>`
+            : x.superAdd
+              ? `<button type="button" data-pa-super-add="1">${esc(x.t)}</button>`
+              : `<a href="${esc(x.href)}">${esc(x.t)}</a>`).join("")
         : `<span class="pa-search-none">কিছু পাওয়া যায়নি</span>`;
       box.hidden = false;
+      box.querySelectorAll("[data-pa-super-tab]").forEach((b) => {
+        b.onclick = () => {
+          const nav = document.querySelector(
+            `[data-super-tab="${b.dataset.paSuperTab}"]`);
+          if (nav) nav.click();
+          box.hidden = true;
+        };
+      });
+      const superAdd = box.querySelector("[data-pa-super-add]");
+      if (superAdd) superAdd.onclick = () => {
+        const btn = document.getElementById("add-institution");
+        if (btn) btn.click();
+        box.hidden = true;
+      };
       const add = box.querySelector("[data-pa-add-student]");
       if (add) add.onclick = () => {
         try { sessionStorage.setItem("pa-add-student", "1"); } catch (_) {}
@@ -10938,7 +10969,17 @@
 
   async function pageSuper() {
     if (!store.admin || store.admin.role !== "super_admin") { location.hash = "#/super-login"; return; }
-    shell(`<div class="spinner">লোড হচ্ছে…</div>`, null, true);
+    shell(`<div class="pa-panel pa-super"><aside class="pa-sidebar">
+        ${paBrandSuper()}
+        <nav class="pa-nav" aria-label="সুপার অ্যাডমিন মেনু">
+          <span class="soon">${paIcon("institutions","pa-nav-ic")}প্রতিষ্ঠান</span>
+          <span class="soon">${paIcon("payment","pa-nav-ic")}পেমেন্ট</span>
+          <span class="soon">${paIcon("leads","pa-nav-ic")}লিড ও ট্রায়াল</span>
+          <span class="soon">${paIcon("sms","pa-nav-ic")}SMS</span>
+          <span class="soon">${paIcon("records","pa-nav-ic")}অ্যাকাউন্ট ও রেকর্ড</span>
+        </nav>${paPowered()}</aside>
+        <div class="pa-main">${paTopbar("স", "", "পাঠাঙ্গন সুপার অ্যাডমিন")}
+        <div class="pa-body"><div class="spinner">লোড হচ্ছে…</div></div></div></div>`, null, true);
     const tok = store.admin.token;
     const soft = async (fn) => { try { return { ok: true, data: await fn() }; }
       catch (e) { return { ok: false, error: e }; } };
@@ -10981,7 +11022,7 @@
 
       const createForm = `
       <section class="card" id="create-card" hidden>
-        <h2>নতুন প্রতিষ্ঠান তৈরি</h2>
+        <h2 class="pa-h-icon">${paIcon("institutions","pa-h-ic")}নতুন প্রতিষ্ঠান তৈরি</h2>
         <div id="create-msg"></div>
         <div class="grid2">
           <div><label>প্রতিষ্ঠানের ধরন</label>
@@ -11021,7 +11062,7 @@
 
       const leadsSection = `
       <section class="card" id="leads-card">
-        <h2>লিড ${newLeads ? `<span class="badge warn">নতুন ${bnDigits(newLeads)}টি</span>` : ""}</h2>
+        <h2 class="pa-h-icon">${paIcon("leads","pa-h-ic")}লিড ${newLeads ? `<span class="badge warn">নতুন ${bnDigits(newLeads)}টি</span>` : ""}</h2>
         ${!leadsR.ok ? `<p class="muted">লিডের তালিকা এখন আসছে না।</p>`
           : leads.length ? `<div class="table-scroll"><table class="list">
             <thead><tr><th>নাম</th><th>প্রতিষ্ঠান</th><th>ফোন</th><th>ধরন</th>
@@ -11112,7 +11153,7 @@
 
       const paymentSection = `
       <section class="card" id="payment-card">
-        <h2>পেমেন্ট ${payPending ? `<span class="badge warn">অপেক্ষমাণ ${bnDigits(payPending)}টি</span>` : ""}</h2>
+        <h2 class="pa-h-icon">${paIcon("payment","pa-h-ic")}পেমেন্ট ${payPending ? `<span class="badge warn">অপেক্ষমাণ ${bnDigits(payPending)}টি</span>` : ""}</h2>
         <div id="payment-msg"></div>
         <p class="muted">অপেক্ষমাণ অর্ডার সবার আগে দেখানো হচ্ছে। অনুমোদনের পর
           প্রতিষ্ঠান অ্যাকাউন্ট তৈরি করা বা সাবস্ক্রিপশনের মেয়াদ বাড়ানো এই পেজের
@@ -11162,7 +11203,7 @@
 
       const supersSection = `
       <section class="card" id="supers-card">
-        <h2>সুপার অ্যাডমিন অ্যাকাউন্ট</h2>
+        <h2 class="pa-h-icon">${paIcon("user","pa-h-ic")}সুপার অ্যাডমিন অ্যাকাউন্ট</h2>
         <div id="supers-msg"></div>
         ${supersR.ok ? (superAdmins.length ? superAdmins.map(adminRow).join("")
           : `<p class="muted">কোনো সুপার অ্যাডমিন অ্যাকাউন্ট পাওয়া যায়নি।</p>`)
@@ -11180,7 +11221,7 @@
 
       const auditSection = `
       <section class="card" id="audit-card">
-        <h2>কাজের রেকর্ড</h2>
+        <h2 class="pa-h-icon">${paIcon("records","pa-h-ic")}কাজের রেকর্ড</h2>
         ${auditR.ok ? (audit.length ? `<div class="table-scroll"><table class="list">
           <thead><tr><th>সময়</th><th>কে</th><th>কাজ</th><th>বিবরণ</th></tr></thead>
           <tbody>${audit.map((x) => `<tr>
@@ -11207,7 +11248,7 @@
         return d !== null && d <= 2 && !m.do_not_call;
       });
       const trialSection = trialCallList.length ? `<section class="card">
-        <h2>ট্রায়াল ফলো-আপ — আজ ফোন করুন</h2>
+        <h2 class="pa-h-icon">${paIcon("trial","pa-h-ic")}ট্রায়াল ফলো-আপ — আজ ফোন করুন</h2>
         <p class="muted">৫ দিন শেষ, ৬ষ্ঠ দিনে পৌঁছেছে বা ট্রায়াল শেষ। ফোন করে কেমন ব্যবহার করলেন জেনে বার্ষিক প্যাকেজের ছাড় বুঝিয়ে রাজি করান।</p>
         ${trialCallList.map((m) => {
           const d = trialDaysLeft(m);
@@ -11222,6 +11263,7 @@
         return `<section class="card inst-card">
           <div class="inst-head">
             <div class="inst-title">
+              ${paIcon("institutions","pa-h-ic")}
               <span class="name-font inst-name">${esc(m.name)}</span>
               <span class="muted">(${esc(m.slug)})</span>
               <div class="inst-meta">${type === "school" ? "স্কুল" : "মাদ্রাসা"}
@@ -11313,97 +11355,106 @@
       }).length;
       const smsQueued = smsOutR.ok ? (smsOutR.data.queued || 0) : 0;
       const summaryCards = [
-        ["institutions", "মোট প্রতিষ্ঠান", bnDigits(list.length),
+        ["institutions", "institutions", "মোট প্রতিষ্ঠান", bnDigits(list.length),
           "চালু " + bnDigits(list.filter((m) => m.is_active).length) + "টি · বন্ধ " +
             bnDigits(list.filter((m) => !m.is_active).length) + "টি"],
-        ["leads", "চলমান ট্রায়াল", bnDigits(trialRunning),
+        ["leads", "trial", "চলমান ট্রায়াল", bnDigits(trialRunning),
           trialCallList.length
             ? "আজ ফোন করুন " + bnDigits(trialCallList.length) + "টিতে"
             : "আজ ফোন করার কেউ নেই"],
-        ["leads", "নতুন লিড", leadsR.ok ? bnDigits(newLeads) : "—",
+        ["leads", "leads", "নতুন লিড", leadsR.ok ? bnDigits(newLeads) : "—",
           leadsR.ok ? "মোট লিড " + bnDigits(leads.length) + "টি" : "তালিকা আসছে না"],
-        ["sms", "অপেক্ষমাণ SMS", smsOutR.ok ? bnDigits(smsQueued) : "—",
+        ["sms", "sms", "অপেক্ষমাণ SMS", smsOutR.ok ? bnDigits(smsQueued) : "—",
           smsOutR.ok
             ? "আজ পাঠানো " + bnDigits(smsOutR.data.sent_today || 0) + "টি"
             : "অবস্থা আসছে না"],
-        ["payment", "আজকের পেমেন্ট", payR.ok ? taka(payTodaySum) : "—",
+        ["payment", "payment", "আজকের পেমেন্ট", payR.ok ? taka(payTodaySum) : "—",
           payR.ok
             ? bnDigits(payToday.length) + "টি অর্ডার · অপেক্ষমাণ " +
               bnDigits(payPending) + "টি"
             : "তালিকা আসছে না"],
       ];
       const summarySection = `<div class="super-summary">${summaryCards.map(
-        ([tab, label, value, sub]) => `<button type="button" class="super-stat"
+        ([tab, icon, label, value, sub]) => `<button type="button" class="super-stat pa-super-stat"
           data-super-goto="${tab}" aria-label="${label}: ${value}। ${sub}">
+          <span class="pa-stat-top">${paIcon(icon,"pa-stat-ic")}<strong>${value}</strong></span>
           <span class="super-stat-label">${label}</span>
-          <strong>${value}</strong>
           <span class="super-stat-sub">${sub}</span>
         </button>`).join("")}</div>`;
 
-      const smsSection = smsOutR.ok ? `<section class="card"><h2>SMS আউটবক্স</h2>
+      const smsSection = smsOutR.ok ? `<section class="card"><h2 class="pa-h-icon">${paIcon("sms","pa-h-ic")}SMS আউটবক্স</h2>
           <div class="super-summary super-summary-4">
-            <div class="super-stat"><span class="super-stat-label">অপেক্ষমাণ</span>
-              <strong>${bnDigits(smsOutR.data.queued || 0)}</strong></div>
-            <div class="super-stat"><span class="super-stat-label">পাঠানো হচ্ছে</span>
-              <strong>${bnDigits(smsOutR.data.sending || 0)}</strong></div>
-            <div class="super-stat"><span class="super-stat-label">আজ পাঠানো হয়েছে</span>
-              <strong>${bnDigits(smsOutR.data.sent_today || 0)}</strong></div>
-            <div class="super-stat"><span class="super-stat-label">আজ ব্যর্থ</span>
-              <strong>${bnDigits(smsOutR.data.failed_today || 0)}</strong></div>
+            <div class="super-stat pa-super-stat"><span class="pa-stat-top">${paIcon("sms","pa-stat-ic")}<strong>${bnDigits(smsOutR.data.queued || 0)}</strong></span><span class="super-stat-label">অপেক্ষমাণ</span></div>
+            <div class="super-stat pa-super-stat"><span class="pa-stat-top">${paIcon("assistant","pa-stat-ic")}<strong>${bnDigits(smsOutR.data.sending || 0)}</strong></span><span class="super-stat-label">পাঠানো হচ্ছে</span></div>
+            <div class="super-stat pa-super-stat"><span class="pa-stat-top">${paIcon("present","pa-stat-ic")}<strong>${bnDigits(smsOutR.data.sent_today || 0)}</strong></span><span class="super-stat-label">আজ পাঠানো হয়েছে</span></div>
+            <div class="super-stat pa-super-stat"><span class="pa-stat-top">${paIcon("absent","pa-stat-ic")}<strong>${bnDigits(smsOutR.data.failed_today || 0)}</strong></span><span class="super-stat-label">আজ ব্যর্থ</span></div>
           </div>
           <p class="muted">নিজের সিমের ফোন অ্যাপ থেকে SMS যায়; অপেক্ষমাণ বাড়তে থাকলে
           ফোনটা চালু ও অনলাইন আছে কিনা দেখুন।</p></section>`
-        : `<section class="card"><h2>SMS আউটবক্স</h2>
+        : `<section class="card"><h2 class="pa-h-icon">${paIcon("sms","pa-h-ic")}SMS আউটবক্স</h2>
           <p class="muted">SMS আউটবক্সের অবস্থা এখন আসছে না — SMS-এর SQL
           ডেটাবেসে চালানো হয়েছে কিনা দেখুন।</p></section>`;
 
       // ----- ট্যাব (শেষ খোলা ট্যাব মনে থাকে) -----
       const SUPER_TABS = [
-        ["institutions", "প্রতিষ্ঠান", 0],
-        ["payment", "পেমেন্ট", payPending],
-        ["leads", "লিড ও ট্রায়াল", newLeads + trialCallList.length],
-        ["sms", "SMS", smsQueued],
-        ["accounts", "অ্যাকাউন্ট ও রেকর্ড", 0],
+        ["institutions", "institutions", "প্রতিষ্ঠান", 0],
+        ["payment", "payment", "পেমেন্ট", payPending],
+        ["leads", "leads", "লিড ও ট্রায়াল", newLeads + trialCallList.length],
+        ["sms", "sms", "SMS", smsQueued],
+        ["accounts", "records", "অ্যাকাউন্ট ও রেকর্ড", 0],
       ];
       let superTab = "institutions";
       try {
         const savedTab = localStorage.getItem("pa_super_tab");
         if (SUPER_TABS.some(([k]) => k === savedTab)) superTab = savedTab;
       } catch (_) { /* localStorage না থাকলে প্রথম ট্যাব */ }
-      const tabBar = `<div class="super-tabs" role="tablist" aria-label="সুপার অ্যাডমিন অংশ">
-        ${SUPER_TABS.map(([k, label, count]) => `<button type="button" role="tab"
-          class="super-tab${k === superTab ? " on" : ""}" data-super-tab="${k}"
-          aria-selected="${k === superTab}">${label}${count
-            ? ` <span class="badge warn">${bnDigits(count)}</span>` : ""}</button>`).join("")}
-      </div>`;
+      const superNav = SUPER_TABS.map(([k, icon, label, count]) =>
+        `<button type="button" role="tab" class="${k === superTab ? "active" : ""}"
+          data-super-tab="${k}" aria-selected="${k === superTab}">
+          ${paIcon(icon,"pa-nav-ic")}${label}${count
+            ? ` <span class="badge warn pa-nav-badge">${bnDigits(count)}</span>` : ""}</button>`).join("");
       const panel = (k, html) => `<div role="tabpanel" data-super-panel="${k}"${
         k === superTab ? "" : " hidden"}>${html}</div>`;
 
-      shell(`<div class="super-dash">
-        <section class="card super-head">
-          <div class="super-head-row">
-            <div><h2>সুপার অ্যাডমিন</h2>
-            <p class="muted">সব প্রতিষ্ঠান, পেমেন্ট, লিড, SMS ও অ্যাকাউন্ট এক জায়গায়।</p></div>
-            <span class="super-head-actions">
-              <button class="btn" id="add-institution">+ নতুন প্রতিষ্ঠান</button>
-              <button class="btn plain" id="super-logout">লগআউট</button>
-            </span>
+      shell(`<div class="pa-panel pa-super super-dash">
+        <aside class="pa-sidebar">
+          ${paBrandSuper()}
+          <nav class="pa-nav" role="tablist" aria-label="সুপার অ্যাডমিন মেনু">
+            ${superNav}
+            <button type="button" id="super-logout">${paIcon("logout","pa-nav-ic")}লগআউট</button>
+          </nav>
+          <div class="pa-side-card">
+            <strong class="name-font">${esc(store.admin.display_name || "সুপার অ্যাডমিন")}</strong>
+            <span>সুপার অ্যাডমিন · পাঠাঙ্গন</span>
           </div>
-          ${sqlNote}<div id="super-msg"></div>
-          ${summarySection}
-        </section>
-        ${tabBar}
-        ${panel("institutions", createForm + (list.length
-          ? list.map(institutionCard).join("")
-          : `<section class="card"><p class="muted">এখনো কোনো প্রতিষ্ঠান নেই।
-              উপরের "+ নতুন প্রতিষ্ঠান" বোতামে প্রথম প্রতিষ্ঠান তৈরি করুন।</p></section>`))}
-        ${panel("payment", paymentSection)}
-        ${panel("leads", leadsSection + (trialSection ||
-          `<section class="card"><h2>ট্রায়াল ফলো-আপ</h2>
-            <p class="muted">আজ ফোন করার মতো ট্রায়াল প্রতিষ্ঠান নেই।</p></section>`))}
-        ${panel("sms", smsSection)}
-        ${panel("accounts", supersSection + auditSection)}
+          ${paPowered()}
+        </aside>
+        <div class="pa-main">
+          ${paTopbar("স", `<button type="button" class="pa-action" id="add-institution">+ নতুন প্রতিষ্ঠান</button>`, "পাঠাঙ্গন সুপার অ্যাডমিন")}
+          <div class="pa-body">
+            <h2 class="pa-page-title">সব প্রতিষ্ঠানের আজকের চিত্র</h2>
+            <p class="pa-page-sub">সব প্রতিষ্ঠান, পেমেন্ট, লিড, SMS ও অ্যাকাউন্ট এক জায়গায়।</p>
+            ${sqlNote}<div id="super-msg"></div>
+            ${summarySection}
+            ${panel("institutions", createForm + (list.length
+              ? list.map(institutionCard).join("")
+              : `<section class="card"><p class="muted">এখনো কোনো প্রতিষ্ঠান নেই।
+                  উপরের "+ নতুন প্রতিষ্ঠান" বোতামে প্রথম প্রতিষ্ঠান তৈরি করুন।</p></section>`))}
+            ${panel("payment", paymentSection)}
+            ${panel("leads", leadsSection + (trialSection ||
+              `<section class="card"><h2 class="pa-h-icon">${paIcon("trial","pa-h-ic")}ট্রায়াল ফলো-আপ</h2>
+                <p class="muted">আজ ফোন করার মতো ট্রায়াল প্রতিষ্ঠান নেই।</p></section>`))}
+            ${panel("sms", smsSection)}
+            ${panel("accounts", supersSection + auditSection)}
+          </div>
+        </div>
         </div>`, null, true);
+      window.scrollTo(0, 0);
+      bindPanelSearch([
+        ...SUPER_TABS.map(([k, icon, label]) => ({ k, t: label, superTab: k })),
+        { k: "add-institution", t: "নতুন প্রতিষ্ঠান", superAdd: true },
+        { k: "logout", t: "লগআউট", href: "#/super" },
+      ]);
 
       // ট্যাব বদল: পেজ আবার লোড না করে শুধু অংশ দেখানো/লুকানো
       const showSuperTab = (k) => {
@@ -11412,7 +11463,7 @@
         try { localStorage.setItem("pa_super_tab", k); } catch (_) { /* মনে না থাকলেও চলবে */ }
         document.querySelectorAll("[data-super-tab]").forEach((b) => {
           const on = b.dataset.superTab === k;
-          b.classList.toggle("on", on);
+          b.classList.toggle("active", on);
           b.setAttribute("aria-selected", String(on));
         });
         document.querySelectorAll("[data-super-panel]").forEach((el) => {
@@ -11424,8 +11475,9 @@
       document.querySelectorAll("[data-super-goto]").forEach((b) =>
         b.onclick = () => {
           showSuperTab(b.dataset.superGoto);
-          const bar = document.querySelector(".super-tabs");
-          if (bar) bar.scrollIntoView({ behavior: "smooth", block: "start" });
+          const panelEl = document.querySelector(
+            `[data-super-panel="${b.dataset.superGoto}"]`);
+          if (panelEl) panelEl.scrollIntoView({ behavior: "smooth", block: "start" });
         });
 
       const msg = document.getElementById("super-msg");
@@ -11748,7 +11800,11 @@
       };
     } catch (e) {
       if (/লগইন মেয়াদ/.test(e.message)) { store.admin = null; location.hash = "#/super-login"; return; }
-      shell(`<section class="card">${alertBox("error", e.message)}</section>`, null, true);
+      shell(`<div class="pa-panel pa-super"><aside class="pa-sidebar">
+        ${paBrandSuper()}${paPowered()}</aside>
+        <div class="pa-main">${paTopbar("স", "", "পাঠাঙ্গন সুপার অ্যাডমিন")}
+        <div class="pa-body"><section class="card">${alertBox("error", e.message)}</section></div>
+        </div></div>`, null, true);
     }
   }
 
