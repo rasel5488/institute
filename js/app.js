@@ -349,6 +349,17 @@
     if (bare) {
       // অ্যাডমিন/অভিভাবক/সুপার প্যানেল: পাবলিক হেডার, টিকার, মেনু, ফুটার নেই
       app.innerHTML = `<main class="inner-main panel-main${mainHtml.includes("pa-panel") ? " panel-wide" : ""}">${mainHtml}</main>`;
+      // সাইডবারে মেনু অনেক হলে সক্রিয় মেনুটা দেখা যায় এমন
+      // জায়গায় সাইডবারের নিজের স্ক্রল বসিয়ে দাও (পেজ নয়)
+      const paSide = app.querySelector(".pa-sidebar");
+      const paActive = paSide && paSide.querySelector(".pa-nav a.active");
+      if (paSide && paActive &&
+          typeof window.matchMedia === "function" &&
+          window.matchMedia("(min-width: 901px)").matches) {
+        paSide.scrollTop = Math.max(0,
+          paActive.offsetTop -
+            (paSide.clientHeight - paActive.offsetHeight) / 2);
+      }
       window.scrollTo(0, 0);
       return;
     }
