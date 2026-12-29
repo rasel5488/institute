@@ -31,9 +31,10 @@
     const box = document.getElementById("renew-box");
     if (box) box.scrollIntoView({ behavior: "smooth", block: "start" });
   });
-  const bnDate = (d) => d ? new Date(d).toLocaleDateString("bn-BD", { day: "numeric", month: "long", year: "numeric" }) : "";
+  const bnDate = (d) => d ? new Date(d).toLocaleDateString("bn-BD", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Dhaka" }) : "";
 
   let site = null; // public_site-এর ফলাফল
+  let siteLoadError = null; // লোড ব্যর্থ হলে ডিফল্ট নাম/মডিউল নয়, এরর পেজ
 
   const store = {
     get admin() { try { return JSON.parse(localStorage.getItem("mm_admin")); } catch (_) { return null; } },
@@ -42,7 +43,11 @@
     set guardian(v) { v ? localStorage.setItem("mm_guardian", JSON.stringify(v)) : localStorage.removeItem("mm_guardian"); },
   };
 
-  function settings() { return (site && site.settings) || { name: "জামিয়া নূরুল হুদা মাদ্রাসা" }; }
+  function settings() {
+    if (!site || !site.settings) return {};
+    return Object.assign({}, site.settings,
+      { institution_type: site.institution_type || site.settings.institution_type || "" });
+  }
 
   // ---------- প্যানেলের নতুন ডেস্কটপ চেহারা (স্ক্রিনশটের ধাঁচ) ----------
   // 3D আইকন: প্রতিটি কাজের নিজের রঙিন আইকন (প্রথম অক্ষর নয়)
@@ -97,7 +102,7 @@
   function paDateText() {
     try {
       return new Date().toLocaleDateString("bn-BD",
-        { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+        { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Dhaka" });
     } catch (_) { return bnDate(new Date()); }
   }
   function paBrand(pill, sub) {
@@ -196,9 +201,14 @@
       }
       if (e.key === "Escape") { box.hidden = true; }
     });
-    document.addEventListener("click", (e) => {
-      if (!box.contains(e.target) && e.target !== input) box.hidden = true;
-    });
+    if (!bindPanelSearch._docBound) {
+      bindPanelSearch._docBound = true;
+      document.addEventListener("click", (e) => {
+        const b = document.getElementById("pa-search-results");
+        const i = document.getElementById("pa-search");
+        if (b && i && !b.contains(e.target) && e.target !== i) b.hidden = true;
+      });
+    }
   }
   function paStat(icon, color, value, label, sub) {
     return `<div class="pa-stat"><div class="pa-stat-top">
@@ -209,7 +219,11 @@
   }
 
 
-  function moduleOn(key) { return !site || !site.modules || site.modules[key] !== false; }
+  function moduleOn(key) {
+    if (!site) return false; // লোড ব্যর্থ/হয়নি: সব মডিউল চালু ধরা যাবে না
+    if (!site.modules) return true; // পুরনো RPC-তে modules না থাকলে আগের আচরণ
+    return site.modules[key] !== false;
+  }
 
   // ওয়েবসাইটের টেমপ্লেট (হোমপেজের সাজ) — সুপার অ্যাডমিন প্রতিটি মাদ্রাসার জন্য
   // বেছে দেন, বাছাই থাকে institution_settings.site_template-এ (step6/7/8.sql)।
@@ -263,8 +277,8 @@
   // কোন টেমপ্লেটে কোন অংশ আছে — সাজান পেজে শুধু ওই
   // টেমপ্লেটের অংশগুলোই দেখাবে (রাসেল ভাই, ২০২৬-১২-২৭ রাত)।
   const TEMPLATE_SECTIONS = {
-    "madrasa-1": ["notices", "notices", "departments", "gallery", "donation", "contact"],
-    "school-1": ["notices", "notices", "departments", "gallery", "contact"],
+    "madrasa-1": ["notices", "departments", "about", "gallery", "donation", "contact"],
+    "school-1": ["notices", "departments", "about", "gallery", "contact"],
   };
   function templateSections() {
     const t = siteTemplate();
@@ -284,9 +298,10 @@
     if (!off.length) return;
     const match = {
       notices: /নোটিশ|ঘোষণা/, principal: /মুহতামিমের বার্তা|প্রধান শিক্ষকের (বার্তা|বাণী)/,
-      teachers: /শিক্ষকবৃন্দ/, about: /আমাদের সম্পর্কে|আমাদের অঙ্গীকার/,
-      departments: /বিভাগ|শ্রেণিসমূহ/, gallery: /গ্যালারি/,
-      donation: /দান করুন|সহযোগিতার হাত/, contact: /^যোগাযোগ$/,
+      teachers: /শিক্ষকবৃন্দ/, about: /আমাদের সম্পর্কে|আমাদের অঙ্গীকার|যে তিনটি ভিত্তি/,
+      departments: /বিভাগ|শ্রেণিসমূহ|যেখানে পড়াশোনা চলে/,
+      gallery: /গ্যালারি|আঙিনার ঝলক/,
+      donation: /দান করুন|সহযোগিতার হাত|যে খাতে ইচ্ছা/, contact: /^যোগাযোগ$/,
     };
     app.querySelectorAll("section, .sch4-box").forEach((sec) => {
       const h = sec.querySelector("h2");
@@ -444,7 +459,7 @@
     const s = settings();
     document.title = (mainHtml.includes("pa-super") ||
         mainHtml.includes("super-login-card"))
-      ? "পাঠাঙ্গন — সুপার অ্যাডমিন" : (s.name || "মাদ্রাসা");
+      ? "পাঠাঙ্গন — সুপার অ্যাডমিন" : (s.name || (isSchool() ? "বিদ্যালয়" : "প্রতিষ্ঠান"));
     clearPubTimers();
     applyTheme();
     // আগের পেজের খোলা মোডাল নতুন পেজে থেকে যাবে না
@@ -661,7 +676,7 @@
         </nav>
         <div class="tpl4-side-actions">
           <a class="tpl4-btn tpl4-btn-gold" href="#/admission">অনলাইন ভর্তি</a>
-          <a class="tpl4-btn tpl4-btn-account" href="#/guardian-login">অভিভাবক অ্যাকাউন্ট</a>
+          <a class="tpl4-btn tpl4-btn-account" href="#/guardian-login">অ্যাকাউন্টে লগইন</a>
         </div>
         ${sideNote ? `<div class="tpl4-side-note">${sideNote}</div>` : ""}
       </aside>
@@ -796,7 +811,7 @@
             ${s.slogan ? `<span class="sch2x-brand-slogan">${esc(s.slogan)}</span>` : ""}</span>
           </a>
           <div class="sch2x-head-btns">
-            <a class="sch2x-btn sch2x-btn-outline" href="#/guardian-login">অভিভাবক অ্যাকাউন্ট</a>
+            <a class="sch2x-btn sch2x-btn-outline" href="#/guardian-login">অ্যাকাউন্টে লগইন</a>
             <a class="sch2x-btn sch2x-btn-navy" href="#/admission">অনলাইন ভর্তি</a>
           </div>
           <button class="sch2x-burger" id="nav-burger" type="button" aria-label="মেনু খুলুন" aria-expanded="false" aria-controls="nav-links">
@@ -829,7 +844,7 @@
             <li><a href="#/departments">শ্রেণিসমূহ</a></li>
             <li><a href="#/about">শিক্ষকবৃন্দ</a></li>
             <li><a href="#/admission">অনলাইন ভর্তি</a></li>
-            <li><a href="#/guardian-login">অভিভাবক অ্যাকাউন্ট</a></li>
+            <li><a href="#/guardian-login">অ্যাকাউন্টে লগইন</a></li>
           </ul></div>
           <div><h3>যোগাযোগ</h3><ul>
             ${s.address ? `<li>${esc(cleanText(s.address))}</li>` : ""}
@@ -922,7 +937,7 @@
             <li><a href="#/notices">নোটিশ বোর্ড</a></li>
             <li><a href="#/academic">ফলাফল ও মেধা তালিকা</a></li>
             <li><a href="#/admission">অনলাইন ভর্তি</a></li>
-            <li><a href="#/guardian-login">অভিভাবক অ্যাকাউন্ট</a></li>
+            <li><a href="#/guardian-login">অ্যাকাউন্টে লগইন</a></li>
           </ul></div>
           <div><h3>যোগাযোগ</h3><ul>
             ${s.address ? `<li>${esc(cleanText(s.address))}</li>` : ""}
@@ -984,7 +999,7 @@
       ].filter(Boolean);
       document.body.style.overflow = "";
       const headBtns = `
-        <button class="sch4x-btn sch4x-btn-outline" type="button" data-sch4x-open="sch4x-login-modal">অভিভাবক লগইন</button>
+        <button class="sch4x-btn sch4x-btn-outline" type="button" data-sch4x-open="sch4x-login-modal">লগইন</button>
         <button class="sch4x-btn sch4x-btn-amber" type="button" data-sch4x-open="sch4x-admission-modal">ভর্তি আবেদন</button>`;
       app.innerHTML = `
       <header class="sch4x-head"><div class="wrap sch4x-head-in">
@@ -1177,7 +1192,7 @@
         <a class="brand-lockup" href="#/">
           ${logoHtml("logo")}
           <span class="brand-lines">
-            <span class="brand-name">${esc(s.name || "মাদ্রাসা")}</span>
+            <span class="brand-name">${esc(s.name || (isSchool() ? "বিদ্যালয়" : "প্রতিষ্ঠান"))}</span>
             <span class="brand-slogan">${esc(s.slogan || "")}</span>
           </span>
         </a>
@@ -1267,8 +1282,9 @@
     ? `<div class="stat"><strong>${taka(v)}</strong><span>${label || "অগ্রিম জমা"}</span></div>` : "";
   const eventBadge = (pay) => pay && pay.is_event
     ? ` <span class="badge warn">ইভেন্ট ফি</span>` : "";
-  const todayStr = () => { const d = new Date(); return d.getFullYear() + "-" +
-    String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+  // প্রতিষ্ঠানের তারিখ সবসময় ঢাকার সময়ে (রসিদ/হাজিরা ভোররাতে আগের দিন নয়)
+  const todayStr = () => new Date().toLocaleDateString("en-CA",
+    { timeZone: "Asia/Dhaka" });
   const monthStr = () => todayStr().slice(0, 7);
   const ATT = { present: "উপস্থিত", absent: "অনুপস্থিত", leave: "ছুটি" };
   // হাজিরার ক্যালেন্ডার (শনিবার থেকে সপ্তাহ শুরু)
@@ -1392,7 +1408,9 @@
         caption: cleanText(g.caption),
         title: "", sub: "" }));
     const seen = new Set(SITE_PHOTOS.map((x) => x.src));
-    const list = SITE_PHOTOS.concat(real.filter((x) => !seen.has(x.src)));
+    // স্কুলে মাদ্রাসার নমুনা ছবি নয় — শুধু আসল গ্যালারির ছবি
+    const list = isSchool() ? real
+      : SITE_PHOTOS.concat(real.filter((x) => !seen.has(x.src)));
     // সাজান পেজে হিরোর ছবি বসালে সেটাই সবার আগে (হিরোতে দেখাবে)
     const hero = settings().hero_photo_data;
     return hero ? [{ src: hero, caption: "", title: "", sub: "" }]
@@ -1422,8 +1440,19 @@
       if (!amount || Number(amount) <= 0) {
         msg.innerHTML = alertBox("error", "অনুগ্রহ করে দানের পরিমাণ লিখুন।"); return;
       }
+      const phone = s.phone ? String(s.phone).replace(/[^0-9+]/g, "") : "";
+      if (phone) {
+        const wa = phone.startsWith("+") ? phone.slice(1)
+          : phone.startsWith("0") ? "880" + phone.slice(1) : phone;
+        const text = `আসসালামু আলাইকুম। আমি ${fund} খাতে ${taka(amount)} দান করতে চাই।` +
+          (contact ? ` আমার যোগাযোগ: ${contact}।` : "") +
+          (s.bkash_number ? ` বিকাশ নম্বর ${s.bkash_number}-এ পাঠাচ্ছি।` : "");
+        window.open("https://wa.me/" + wa + "?text=" +
+          encodeURIComponent(text), "_blank", "noopener");
+      }
       msg.innerHTML = `<div class="alert ok">
         <strong>${esc(fund)} খাতে ${taka(amount)} দানের জন্য ধন্যবাদ।</strong><br>
+        ${phone ? "WhatsApp খুলেছে — সেখানে পাঠান বাটন চাপলেই দানের খবর অফিসে পৌঁছে যাবে।<br>" : ""}
         ${s.bkash_number ? `বিকাশ নম্বর <b class="name-font">${esc(s.bkash_number)}</b>-এ টাকা পাঠিয়ে
           ${s.phone ? `<a href="tel:${esc(String(s.phone).replace(/[^0-9+]/g, ""))}">${esc(s.phone)}</a> নম্বরে` : "অফিসে"}
           জানালে রসিদ দেওয়া হবে।` : `দান পাঠানোর নম্বর জানতে <a href="#/contact">যোগাযোগ করুন</a>।`}
@@ -1535,7 +1564,7 @@
     const principalDesig = cleanText(s.principal_designation || "") ||
       (principal && principal.designation) || "মুহতামিম";
     const principalPhoto = s.principal_photo_data ||
-      (principal && principal.photo_data) || (d.photos[1] || d.photos[0]).src;
+      (principal && principal.photo_data) || "";
     const phone = s.phone ? String(s.phone).replace(/[^0-9+]/g, "") : "";
     const email = s.email && !/^demo@/i.test(s.email) ? s.email : "";
     const stats = [
@@ -1549,7 +1578,7 @@
         <span class="tpl2-ndate">${bnDigits(String(dt.getDate()).padStart(2, "0"))} ${esc(MONTH_BN[dt.getMonth()] || "")} ${bnDigits(dt.getFullYear())}</span>
         <div><h3>${esc(n.title)}</h3>
         ${n.body ? `<p>${esc(cleanText(n.body)).slice(0, 140)}</p>` : ""}</div>
-        <a class="tpl2-pdf" href="#/notices">PDF</a></div>`;
+        <a class="tpl2-pdf" href="#/notices">বিস্তারিত</a></div>`;
     };
     const showNotices = secOn("notices") && moduleOn("notices") && d.notices.length;
     const showPrincipal = secOn("principal") && principalName && principalMsg;
@@ -1607,7 +1636,9 @@
           ${d.notices.slice(0, 4).map(noticeRow).join("")}
         </div>` : ""}
         ${showPrincipal ? `<div class="tpl2-card tpl2-principal">
-          <img src="${esc(safeImgUrl(principalPhoto))}" alt="${esc(principalName)}" loading="lazy">
+          ${principalPhoto
+            ? `<img src="${esc(safeImgUrl(principalPhoto))}" alt="${esc(principalName)}" loading="lazy">`
+            : `<div class="tpl2-principal-ava" aria-hidden="true">${esc(principalName.trim().charAt(0))}</div>`}
           <div class="tpl2-card-pad">
             <h2>প্রিন্সিপালের বার্তা</h2>
             <blockquote>“${esc(principalMsg)}”</blockquote>
@@ -1744,7 +1775,7 @@
     const principalDesig = cleanText(s.principal_designation || "") ||
       (principal && principal.designation) || "মুহতামিম";
     const principalPhoto = s.principal_photo_data ||
-      (principal && principal.photo_data) || (d.photos[1] || d.photos[0]).src;
+      (principal && principal.photo_data) || "";
     const phone = s.phone ? String(s.phone).replace(/[^0-9+]/g, "") : "";
     const email = s.email && !/^demo@/i.test(s.email) ? s.email : "";
     const stats = [
@@ -1772,7 +1803,7 @@
         <div class="tpl3-ndate">${bnDigits(String(dt.getDate()).padStart(2, "0"))} ${esc(MONTH_BN[dt.getMonth()] || "")} ${bnDigits(dt.getFullYear())}</div>
         <div><h3>${esc(n.title)}</h3>
         ${n.body ? `<p>${esc(cleanText(n.body)).slice(0, 140)}</p>` : ""}</div>
-        <a class="tpl3-pdf" href="#/notices">PDF</a></div>`;
+        <a class="tpl3-pdf" href="#/notices">বিস্তারিত</a></div>`;
     };
     const showNotices = secOn("notices") && moduleOn("notices") && d.notices.length;
     const showPrincipal = secOn("principal") && principalName && principalMsg;
@@ -1840,7 +1871,9 @@
         ${showPrincipal ? `<div class="tpl3-principal">
           <div class="tpl3-sec-head"><h2>প্রিন্সিপালের বার্তা</h2></div>
           <p class="tpl3-sec-sub">&nbsp;</p>
-          <img src="${esc(safeImgUrl(principalPhoto))}" alt="${esc(principalName)}" loading="lazy">
+          ${principalPhoto
+            ? `<img src="${esc(safeImgUrl(principalPhoto))}" alt="${esc(principalName)}" loading="lazy">`
+            : `<div class="tpl3-principal-ava" aria-hidden="true">${esc(principalName.trim().charAt(0))}</div>`}
           <blockquote>“${esc(principalMsg)}”</blockquote>
           <div class="tpl3-who"><b>${esc(principalName)}</b>
           <span>${esc(principalDesig)}${s.name ? ", " + esc(s.name) : ""}</span></div>
@@ -2242,7 +2275,7 @@
         <div class="tpl5-ndate"><b>${bnDigits(String(dt.getDate()).padStart(2, "0"))}</b><span>${esc(MONTH_BN[dt.getMonth()] || "")}</span></div>
         <div><h3>${esc(n.title)}</h3>
         ${n.body ? `<p>${esc(cleanText(n.body)).slice(0, 150)}</p>` : ""}</div>
-        <a class="tpl5-pdf" href="#/notices">PDF</a></div>`;
+        <a class="tpl5-pdf" href="#/notices">বিস্তারিত</a></div>`;
     };
     const principal = d.teachers.find((t) =>
       /মুহতামিম|প্রধান|অধ্যক্ষ|head/i.test(String(t.designation || ""))) || null;
@@ -2251,7 +2284,7 @@
     const principalDesig = cleanText(s.principal_designation || "") ||
       (principal && principal.designation) || "মুহতামিম";
     const principalPhoto = s.principal_photo_data ||
-      (principal && principal.photo_data) || (d.photos[1] || d.photos[0]).src;
+      (principal && principal.photo_data) || "";
     const phone = s.phone ? String(s.phone).replace(/[^0-9+]/g, "") : "";
     const email = s.email && !/^demo@/i.test(s.email) ? s.email : "";
     const feats = [
@@ -2282,15 +2315,17 @@
           `<div class="tpl5-stat"><b>${bnDigits(n)}</b><span>${l}</span></div>`).join("")}</div>` : ""}
       </div>
 
-      ${moduleOn("notices") && d.notices.length ? `<section class="tpl5-sec">
+      ${secOn("notices") && moduleOn("notices") && d.notices.length ? `<section class="tpl5-sec">
         ${secHead("নোটিশ বোর্ড")}
         ${d.notices.slice(0, 4).map(noticeRow).join("")}
       </section>` : ""}
 
-      ${(principalName && principalMsg) ? `<section class="tpl5-sec">
+      ${secOn("principal") && principalName && principalMsg ? `<section class="tpl5-sec">
         ${secHead("মুহতামিমের বার্তা")}
         <div class="tpl5-principal">
-          <img src="${esc(safeImgUrl(principalPhoto))}" alt="${esc(principalName)}" loading="lazy">
+          ${principalPhoto
+            ? `<img src="${esc(safeImgUrl(principalPhoto))}" alt="${esc(principalName)}" loading="lazy">`
+            : `<div class="tpl5-principal-ava" aria-hidden="true">${esc(principalName.trim().charAt(0))}</div>`}
           <div>
             <blockquote>${esc(principalMsg)}</blockquote>
             <div class="tpl5-who"><b>${esc(principalName)}</b>
@@ -2299,7 +2334,7 @@
         </div>
       </section>` : ""}
 
-      ${d.teachers.length ? `<section class="tpl5-sec">
+      ${secOn("teachers") && d.teachers.length ? `<section class="tpl5-sec">
         ${secHead("শিক্ষকবৃন্দ")}
         <div class="tpl5-teachers">${d.teachers.slice(0, 8).map((t) => `
           <div class="tpl5-teacher">${teacherAva(t, "tpl5-ava")}
@@ -2307,14 +2342,14 @@
         </div>
       </section>` : ""}
 
-      <section class="tpl5-sec">
+      ${secOn("about") ? `<section class="tpl5-sec">
         ${secHead("আমাদের সম্পর্কে", s.about ? esc(cleanText(s.about)).slice(0, 160) : "")}
         <div class="tpl5-feats">${feats.map(([path, h, tx]) => `
           <div class="tpl5-feat">${ic(path)}<h3>${h}</h3><p>${tx}</p></div>`).join("")}
         </div>
-      </section>
+      </section>` : ""}
 
-      <section class="tpl5-sec">
+      ${secOn("departments") ? `<section class="tpl5-sec">
         ${secHead("বিভাগ ও জামাত")}
         <div class="tpl5-divs">${d.depList.map((x) => {
           const own = d.ownClasses(x);
@@ -2323,9 +2358,9 @@
               esc(c.name) + (c.section ? " (" + esc(c.section) + ")" : "")).join(", ") : ""}</span>
             <p>${esc(d.depText(x))}</p></div>`; }).join("")}
         </div>
-      </section>
+      </section>` : ""}
 
-      ${moduleOn("gallery") && d.photos.length > 1 ? `<section class="tpl5-sec">
+      ${secOn("gallery") && moduleOn("gallery") && d.photos.length > 1 ? `<section class="tpl5-sec">
         ${secHead("ছবির গ্যালারি")}
         <div class="tpl5-gal">${d.photos.map((ph) => `
           <figure><img src="${esc(safeImgUrl(ph.src))}" alt="${esc(ph.caption || "")}" loading="lazy">
@@ -2333,7 +2368,7 @@
         </div>
       </section>` : ""}
 
-      <section class="tpl5-sec">
+      ${secOn("donation") ? `<section class="tpl5-sec">
         ${secHead("দান করুন", "আপনার যাকাত ও সদকা গরিব ছাত্রদের পড়াশোনায় ব্যয় হয়।")}
         <div class="tpl5-donate">
           <button type="button" class="tpl5-dopt sel" data-fund="যাকাত"><h3>যাকাত</h3>
@@ -2348,9 +2383,9 @@
             : `<p>দান পাঠানোর নম্বর জানতে <a href="#/contact">যোগাযোগ করুন</a>।</p>`}
           </div>
         </div>
-      </section>
+      </section>` : ""}
 
-      ${(s.address || phone || email) ? `<section class="tpl5-sec">
+      ${secOn("contact") && (s.address || phone || email) ? `<section class="tpl5-sec">
         ${secHead("যোগাযোগ")}
         <div class="tpl5-contact">
           <div class="tpl5-cinfo">
@@ -2464,11 +2499,11 @@
     const head = `<div class="${p}-sec-head"><h2>শিক্ষকবৃন্দ</h2></div>`;
     if (mode === "grid") return `<section class="${p}-sec"><div class="wrap">${head}
       <div class="${p}-teachers">${d.teachers.slice(0, 8).map((t) => `
-        <div class="${p}-teacher">${teacherAva(t, "${p}-ava")}
+        <div class="${p}-teacher">${teacherAva(t, p + "-ava")}
         <h3>${esc(t.name)}</h3>${t.designation ? `<p>${esc(t.designation)}</p>` : ""}</div>`).join("")}</div></div></section>`;
     return `<section class="${p}-sec ${p}-band"><div class="wrap">${head}
       <div class="${p}-teachers">${d.teachers.slice(0, 8).map((t) => `
-        <div class="${p}-teacher">${teacherAva(t, "${p}-ava")}
+        <div class="${p}-teacher">${teacherAva(t, p + "-ava")}
         <div><h3>${esc(t.name)}</h3>${t.designation ? `<p>${esc(t.designation)}</p>` : ""}</div></div>`).join("")}</div></div></section>`;
   }
   function schGallery(d, p, mode) {
@@ -2496,13 +2531,13 @@
       <div><h2>ভর্তি চলছে</h2>
       <p>${esc(cleanText(d.s.admission_info) || "অনলাইনে ভর্তি আবেদন করুন, অফিস থেকে যোগাযোগ করা হবে।").slice(0, 160)}</p></div>
       <span class="${p}-btns"><a class="btn ${p}-btn-accent" href="#/admission">ভর্তি আবেদন করুন</a>
-      <a class="btn ${p}-btn-ghost" href="#/guardian-login">অভিভাবক অ্যাকাউন্ট</a></span>
+      <a class="btn ${p}-btn-ghost" href="#/guardian-login">অ্যাকাউন্টে লগইন</a></span>
     </div></section>${tplContactRows(d.s, p)}`;
   }
   function schHeroBtns(p) {
     return `<div class="${p}-btns">
       <a class="btn ${p}-btn-accent" href="#/admission">ভর্তি আবেদন করুন</a>
-      <a class="btn ${p}-btn-ghost" href="#/guardian-login">অভিভাবক অ্যাকাউন্ট</a></div>`;
+      <a class="btn ${p}-btn-ghost" href="#/guardian-login">অ্যাকাউন্টে লগইন</a></div>`;
   }
   // টেমপ্লেট ২: নবজীবন ধাঁচ — প্রিভিউর হুবহু সাজ ও অংশের ক্রম:
   // পুরো প্রস্থের হিরো ছবি, নেভি পরিসংখ্যান বার, এক-কলাম নোটিশ
@@ -2707,11 +2742,11 @@
             </form>
           </div>
           <div class="sch2x-panel sch2x-login-panel">
-            <h2>অভিভাবক অ্যাকাউন্ট</h2>
-            <p class="sch2x-sub">সন্তানের হাজিরা, ফি ও ফলাফল দেখতে লগইন করুন।</p>
+            <h2>অ্যাকাউন্টে লগইন</h2>
+            <p class="sch2x-sub">ব্যবহারকারীর নাম অথবা মোবাইল নম্বর ও পিন দিয়ে লগইন করুন।</p>
             <form id="sch2x-login-form" novalidate>
-              <div class="sch2x-field"><label for="sch2x-login-mobile">মোবাইল নম্বর</label>
-                <input id="sch2x-login-mobile" name="mobile" type="tel" inputmode="numeric" placeholder="01XXXXXXXXX" maxlength="11" required autocomplete="username"></div>
+              <div class="sch2x-field"><label for="sch2x-login-mobile">ব্যবহারকারীর নাম অথবা মোবাইল নম্বর</label>
+                <input id="sch2x-login-mobile" name="mobile" type="text" placeholder="ব্যবহারকারীর নাম অথবা মোবাইল নম্বর" required autocomplete="username"></div>
               <div class="sch2x-field"><label for="sch2x-login-pin">পিন নম্বর</label>
                 <input id="sch2x-login-pin" name="pin" type="password" inputmode="numeric" placeholder="৪ সংখ্যার পিন" required autocomplete="current-password"></div>
               <button class="sch2x-btn sch2x-btn-white" type="submit">লগইন করুন</button>
@@ -3048,7 +3083,7 @@
       </div></section>` : ""}
 
       <section class="sch3x-sec sch3x-forms-bg"><div class="wrap">
-        ${secHead("ভর্তি ও অভিভাবক অ্যাকাউন্ট", "ঘরে বসেই ভর্তির আবেদন করুন, সন্তানের তথ্য দেখুন অ্যাকাউন্টে")}
+        ${secHead("ভর্তি ও অ্যাকাউন্ট", "ঘরে বসেই ভর্তির আবেদন করুন, অ্যাকাউন্টে লগইন করে তথ্য দেখুন")}
         <div class="sch3x-forms-grid">
           <div class="sch3x-form-card">
             <h3>অনলাইন ভর্তির আবেদন</h3>
@@ -3076,18 +3111,18 @@
             </form>
           </div>
           <div class="sch3x-form-card">
-            <h3>অভিভাবক লগইন</h3>
-            <p>সন্তানের হাজিরা, ফি, ফলাফল ও নোটিশ দেখতে লগইন করুন।</p>
+            <h3>অ্যাকাউন্টে লগইন</h3>
+            <p>ব্যবহারকারীর নাম অথবা মোবাইল নম্বর ও পিন দিয়ে লগইন করুন।</p>
             <form id="sch3x-login-form" novalidate>
-              <div class="sch3x-field"><label for="sch3x-login-mobile">মোবাইল নম্বর *</label>
-                <input id="sch3x-login-mobile" name="mobile" type="tel" inputmode="numeric" placeholder="01XXXXXXXXX" maxlength="11" required autocomplete="username"></div>
+              <div class="sch3x-field"><label for="sch3x-login-mobile">ব্যবহারকারীর নাম অথবা মোবাইল নম্বর *</label>
+                <input id="sch3x-login-mobile" name="mobile" type="text" placeholder="ব্যবহারকারীর নাম অথবা মোবাইল নম্বর" required autocomplete="username"></div>
               <div class="sch3x-field"><label for="sch3x-login-pin">পিন নম্বর *</label>
                 <input id="sch3x-login-pin" name="pin" type="password" inputmode="numeric" placeholder="৪ সংখ্যার পিন" required autocomplete="current-password"></div>
               <button class="sch3x-btn sch3x-btn-green sch3x-btn-full" type="submit">লগইন করুন</button>
               <div class="sch3x-form-msg" id="sch3x-login-msg" role="status"></div>
             </form>
             <div class="sch3x-login-note">${ic(P.info)}
-              <span>ভর্তির সময় দেওয়া মোবাইল নম্বর ও পিন দিয়ে লগইন হবে। পিন ভুলে গেলে বিদ্যালয় অফিসে যোগাযোগ করুন।</span>
+              <span>পিন ভুলে গেলে বিদ্যালয় অফিসে যোগাযোগ করুন।</span>
             </div>
           </div>
         </div>
@@ -3339,14 +3374,14 @@
     </div>
     <div class="sch4x-overlay" id="sch4x-login-modal" role="dialog" aria-modal="true" aria-labelledby="sch4x-login-title">
       <div class="sch4x-modal">
-        <div class="sch4x-modal-head"><h3 id="sch4x-login-title">অভিভাবক লগইন</h3>${closeBtn}</div>
+        <div class="sch4x-modal-head"><h3 id="sch4x-login-title">লগইন</h3>${closeBtn}</div>
         <div class="sch4x-modal-body">
           <form id="sch4x-login-form" novalidate>
-            <p class="sch4x-hint">সন্তানের হাজিরা, ফলাফল ও ফি-এর তথ্য দেখতে আপনার মোবাইল নম্বর ও পাসওয়ার্ড দিয়ে লগইন করুন।</p>
+            <p class="sch4x-hint">ব্যবহারকারীর নাম অথবা মোবাইল নম্বর ও পাসওয়ার্ড দিয়ে লগইন করুন।</p>
             <div class="sch4x-field">
-              <label for="sch4x-login-mobile">মোবাইল নম্বর *</label>
-              <input id="sch4x-login-mobile" name="mobile" type="tel" inputmode="tel" autocomplete="username" placeholder="01XXXXXXXXX">
-              <div class="sch4x-err">সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন (01 দিয়ে শুরু)।</div>
+              <label for="sch4x-login-mobile">ব্যবহারকারীর নাম অথবা মোবাইল নম্বর *</label>
+              <input id="sch4x-login-mobile" name="mobile" type="text" autocomplete="username" placeholder="ব্যবহারকারীর নাম অথবা মোবাইল নম্বর">
+              <div class="sch4x-err">ব্যবহারকারীর নাম অথবা মোবাইল নম্বর দিন।</div>
             </div>
             <div class="sch4x-field">
               <label for="sch4x-login-pass">পাসওয়ার্ড *</label>
@@ -3519,7 +3554,7 @@
       try {
         const ov = document.getElementById("sch4x-login-modal");
         if (ov) close(ov);
-        await templateFormLogin(toEn(mobEl.value).trim(), passEl.value.trim());
+        await templateFormLogin(mobEl.value.trim().replace(/[০-৯]/g, (d) => "০১২৩৪৫৬৭৮৯".indexOf(d)), passEl.value.trim());
       } catch (err) {
         sch4xToast(err.message || "লগইন হয়নি। আবার চেষ্টা করুন।");
       } finally {
@@ -3609,7 +3644,7 @@
       [SCH4X_P.pencil, "অনলাইন ভর্তি আবেদন", null, "sch4x-admission-modal"],
       [SCH4X_P.medal, "পরীক্ষার ফলাফল", "#/academic", null],
       [SCH4X_P.cal, "ক্লাস রুটিন", "#/academic", null],
-      [SCH4X_P.user, "অভিভাবক লগইন", null, "sch4x-login-modal"],
+      [SCH4X_P.user, "লগইন", null, "sch4x-login-modal"],
       [SCH4X_P.clock, "ছুটির তালিকা", "#/notices", null],
     ];
     const cinfo = [
@@ -3962,10 +3997,10 @@
           </form>
 
           <form class="sch5x-card sch5x-card-soft" id="sch5x-account" novalidate>
-            <h3>অভিভাবক অ্যাকাউন্ট</h3>
-            <p>মোবাইল নম্বর ও পিন দিয়ে লগইন করে সন্তানের তথ্য দেখুন।</p>
-            <label for="sch5x-login-mobile">মোবাইল নম্বর</label>
-            <input id="sch5x-login-mobile" name="mobile" type="tel" inputmode="tel" placeholder="01XXXXXXXXX" required autocomplete="username">
+            <h3>অ্যাকাউন্টে লগইন</h3>
+            <p>ব্যবহারকারীর নাম অথবা মোবাইল নম্বর ও পিন দিয়ে লগইন করুন।</p>
+            <label for="sch5x-login-mobile">ব্যবহারকারীর নাম অথবা মোবাইল নম্বর</label>
+            <input id="sch5x-login-mobile" name="mobile" type="text" placeholder="ব্যবহারকারীর নাম অথবা মোবাইল নম্বর" required autocomplete="username">
             <label for="sch5x-login-pin">পিন নম্বর</label>
             <input id="sch5x-login-pin" name="pin" type="password" placeholder="••••" required autocomplete="current-password">
             <button class="sch5x-btn" type="submit">লগইন করুন</button>
@@ -4155,12 +4190,12 @@
           </div>` : ""}
         </div>
       </section>
-      ${moduleOn("notices") ? `<section class="home-sec notice-sec"><div class="wrap">
+      ${secOn("notices") && moduleOn("notices") ? `<section class="home-sec notice-sec"><div class="wrap">
         ${secHead("ঘোষণা", "সর্বশেষ নোটিশ")}
         ${noticeBoard((site && site.notices) || [], 6)}
         <div class="btn-row" style="justify-content:center"><a class="btn btn-deep" href="#/notices">সব নোটিশ দেখুন</a></div>
       </div></section>` : ""}
-      ${depList.length ? `<section class="home-sec band"><div class="wrap">
+      ${secOn("departments") && depList.length ? `<section class="home-sec band"><div class="wrap">
         ${secHead(school ? "শ্রেণিসমূহ" : "বিভাগসমূহ", "যেখানে পড়াশোনা চলে", school ? "প্রতিটি শ্রেণিতে অভিজ্ঞ শিক্ষকের তত্ত্বাবধানে পাঠদান করা হয়।" : "প্রতিটি বিভাগে অভিজ্ঞ শিক্ষকের তত্ত্বাবধানে পাঠদান করা হয়।")}
         <div class="dept-grid home-depts">${depList.map((d) => {
           const key = Object.keys(depDesc).find((k) => d.includes(k));
@@ -4184,7 +4219,7 @@
               <h3>${t}</h3><p>${d}</p></div>`).join("")}
         </div>
       </div></section>
-      <section class="home-sec band"><div class="wrap">
+      ${secOn("donation") ? `<section class="home-sec band"><div class="wrap">
         ${secHead("সহযোগিতার হাত", "যে খাতে ইচ্ছা, সেখানেই আপনার দান", "প্রতিটি খাতের হিসাব আলাদাভাবে সংরক্ষণ করা হয়, যাতে আপনার আমানত সঠিক জায়গায় পৌঁছায়।")}
         <div class="carousel" id="fund-carousel">
           ${FUNDS.map(([f, d], i) => `<article class="fund-card">
@@ -4196,7 +4231,7 @@
           </article>`).join("")}
         </div>
         ${donateFormHtml()}
-      </div></section>
+      </div></section>` : ""}
       <section class="home-sec"><div class="wrap">
         ${secHead("প্রতিদিনের আমল", "ছোট লেখা, বড় উপকার", "দৈনন্দিন জীবনে কাজে লাগার মতো ছোট ছোট উপকারী লেখা।")}
         <div class="carousel" id="article-carousel">
@@ -4209,7 +4244,7 @@
           </article>`).join("")}
         </div>
       </div></section>`}
-      <section class="home-sec band-soft"><div class="wrap about-cols">
+      ${secOn("about") ? `<section class="home-sec band-soft"><div class="wrap about-cols">
         ${slides.length ? `<div class="about-photo-wrap">
           <img class="about-photo" src="${esc(safeImgUrl(school ? slides[0].src : "/img/building.webp"))}" alt="${esc(school ? (slides[0].caption || s.name || "") : "মাদ্রাসা ভবন")}">
           <div class="about-badge">${esc(s.name || "")}</div>
@@ -4219,8 +4254,8 @@
           <p>${esc(cleanText(s.about) || (school ? "আমাদের বিদ্যালয়ে আপনাকে স্বাগতম।" : "আমাদের মাদ্রাসায় আপনাকে স্বাগতম।"))}</p>
           <a class="btn btn-deep" href="#/about">আরও পড়ুন →</a>
         </div>
-      </div></section>
-      ${moduleOn("gallery") && slides.length ? `<section class="home-sec"><div class="wrap">
+      </div></section>` : ""}
+      ${secOn("gallery") && moduleOn("gallery") && slides.length ? `<section class="home-sec"><div class="wrap">
         ${secHead("ছবি গ্যালারি", "আমাদের আঙিনার ঝলক")}
         <div class="home-gallery">${slides.slice(0, 4).map((p) => `
           <figure><img src="${esc(safeImgUrl(p.src))}" alt="${esc(p.caption || "")}" loading="lazy">
@@ -4404,7 +4439,7 @@
     x.fillStyle = "#ffffff"; x.font = "700 44px Kalpurush, sans-serif";
     x.fillText("বিসমিল্লাহির রাহমানির রাহিম", 620, 92);
     x.fillStyle = "#ffffff"; x.font = "700 66px Kalpurush, sans-serif";
-    x.fillText(s.name || "মাদ্রাসা", 620, 190);
+    x.fillText(s.name || (isSchool() ? "বিদ্যালয়" : "মাদ্রাসা"), 620, 190);
     x.fillStyle = "#ffffff"; x.font = "38px 'Hind Siliguri', sans-serif";
     x.fillText(cleanText(s.address || ""), 620, 252);
     x.fillStyle = "#000000"; x.font = "700 58px Kalpurush, sans-serif";
@@ -4534,7 +4569,7 @@
           <p class="files-note muted">অনলাইনেও আবেদন করা যায় — <a href="#/admission">ভর্তি আবেদন করুন</a></p>
         </div>
         <div class="files-block">
-          <h2>মাদ্রাসার ফাইলসমূহ</h2>
+          <h2>${isSchool() ? "বিদ্যালয়ের ফাইলসমূহ" : "মাদ্রাসার ফাইলসমূহ"}</h2>
           ${files.length ? files.map((f) => `<div class="dl-row">
               <span class="dl-ic">${ICON.file}</span>
               <span class="dl-meta"><strong>${esc(cleanText(f.title))}</strong>
@@ -4552,8 +4587,10 @@
   function pageGallery() {
     const g = sitePhotos();
     pageWrap("গ্যালারি", "ছবি গ্যালারি",
-      `<div class="card page-card"><div class="gallery-grid gallery-big">${g.map((p) =>
-        `<figure><img src="${esc(safeImgUrl(p.src))}" alt="${esc(p.caption || "")}" loading="lazy"><figcaption>${esc(p.caption || "")}</figcaption></figure>`).join("")}</div></div>`,
+      g.length
+        ? `<div class="card page-card"><div class="gallery-grid gallery-big">${g.map((p) =>
+          `<figure><img src="${esc(safeImgUrl(p.src))}" alt="${esc(p.caption || "")}" loading="lazy"><figcaption>${esc(p.caption || "")}</figcaption></figure>`).join("")}</div></div>`
+        : `<div class="card page-card"><p class="muted">এখনো কোনো ছবি দেওয়া হয়নি।</p></div>`,
       "#/gallery");
   }
   function pageContact() {
@@ -4594,7 +4631,11 @@
         <div class="contact-map">
           ${s.map_url ? `<iframe title="মানচিত্র" src="${esc(safeImgUrl(s.map_url))}" loading="lazy"
               referrerpolicy="no-referrer-when-downgrade"></iframe>`
-          : `<img src="/img/building.webp" alt="মাদ্রাসা ভবন">
+          : `${isSchool()
+              ? (sitePhotos().length
+                ? `<img src="${esc(safeImgUrl(sitePhotos()[0].src))}" alt="${esc(sitePhotos()[0].caption || s.name || "")}">`
+                : "")
+              : `<img src="/img/building.webp" alt="মাদ্রাসা ভবন">`}
              <div class="contact-map-info"><h3>${esc(s.name || "")}</h3>
                <p>${esc(address)}</p>
                ${address ? `<a class="btn btn-deep" target="_blank" rel="noopener"
@@ -4692,7 +4733,7 @@
           },
         });
         form.reset(); photoData = ""; document.getElementById("adm-photo").innerHTML = "";
-        msg.innerHTML = alertBox("ok", "আলহামদুলিল্লাহ, আবেদন জমা হয়েছে। মাদ্রাসা থেকে যোগাযোগ করা হবে ইনশাআল্লাহ।");
+        msg.innerHTML = alertBox("ok", isSchool() ? "আবেদন জমা হয়েছে। বিদ্যালয় থেকে যোগাযোগ করা হবে।" : "আলহামদুলিল্লাহ, আবেদন জমা হয়েছে। মাদ্রাসা থেকে যোগাযোগ করা হবে ইনশাআল্লাহ।");
       } catch (e) {
         msg.innerHTML = alertBox("error", e.message) +
           `<div class="btn-row"><button class="btn plain" onclick="document.querySelector('#adm-form button').click()">আবার চেষ্টা করুন</button></div>`;
@@ -4943,9 +4984,7 @@
       <form id="login-form">
         <label>ব্যবহারকারীর নাম অথবা মোবাইল নম্বর</label>
         <input name="id" required autocomplete="username" value="${esc(prefillId || "")}"
-               placeholder="${isSuper ? "" : "অভিভাবক হলে মোবাইল নম্বরটাই username"}">
-        ${isSuper ? "" : `<p class="muted" style="margin:4px 0 0">অ্যাডমিন, শিক্ষক, হিসাবরক্ষক,
-          অভিভাবক — সবাই এই এক ঘরেই লগইন করবেন।</p>`}
+               placeholder="ব্যবহারকারীর নাম অথবা মোবাইল নম্বর">
         <label>পিন</label>
         <input name="pin" type="password" required inputmode="numeric" autocomplete="current-password">
         <div class="btn-row"><button class="btn" type="submit" style="flex:1">লগইন করুন</button></div>
@@ -5244,7 +5283,7 @@
             <div class="pa-child-meta">আইডি: ${esc(c.student_code)}</div></div>
           </div>
           <div id="g-child-${c.id}"></div>`).join("")
-          : `<p class="muted">কোনো ছাত্র পাওয়া যায়নি। মাদ্রাসায় যোগাযোগ করুন।</p>`}
+          : `<p class="muted">কোনো ছাত্র পাওয়া যায়নি। প্রতিষ্ঠানে যোগাযোগ করুন।</p>`}
         </section>`) + (view === "pin" ? `
         <section class="card" id="g-pin"><h2>পিন বদলান</h2>
           <div id="g-pin-msg"></div>
@@ -5321,7 +5360,7 @@
       <div id="g-diary-${c.id}"><button class="btn plain small" type="button" data-g-load="g-diary">ডায়েরি দেখুন</button></div></div>`;
     if (view === "complaints") {
       html += `<div class="sub-box"><h3>অভিযোগ বাক্স</h3>
-        <p class="muted" style="margin:0 0 8px">সন্তানের বিষয়ে কোনো অভিযোগ বা মতামত থাকলে এখানে লিখুন। মাদ্রাসার উত্তর এখানেই দেখতে পাবেন।</p>
+        <p class="muted" style="margin:0 0 8px">সন্তানের বিষয়ে কোনো অভিযোগ বা মতামত থাকলে এখানে লিখুন। প্রতিষ্ঠানের উত্তর এখানেই দেখতে পাবেন।</p>
         <div id="g-comp-msg-${c.id}"></div>
         <form id="g-comp-form-${c.id}">
           <label>বিষয়</label>
@@ -5336,8 +5375,8 @@
       const bk = settings().bkash_number;
       html += `<div class="sub-box"><h3>বিকাশে ফি দিন</h3>
         ${bk ? `<p class="muted" style="margin:0 0 8px"><strong>${esc(bk)}</strong> নম্বরে বিকাশে টাকা পাঠিয়ে
-          Transaction ID ও স্ক্রিনশট এখানে জমা দিন। মাদ্রাসা যাচাই করে অনুমোদন করলে ফি পরিশোধ ধরা হবে।</p>`
-          : `<p class="muted" style="margin:0 0 8px">মাদ্রাসার বিকাশ নম্বর এখনো দেওয়া হয়নি। অফিসে যোগাযোগ করুন।</p>`}
+          Transaction ID ও স্ক্রিনশট এখানে জমা দিন। প্রতিষ্ঠান যাচাই করে অনুমোদন করলে ফি পরিশোধ ধরা হবে।</p>`
+          : `<p class="muted" style="margin:0 0 8px">প্রতিষ্ঠানের বিকাশ নম্বর এখনো দেওয়া হয়নি। অফিসে যোগাযোগ করুন।</p>`}
         <div id="g-bk-msg-${c.id}"></div>
         <form id="g-bk-form-${c.id}">
           <div class="grid2">
@@ -5657,7 +5696,7 @@
               <span class="name-font">${esc(x.subject || "অভিযোগ")}</span>
               <span class="muted">· ${bnDate(x.created_at)}</span>
               <div style="margin-top:4px">${esc(x.body)}</div>
-              ${x.reply ? `<div class="pa-comp-reply"><strong>মাদ্রাসার উত্তর:</strong> ${esc(x.reply)}</div>` : ""}
+              ${x.reply ? `<div class="pa-comp-reply"><strong>প্রতিষ্ঠানের উত্তর:</strong> ${esc(x.reply)}</div>` : ""}
             </div>`).join("")
             : `<p class="muted">এখনো কোনো অভিযোগ জমা দেননি।</p>`;
         } catch (e) { el.innerHTML = alertBox("error", e.message); }
@@ -5672,7 +5711,7 @@
             p_token: store.guardian.token, p: { student_id: c.id,
               subject: fd.get("subject"), body: fd.get("body") } });
           ev.target.reset();
-          msg.innerHTML = alertBox("ok", "অভিযোগ জমা হয়েছে। মাদ্রাসার উত্তর এখানেই দেখতে পাবেন।");
+          msg.innerHTML = alertBox("ok", "অভিযোগ জমা হয়েছে। প্রতিষ্ঠানের উত্তর এখানেই দেখতে পাবেন।");
           loadComp();
         } catch (e) { msg.innerHTML = alertBox("error", e.message); }
         finally { btn.disabled = false; btn.textContent = "জমা দিন"; }
@@ -5704,7 +5743,7 @@
               <span>${esc(b.fee_title || "ফি")} — ${taka(b.amount)}</span>
               <div class="muted">Transaction ID: ${esc(b.trx_id)} · ${bnDate(b.created_at)}
               ${b.receipt_no ? `<br>রসিদ নম্বর: ${esc(b.receipt_no)}` : ""}
-              ${b.decision_note ? `<br>মাদ্রাসার মন্তব্য: ${esc(b.decision_note)}` : ""}</div>
+              ${b.decision_note ? `<br>প্রতিষ্ঠানের মন্তব্য: ${esc(b.decision_note)}` : ""}</div>
             </div>`).join("")
             : `<p class="muted">এখনো বিকাশে কোনো ফি জমা দেননি।</p>`;
         } catch (e) { el.innerHTML = alertBox("error", e.message); }
@@ -5721,7 +5760,7 @@
             trx_id: fd.get("trx_id"), screenshot_data: shotData } });
           form.reset(); shotData = "";
           document.getElementById("g-bk-shot-" + c.id).innerHTML = "";
-          msg.innerHTML = alertBox("ok", "জমা হয়েছে। মাদ্রাসা যাচাই করে অনুমোদন করলে এখানেই দেখতে পাবেন।");
+          msg.innerHTML = alertBox("ok", "জমা হয়েছে। প্রতিষ্ঠান যাচাই করে অনুমোদন করলে এখানেই দেখতে পাবেন।");
           loadBkash();
         } catch (e) { msg.innerHTML = alertBox("error", e.message); }
         finally { btn.disabled = false; btn.textContent = "জমা দিন"; }
@@ -5769,7 +5808,7 @@
                     student_id: c.id, claim_id: form.dataset.evForm,
                     trx_id: fd.get("trx_id"), screenshot_data: shot } });
                 msg.innerHTML = alertBox("ok",
-                  "জমা হয়েছে। মাদ্রাসা যাচাই করে অনুমোদন করলে রসিদ এখানেই দেখতে পাবেন।");
+                  "জমা হয়েছে। প্রতিষ্ঠান যাচাই করে অনুমোদন করলে রসিদ এখানেই দেখতে পাবেন।");
                 loadEvents();
               } catch (e) {
                 msg.innerHTML = alertBox("error", e.message);
@@ -5794,7 +5833,7 @@
               <span class="badge ${l.status === "approved" ? "" : l.status === "rejected" ? "off" : "warn"}">${LEAVE_STATUS[l.status] || l.status}</span>
               <span>${bnDate(l.from_date)} — ${bnDate(l.to_date)}</span>
               <div class="muted">কারণ: ${esc(l.reason || "—")}
-              ${l.decision_note ? `<br>মুহতামিমের মন্তব্য: ${esc(l.decision_note)}` : ""}</div>
+              ${l.decision_note ? `<br>প্রতিষ্ঠান প্রধানের মন্তব্য: ${esc(l.decision_note)}` : ""}</div>
             </div>`).join("")
             : `<p class="muted">এখনো কোনো ছুটির আবেদন করেননি।</p>`;
         } catch (e) { el.innerHTML = alertBox("error", e.message); }
@@ -5809,7 +5848,7 @@
             student_id: c.id, from_date: fd.get("from_date"),
             to_date: fd.get("to_date"), reason: fd.get("reason") } });
           ev.target.reset();
-          msg.innerHTML = alertBox("ok", "ছুটির আবেদন জমা হয়েছে। মুহতামিমের সিদ্ধান্ত এখানেই দেখতে পাবেন।");
+          msg.innerHTML = alertBox("ok", "ছুটির আবেদন জমা হয়েছে। প্রতিষ্ঠান প্রধানের সিদ্ধান্ত এখানেই দেখতে পাবেন।");
           loadLeave();
         } catch (e) { msg.innerHTML = alertBox("error", e.message); }
         finally { btn.disabled = false; btn.textContent = "আবেদন জমা দিন"; }
@@ -6047,7 +6086,7 @@
   function adminShell(active, body) {
     const a = store.admin;
     const isTeacher = a.role === "teacher";
-    const roleName = { muhtamim: "মুহতামিম", accountant: "হিসাবরক্ষক", teacher: "শিক্ষক" }[a.role] || a.role;
+    const roleName = { muhtamim: isSchool() ? "প্রধান শিক্ষক" : "মুহতামিম", accountant: "হিসাবরক্ষক", teacher: "শিক্ষক" }[a.role] || a.role;
     // হিসাবরক্ষকের মৃত মেনু: ছুটি/ডায়েরি/SMS/ব্যাকআপ/সেটিংস পেজে
     // হিসাবরক্ষকের অনুমতি নেই (পেজ/সার্ভার আটকায়), তাই মেনুতেও নয়।
     const accountantHidden = ["leave", "diary", "sms", "backup", "settings"];
@@ -6124,8 +6163,13 @@
         plusMenu.hidden = !open;
         plusBtn.setAttribute("aria-expanded", String(open));
       };
-      document.addEventListener("click", () => { plusMenu.hidden = true; },
-        { once: true });
+      if (!adminShell._plusBound) {
+        adminShell._plusBound = true;
+        document.addEventListener("click", () => {
+          const m = document.getElementById("a-plus-menu");
+          if (m) m.hidden = true;
+        });
+      }
       const addBtn = document.getElementById("a-plus-student");
       if (addBtn) addBtn.onclick = () => {
         try { sessionStorage.setItem("pa-add-student", "1"); } catch (_) {}
@@ -6324,6 +6368,7 @@
         const oid = r && (r.order_id ?? r.id);
         if (oid === null || oid === undefined || oid === "")
           throw new Error("অর্ডার তৈরি হয়নি। আবার চেষ্টা করুন।");
+        pollCount = 0;
         order = { order_id: oid, order_code: (r && r.order_code) || "",
           amount: (r && r.amount != null) ? Number(r.amount) : expectedAmount() };
         trxSubmitted = false;
@@ -6344,13 +6389,14 @@
       "invalid", "expired", "cancelled", "canceled", "duplicate"];
     function stopPoll() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
     function startPoll() {
-      stopPoll(); pollCount = 0;
+      if (pollTimer) return; // চলমান polling-এর হিসাব আবার শুরু নয় (নইলে কখনো থামে না)
       pollTimer = setInterval(() => {
         pollCount++;
         if (pollCount > 15 || !order || !$("renew-status")) { stopPoll(); return; }
         checkStatus(true);
       }, 20000);
     }
+    window.addEventListener("hashchange", stopPoll, { once: true });
     async function refreshCard() {
       try {
         const d = await fetchSubscriptionStatus(true);
@@ -6431,6 +6477,7 @@
         return;
       }
       const btn = $("renew-trx-btn");
+      pollCount = 0; // নতুন জমায় polling আবার গোনা শুরু
       btn.disabled = true; btn.textContent = "জমা দেওয়া হচ্ছে…"; msg.innerHTML = "";
       try {
         const r = await API.rpc("payment_submit_trx",
@@ -6449,7 +6496,7 @@
     };
 
     $("renew-reset").onclick = () => {
-      stopPoll(); order = null; trxSubmitted = false;
+      stopPoll(); order = null; trxSubmitted = false; pollCount = 0;
       try { sessionStorage.removeItem("pa_admin_renew_order"); } catch (_) {}
       lockSelection(false);
       $("renew-step2").hidden = true;
@@ -6517,7 +6564,7 @@
                 ? ` · হাজিরা বাকি ${bnNum(Number(c.students) - Number(c.marked_today))} জন` : ""}</span>
             </div>`).join("")}
           </div>` : `<p class="muted">এখনো কোনো ক্লাস/জামাত আপনার দায়িত্বে দেওয়া হয়নি।
-            মুহতামিমকে বলুন শিক্ষক তালিকা থেকে আপনার ক্লাস বসিয়ে দিতে।</p>`}
+            প্রতিষ্ঠান প্রধানকে বলুন শিক্ষক তালিকা থেকে আপনার ক্লাস বসিয়ে দিতে।</p>`}
           ${(d.my_subjects || []).length ? `<h3 style="margin:16px 0 6px">আমার বিষয় (রুটিন থেকে)</h3>
           <p class="muted">${d.my_subjects.map((x) =>
             `${esc(x.class_name)} — ${esc(x.subject)}`).join(" · ")}</p>` : ""}
@@ -6677,12 +6724,14 @@
           studentModal(null, classes);
         }
       } catch (_) {}
-      let t;
+      let t, stuSeq = 0;
       document.getElementById("stu-search").oninput = (e) => {
         clearTimeout(t);
+        const seq = ++stuSeq;
         t = setTimeout(async () => {
-          try { render(await API.rpc("admin_list_students", { p_token: store.admin.token, p_search: e.target.value.trim() })); }
-          catch (err) { document.getElementById("stu-msg").innerHTML = alertBox("error", err.message); }
+          try { const rows = await API.rpc("admin_list_students", { p_token: store.admin.token, p_search: e.target.value.trim() });
+            if (seq === stuSeq) render(rows); }
+          catch (err) { if (seq === stuSeq) document.getElementById("stu-msg").innerHTML = alertBox("error", err.message); }
         }, 350);
       };
     } catch (e) { adminError(e); }
@@ -6924,8 +6973,9 @@
     const msg = document.getElementById("qr-msg");
     const result = document.getElementById("qr-result");
     if (!msg || !result) return;
-    let stream = null, scanning = false, lastCode = "", lastAt = 0;
+    let stream = null, scanning = false, lastCode = "", lastAt = 0, camGen = 0;
     const stopCam = () => {
+      camGen++; // চলমান getUserMedia ফিরলে যেন ক্যামেরা আবার না খোলে
       scanning = false;
       if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; }
       const v = document.getElementById("qr-video");
@@ -6959,29 +7009,36 @@
       input.value = "";
     };
     document.getElementById("qr-stop").onclick = stopCam;
+    window.addEventListener("hashchange", stopCam, { once: true });
     document.getElementById("qr-scan").onclick = async () => {
       if (!("BarcodeDetector" in window) || !navigator.mediaDevices) {
         msg.innerHTML = alertBox("error",
           "এই ব্রাউজারে ক্যামেরা স্ক্যান চলবে না। কোড লিখে হাজিরা দিন, অথবা Chrome-এ খুলুন।");
         return;
       }
+      const gen = ++camGen;
       try {
         const detector = new BarcodeDetector({ formats: ["qr_code"] });
-        stream = await navigator.mediaDevices.getUserMedia(
+        const got = await navigator.mediaDevices.getUserMedia(
           { video: { facingMode: "environment" } });
         const video = document.getElementById("qr-video");
+        if (gen !== camGen || !video || !document.contains(video)) {
+          got.getTracks().forEach((t) => t.stop()); return;
+        }
+        stream = got;
         video.srcObject = stream;
         video.style.display = "";
         document.getElementById("qr-stop").style.display = "";
         await video.play();
+        if (gen !== camGen || !document.contains(video)) { stopCam(); return; }
         scanning = true;
         const tick = async () => {
-          if (!scanning) return;
+          if (!scanning || gen !== camGen || !document.contains(video)) return;
           try {
             const codes = await detector.detect(video);
             if (codes.length) submitCode(codes[0].rawValue);
           } catch (_) {}
-          if (scanning) setTimeout(tick, 400);
+          if (scanning && gen === camGen) setTimeout(tick, 400);
         };
         tick();
       } catch (e) {
@@ -7342,7 +7399,7 @@
     back.className = "modal-back";
     back.innerHTML = `<div class="modal">
       <div class="receipt" id="receipt-box">
-        <h2 style="text-align:center;margin:0">${esc(s.name || "মাদ্রাসা")}</h2>
+        <h2 style="text-align:center;margin:0">${esc(s.name || (isSchool() ? "বিদ্যালয়" : "মাদ্রাসা"))}</h2>
         ${s.address ? `<p class="muted" style="text-align:center;margin:2px 0">${esc(s.address)}</p>` : ""}
         <h3 style="text-align:center;margin:10px 0">টাকা গ্রহণের রসিদ</h3>
         ${r.photo_data ? `<div style="text-align:center"><img class="avatar" src="${esc(safeImgUrl(r.photo_data))}" alt=""></div>` : ""}
@@ -7625,7 +7682,7 @@
     back.className = "modal-back";
     back.innerHTML = `<div class="modal">
       <div class="receipt" id="don-receipt-box">
-        <h2 style="text-align:center;margin:0">${esc(s.name || "মাদ্রাসা")}</h2>
+        <h2 style="text-align:center;margin:0">${esc(s.name || (isSchool() ? "বিদ্যালয়" : "মাদ্রাসা"))}</h2>
         ${s.address ? `<p class="muted" style="text-align:center;margin:2px 0">${esc(s.address)}</p>` : ""}
         <h3 style="text-align:center;margin:10px 0">অনুদান গ্রহণের রসিদ</h3>
         <table class="list">
@@ -7794,14 +7851,16 @@
       };
       renderDonors(donors);
       document.getElementById("add-donor").onclick = () => donorModal(null, reloadDonors);
-      let searchTimer;
+      let searchTimer, donorSeq = 0;
       document.getElementById("donor-search").oninput = (e) => {
         clearTimeout(searchTimer);
+        const seq = ++donorSeq;
         searchTimer = setTimeout(async () => {
           try {
-            renderDonors(await API.rpc("admin_list_donors",
-              { p_token: store.admin.token, p_search: e.target.value.trim() }));
-          } catch (err) { document.getElementById("donor-msg").innerHTML = alertBox("error", err.message); }
+            const rows = await API.rpc("admin_list_donors",
+              { p_token: store.admin.token, p_search: e.target.value.trim() });
+            if (seq === donorSeq) renderDonors(rows);
+          } catch (err) { if (seq === donorSeq) document.getElementById("donor-msg").innerHTML = alertBox("error", err.message); }
         }, 350);
       };
       document.getElementById("don-donor").onchange = (e) => {
@@ -8214,14 +8273,14 @@
   function sheetHeadHtml(s) {
     return `<div class="sheet-head">
       ${s.logo_data ? `<img src="${esc(safeImgUrl(s.logo_data))}" alt="" style="width:72px;height:72px;object-fit:contain">` : ""}
-      <h1 style="margin:4px 0">${esc(s.name || "মাদ্রাসা")}</h1>
+      <h1 style="margin:4px 0">${esc(s.name || (isSchool() ? "বিদ্যালয়" : "মাদ্রাসা"))}</h1>
       ${s.slogan ? `<p style="margin:0">${esc(s.slogan)}</p>` : ""}
       ${(s.address || s.phone) ? `<p class="muted" style="margin:2px 0">${esc(s.address || "")}${s.address && s.phone ? " · " : ""}${esc(s.phone || "")}</p>` : ""}
     </div>`;
   }
   const signRowHtml = `<div class="sign-row" style="display:flex;justify-content:space-between;gap:20px;margin-top:56px">
       <div style="border-top:1px solid #1c2420;padding-top:6px;min-width:150px;text-align:center">শ্রেণি শিক্ষক</div>
-      <div style="border-top:1px solid #1c2420;padding-top:6px;min-width:150px;text-align:center">মুহতামিম</div></div>`;
+      <div style="border-top:1px solid #1c2420;padding-top:6px;min-width:150px;text-align:center">${isSchool() ? "প্রধান শিক্ষক" : "মুহতামিম"}</div></div>`;
 
   function marksheetHtml(d) {
     const st = d.student, ex = d.exam;
@@ -8730,7 +8789,7 @@
             <div class="muted">ছুটি: ${bnDate(l.from_date)} — ${bnDate(l.to_date)}<br>
             কারণ: ${esc(l.reason || "—")}<br>
             অভিভাবক: ${esc(l.guardian_name || "—")} · ${esc(l.guardian_mobile)} · আবেদন: ${bnDate(l.created_at)}
-            ${l.decision_note ? `<br>মুহতামিমের মন্তব্য: ${esc(l.decision_note)}` : ""}</div>
+            ${l.decision_note ? `<br>প্রতিষ্ঠান প্রধানের মন্তব্য: ${esc(l.decision_note)}` : ""}</div>
             ${isMuhtamim && l.status === "pending" ? `
             <label>মন্তব্য (অভিভাবক দেখতে পাবেন)</label>
             <input id="lv-note-${l.id}" placeholder="যেমন: ঠিক আছে, সময়মতো ফিরে এসো">
@@ -8767,10 +8826,10 @@
     adminShell("settings", `<div class="spinner">লোড হচ্ছে…</div>`);
     try {
       const s = await API.rpc("admin_get_settings", { p_token: store.admin.token });
-      adminShell("settings", `<section class="card"><h2>মাদ্রাসার সেটিংস</h2>
+      adminShell("settings", `<section class="card"><h2>${isSchool() ? "বিদ্যালয়ের সেটিংস" : "মাদ্রাসার সেটিংস"}</h2>
         <div id="set-msg"></div><form id="set-form">
         <div class="grid2">
-          <div><label>মাদ্রাসার নাম</label><input name="name" value="${esc(s.name || "")}"></div>
+          <div><label>${isSchool() ? "বিদ্যালয়ের নাম" : "মাদ্রাসার নাম"}</label><input name="name" value="${esc(s.name || "")}"></div>
           <div><label>স্লোগান</label><input name="slogan" value="${esc(s.slogan || "")}"></div>
           <div><label>মোবাইল</label><input name="phone" value="${esc(s.phone || "")}"></div>
           <div><label>ইমেইল</label><input name="email" value="${esc(s.email || "")}"></div>
@@ -11093,7 +11152,7 @@
       "ব্যাকআপ ডাউনলোড ও restore শুধু মুহতামিম করতে পারেন।")) return;
     adminShell("backup", `
       <section class="card"><h2>ব্যাকআপ ডাউনলোড</h2>
-        <p class="muted">আপনার মাদ্রাসার সব তথ্য (ছাত্র, ফি, হাজিরা, হিসাব, পরীক্ষা, লাইব্রেরি —
+        <p class="muted">আপনার প্রতিষ্ঠানের সব তথ্য (ছাত্র, ফি, হাজিরা, হিসাব, পরীক্ষা, লাইব্রেরি —
         সব টেবিল) একটা JSON ফাইলে ডাউনলোড হবে। নিরাপত্তার জন্য ব্যাকআপে
         <strong>PIN hash, লগইন session ও বিকাশের স্ক্রিনশট থাকে না</strong> —
         তাই restore-এর পর অভিভাবকদের পিন আবার বসাতে হবে।</p>
@@ -11101,7 +11160,7 @@
         <div class="btn-row"><button class="btn" id="bkp-download">ব্যাকআপ ডাউনলোড করুন</button></div>
       </section>
       <section class="card"><h2>ব্যাকআপ থেকে restore</h2>
-        ${alertBox("error", "সতর্কতা: restore করলে এই মাদ্রাসার বর্তমান সব ডাটা মুছে গিয়ে ব্যাকআপের ডাটা বসবে। এটা ফেরত আনা যাবে না। আগে বর্তমান ডাটার ব্যাকআপ ডাউনলোড করে রাখুন। অন্য মাদ্রাসার ডাটা এতে ছোঁয়া হবে না।")}
+        ${alertBox("error", "সতর্কতা: restore করলে এই প্রতিষ্ঠানের বর্তমান সব ডাটা মুছে গিয়ে ব্যাকআপের ডাটা বসবে। এটা ফেরত আনা যাবে না। আগে বর্তমান ডাটার ব্যাকআপ ডাউনলোড করে রাখুন। অন্য প্রতিষ্ঠানের ডাটা এতে ছোঁয়া হবে না।")}
         <label>ব্যাকআপ ফাইল (.json)</label>
         <input type="file" id="bkp-file" accept=".json,application/json">
         <div class="btn-row"><button class="btn danger" id="bkp-restore">restore করুন</button></div>
@@ -11128,7 +11187,7 @@
         msg.innerHTML = alertBox("error", "এই ফাইলটা এই সিস্টেমের ব্যাকআপ নয়।"); return;
       }
       const from = data.madrasa && data.madrasa.name ? ` (${data.madrasa.name})` : "";
-      if (!confirm(`সত্যিই restore করবেন?${from}\nএই মাদ্রাসার বর্তমান সব ডাটা মুছে ব্যাকআপের ডাটা বসবে।`)) return;
+      if (!confirm(`সত্যিই restore করবেন?${from}\nএই প্রতিষ্ঠানের বর্তমান সব ডাটা মুছে ব্যাকআপের ডাটা বসবে।`)) return;
       if (!confirm("আবার নিশ্চিত করুন — বর্তমান ডাটা ফেরত আনা যাবে না। restore শুরু করব?")) return;
       const btn = ev.currentTarget;
       btn.disabled = true; btn.textContent = "restore হচ্ছে…"; msg.innerHTML = "";
@@ -11170,7 +11229,7 @@
             <option value="">সব অভিভাবক</option>${classOptions}
           </select>
           <label>বার্তা</label>
-          <textarea id="send-body" rows="3" placeholder="যেমন: আসসালামু আলাইকুম, আগামীকাল মাদ্রাসা বন্ধ থাকবে।"></textarea>
+          <textarea id="send-body" rows="3" placeholder="যেমন: আসসালামু আলাইকুম, আগামীকাল প্রতিষ্ঠান বন্ধ থাকবে।"></textarea>
           <p class="muted" id="send-estimate">প্রাপক গোনা হচ্ছে…</p>
           <div class="btn-row"><button class="btn" id="send-btn" type="button">SMS পাঠান</button></div>
           <p class="muted">একই নম্বরে একবারই যাবে। SMS পাঠাঙ্গনের সিম থেকে যাবে,
@@ -11229,22 +11288,36 @@
         const unicode = /[^\x00-\x7F]/.test(t);
         return Math.max(1, Math.ceil(t.length / (unicode ? 70 : 160)));
       };
+      let estimateClass = null, estimateInvalid = 0, estimateSeq = 0;
+      const paintEstimate = () => {
+        if (recipientCount == null) return;
+        const parts = smsParts(sendBody.value) || 1;
+        const cost = (recipientCount * parts * 0.10).toFixed(2);
+        sendEstimate.textContent =
+          "প্রাপক " + bnDigits(recipientCount) + " জন" +
+          (estimateInvalid ? " (ভুল নম্বর " + bnDigits(estimateInvalid) + "টি বাদ যাবে)" : "") +
+          " · বার্তা " + bnDigits(parts) + " ভাগ" +
+          " · আনুমানিক খরচ ৳" + bnDigits(cost);
+      };
       const refreshEstimate = async () => {
+        const cls = sendClass.value || "";
+        if (estimateClass === cls && recipientCount != null) {
+          paintEstimate(); return; // লেখা বদলালে সার্ভারে ডাক নয়
+        }
+        const seq = ++estimateSeq;
         try {
           const r = await API.rpc("sms_recipient_count", {
             p_token: store.admin.token,
             p_class_id: sendClass.value || null,
           });
+          if (seq !== estimateSeq) return;
           recipientCount = r.recipients;
-          const parts = smsParts(sendBody.value) || 1;
-          const cost = (recipientCount * parts * 0.10).toFixed(2);
-          sendEstimate.textContent =
-            "প্রাপক " + bnDigits(recipientCount) + " জন" +
-            (r.invalid ? " (ভুল নম্বর " + bnDigits(r.invalid) + "টি বাদ যাবে)" : "") +
-            " · বার্তা " + bnDigits(parts) + " ভাগ" +
-            " · আনুমানিক খরচ ৳" + bnDigits(cost);
+          estimateInvalid = r.invalid || 0;
+          estimateClass = cls;
+          paintEstimate();
         } catch (e) {
-          recipientCount = null;
+          if (seq !== estimateSeq) return;
+          recipientCount = null; estimateClass = null;
           sendEstimate.textContent = "প্রাপকের সংখ্যা এখন জানা যাচ্ছে না।";
         }
       };
@@ -11353,7 +11426,7 @@
     ["routine", "রুটিন"], ["leave", "ছুটি"], ["library", "লাইব্রেরি"], ["bkash", "বিকাশ"],
     ["sms", "গেট SMS"], ["reports", "রিপোর্ট"], ["id_card", "আইডি কার্ড"],
     ["teachers", "শিক্ষক ও বেতন"]];
-  const CORE_MODULES = ["attendance", "attendance", "notices", "teachers"];
+  const CORE_MODULES = ["attendance", "fees", "notices", "teachers"];
   const ROLE_NAMES = { super_admin: "সুপার অ্যাডমিন", muhtamim: "প্রতিষ্ঠান অ্যাডমিন",
     accountant: "হিসাবরক্ষক", teacher: "শিক্ষক" };
   const AUDIT_NAMES = { institution_create: "প্রতিষ্ঠান তৈরি",
@@ -11948,8 +12021,10 @@
           if (panelEl) panelEl.scrollIntoView({ behavior: "smooth", block: "start" });
         });
 
-      const msg = document.getElementById("super-msg");
-      const showMsg = (kind, text) => { msg.innerHTML = alertBox(kind, text);
+      const showMsg = (kind, text) => {
+        const msg = document.getElementById("super-msg");
+        if (!msg) return;
+        msg.innerHTML = alertBox(kind, text);
         msg.scrollIntoView({ behavior: "smooth", block: "center" }); };
       document.getElementById("super-logout").onclick = () => logout("admin");
 
@@ -12024,7 +12099,7 @@
         try {
           await API.rpc("super_mark_lead_seen", { p_token: tok,
             p_lead: b.dataset.leadSeen, p_seen: !b.dataset.seen });
-          pageSuper();
+          await pageSuper();
         } catch (e) { showMsg("error", e.message); }
       });
 
@@ -12133,7 +12208,7 @@
         try {
           await API.rpc("super_save_madrasa", { p_token: tok,
             p: { id: b.dataset.toggle, is_active: turnOn } });
-          pageSuper();
+          await pageSuper();
         } catch (e) { showMsg("error", e.message); }
       });
       document.querySelectorAll("[data-module]").forEach((cb) => cb.onchange = async () => {
@@ -12214,7 +12289,7 @@
           try {
             await API.rpc("super_set_admin_active", { p_token: tok,
               p_admin: b.dataset.adminActive, p_on: turnOn });
-            pageSuper();
+            await pageSuper();
           } catch (e) { showMsg("error", e.message); }
         });
         root.querySelectorAll("[data-2fa-off]").forEach((b) => b.onclick = async () => {
@@ -12224,7 +12299,7 @@
               p_token: store.admin.token, p_admin: b.dataset["2faOff"] });
             if (!r || r.ok !== true)
               throw new Error((r && r.error) || "বন্ধ হয়নি।");
-            pageSuper();
+            await pageSuper();
             showMsg("ok", "ইমেইল কোড বন্ধ হয়েছে। তিনি আবার নিজে চালু করতে পারবেন।");
           } catch (e) { showMsg("error", e.message); }
         });
@@ -12294,18 +12369,40 @@
   // যা চাওয়া হবে শুধু তাই fetch: পাবলিক পেজে পুরো public_site,
   // অ্যাডমিন/লগইন/অভিভাবক পেজে হালকা site_core (গ্যালারি/
   // নোটিশ/শিক্ষকের ছবি আসবে না)।
+  let loadSeq = 0;
   async function loadSite(full) {
     if (!API.configured()) { site = null; return; }
+    const seq = ++loadSeq;
     try {
-      site = await API.rpc(full ? "public_site" : "site_core",
+      const got = await API.rpc(full ? "public_site" : "site_core",
         { p_slug: API.slug });
+      if (seq !== loadSeq) return; // পুরনো অনুরোধের ফল নতুনটাকে ঢাকবে না
+      site = got;
+      siteLoadError = null;
       if (site) site._full = !!full;
       window.PA_SITE = site ? {
         name: (site.settings && site.settings.name) || site.name || "",
         active: site.active !== false && site.found !== false,
         type: site.institution_type || ""
       } : null;
-    } catch (_) { site = null; }
+    } catch (e) {
+      if (seq !== loadSeq) return;
+      site = null;
+      siteLoadError = e;
+      window.PA_SITE = null;
+    }
+  }
+  function pageSiteError(notFound) {
+    shell(`<main class="wrap" style="padding:48px 16px">
+      <section class="card" style="max-width:560px;margin:0 auto;text-align:center">
+        <h1>${notFound ? "প্রতিষ্ঠানটি পাওয়া যায়নি" : "তথ্য লোড করা যায়নি"}</h1>
+        <p class="muted">${notFound
+          ? "এই ঠিকানায় কোনো প্রতিষ্ঠান নেই। ঠিকানাটি ঠিক আছে কি না দেখুন।"
+          : "ইন্টারনেট সংযোগে সমস্যা হতে পারে। একটু পরে আবার চেষ্টা করুন।"}</p>
+        <button class="btn" type="button" id="site-retry">আবার চেষ্টা করুন</button>
+      </section></main>`, null, true);
+    const b = document.getElementById("site-retry");
+    if (b) b.onclick = () => { site = null; siteLoadError = null; route(); };
   }
   // pathangon.com/superadmin — সুপার অ্যাডমিনের নিজের ঠিকানা।
   // hash না থাকলেও এখানে প্রতিষ্ঠানের হোম নয়, সুপার লগইন/প্যানেল।
@@ -12319,13 +12416,23 @@
       || h === "#/admin-login" || h === "#/guardian-login"
       || h === "#/super-login");
   }
+  let routeSeq = 0;
   async function route() {
+    const seq = ++routeSeq;
     const h = location.hash || "#/";
     const superRoute = isSuperPath() || h === "#superadmin" ||
       h === "#/super-login" || h === "#/super";
     if (API.configured() && !superRoute && (site === null
         || (needsFullSite(h) && !site._full)))
       await loadSite(needsFullSite(h));
+    if (seq !== routeSeq) return; // এর মধ্যে নতুন রুট এসেছে
+    const loginRoute = h === "#porichalona" || h === "#/admin-login" ||
+      h === "#/guardian-login";
+    if (API.configured() && !superRoute && !loginRoute &&
+        (siteLoadError || (site && site.found === false))) {
+      pageSiteError(!!(site && site.found === false));
+      return;
+    }
     if (isSuperPath() && (h === "#/" || h === "")) {
       if (store.admin && store.admin.role === "super_admin") pageSuper();
       else loginPage("super");
