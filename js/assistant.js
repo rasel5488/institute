@@ -102,7 +102,8 @@
   function syncVisibility() {
     var h = location.hash || "#/";
     var panelPage = /^#\/(admin|guardian|super)/.test(h) ||
-      h === "#porichalona" || h === "#superadmin";
+      h === "#porichalona" || h === "#superadmin" ||
+      /^\/superadmin\/?$/.test(location.pathname);
     var inactive = window.PA_SITE && window.PA_SITE.active === false;
     var show = !panelPage && !inactive;
     btn.style.display = show ? "" : "none";

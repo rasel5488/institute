@@ -11825,7 +11825,13 @@
       } : null;
     } catch (_) { site = null; }
   }
+  // pathangon.com/superadmin — সুপার অ্যাডমিনের নিজের ঠিকানা।
+  // hash না থাকলেও এখানে প্রতিষ্ঠানের হোম নয়, সুপার লগইন/প্যানেল।
+  function isSuperPath() {
+    return /^\/superadmin\/?$/.test(location.pathname);
+  }
   function needsFullSite(h) {
+    if (isSuperPath()) return false;
     return !(/^#\/(admin|guardian|super)/.test(h)
       || h === "#porichalona" || h === "#superadmin"
       || h === "#/admin-login" || h === "#/guardian-login"
@@ -11836,7 +11842,11 @@
     if (API.configured() && (site === null
         || (needsFullSite(h) && !site._full)))
       await loadSite(needsFullSite(h));
-    if (h === "#/" || h === "") { pageHome(); applySectionVisibility(); }
+    if (isSuperPath() && (h === "#/" || h === "")) {
+      if (store.admin && store.admin.role === "super_admin") pageSuper();
+      else loginPage("super");
+    }
+    else if (h === "#/" || h === "") { pageHome(); applySectionVisibility(); }
     else if (h === "#/about") pageAbout();
     else if (h === "#/departments") pageDepartments();
     else if (h === "#/admission") pageAdmission();
