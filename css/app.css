@@ -5869,6 +5869,7 @@ main.panel-main.panel-wide {
 .pa-brand-txt strong{font-size:clamp(1.25rem,1.7vw,1.75rem);line-height:1.2;overflow-wrap:anywhere}
 .pa-brand-txt small{overflow-wrap:anywhere}
 .pa-logo-img{overflow:hidden;padding:6px}
+.pa-logo-img::before{content:none}
 .pa-logo-img img{width:100%;height:100%;object-fit:contain;display:block}
 .pa-logo-letter{font-family:"KalpurushDigits","Kalpurush",sans-serif;font-size:1.9rem;font-weight:700;color:var(--pa-green)}
 .pa-logo-letter::before{content:none}
