@@ -4710,9 +4710,197 @@
         "একাধিক প্রতিষ্ঠানে আপনার অ্যাকাউন্ট আছে। লগইন পেজ থেকে প্রতিষ্ঠান বেছে লগইন করুন।");
       r = await oneBoxLogin(identifier, pin, mine.choice_id);
     }
+    if (r && r.code === "super_2fa") {
+      super2faLoginPage(r, identifier, "admin");
+      return;
+    }
     if (!r || r.ok !== true)
       throw new Error((r && r.error) || "লগইন হয়নি। আবার চেষ্টা করুন।");
     finishOneBoxLogin(r);
+  }
+
+  // step44: সব অ্যাডমিনের ইমেইল কোড (2FA) — সুপার, মুহতামিম,
+  // হিসাবরক্ষক, শিক্ষক; প্রত্যেকে নিজের ইমেইলে কোড পাবেন।
+  // কোড পাঠায় দোকানের endpoint; কোড বানায় DB, শুধু
+  // service_role-এর ডাকে — ব্রাউজার কোড দেখতে পায় না।
+  async function super2faSend(challengeId, email) {
+    const url = /(^|\.)pathangon\.com$/.test(location.hostname)
+      ? "/api/super-2fa" : "https://pathangon.com/api/super-2fa";
+    const r = await fetch(url, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ challenge_id: challengeId, email }),
+    });
+    const data = await r.json().catch(() => null);
+    if (!r.ok || !data || data.ok !== true)
+      throw new Error((data && data.error) ||
+        "কোড পাঠানো যায়নি। আবার চেষ্টা করুন।");
+    return data;
+  }
+
+  // নম্বর + পাসওয়ার্ড মিলেছে, এবার ইমেইল, তারপর কোড
+  function super2faLoginPage(challenge, identifier, kind) {
+    const isSuper = challenge.role === "super" || kind === "super";
+    const page = (title, inner) => {
+      shell(`<section class="card${isSuper ? " super-login-card" : ""}" style="max-width:440px;margin:0 auto">
+        ${isSuper ? superLoginBrand() : ""}
+        <h2>${title}</h2><div id="s2-msg"></div>${inner}
+        <p class="muted" style="margin-top:14px">
+          <a href="#" id="s2-back">← লগইনে ফিরে যান</a></p>
+        </section>`, isSuper ? null : publicNav(""), isSuper);
+      document.querySelector("main").classList.add("login-main");
+      document.getElementById("s2-back").onclick = (ev) => {
+        ev.preventDefault();
+        loginPage(isSuper ? "super" : (kind || "admin"), "", identifier);
+      };
+      return document.getElementById("s2-msg");
+    };
+    const busy = (btn, text, msg, fn) => async () => {
+      btn.disabled = true; const old = btn.textContent; btn.textContent = text;
+      try { await fn(); }
+      catch (e) { msg.innerHTML = alertBox("error", e.message); }
+      finally { btn.disabled = false; btn.textContent = old; }
+    };
+    const pageEmail = () => {
+      const msg = page("ইমেইল দিন", `
+        <p class="muted">নম্বর ও পাসওয়ার্ড ঠিক আছে। এবার নিজের
+          ইমেইলটি দিন${challenge.masked_email
+            ? ` (${esc(challenge.masked_email)})` : ""} —
+          ওই ইমেইলে লগইনের কোড যাবে।</p>
+        <label>ইমেইল</label>
+        <input id="s2-email" type="email" autocomplete="email" dir="ltr">
+        <div class="btn-row"><button class="btn" id="s2-send"
+          type="button" style="flex:1">কোড পাঠান</button></div>`);
+      document.getElementById("s2-email").focus();
+      const btn = document.getElementById("s2-send");
+      btn.onclick = busy(btn, "পাঠানো হচ্ছে…", msg, async () => {
+        const email = document.getElementById("s2-email").value.trim();
+        if (!email) throw new Error("ইমেইল ঠিকানা দিন।");
+        await super2faSend(challenge.challenge_id, email);
+        pageCode(email);
+      });
+    };
+    const pageCode = (email) => {
+      const msg = page("কোড দিন", `
+        <p class="muted">কোড পাঠানো হয়েছে এই ইমেইলে:
+          <strong dir="ltr">${esc(email)}</strong></p>
+        <label>ইমেইলে পাওয়া ৬ সংখ্যার কোড</label>
+        <input id="s2-code" inputmode="numeric"
+          autocomplete="one-time-code" dir="ltr">
+        <div class="btn-row"><button class="btn" id="s2-verify"
+          type="button" style="flex:1">কোড দিয়ে লগইন করুন</button></div>
+        <p class="muted" style="margin-top:14px">কোড আসেনি?
+          <a href="#" id="s2-resend">আবার কোড পাঠান</a></p>`);
+      msg.innerHTML = alertBox("ok",
+        "ইমেইল পেতে একটু সময় লাগতে পারে, কোডের মেয়াদ ১০ মিনিট।");
+      document.getElementById("s2-code").focus();
+      const btn = document.getElementById("s2-verify");
+      btn.onclick = busy(btn, "মেলানো হচ্ছে…", msg, async () => {
+        const r = await API.rpc("super_2fa_verify", {
+          p_challenge_id: challenge.challenge_id,
+          p_code: document.getElementById("s2-code").value.trim(),
+        });
+        if (!r || r.ok !== true)
+          throw new Error((r && r.error) || "কোড মেলেনি। আবার চেষ্টা করুন।");
+        finishOneBoxLogin(r);
+      });
+      document.getElementById("s2-resend").onclick = async (ev) => {
+        ev.preventDefault();
+        try {
+          await super2faSend(challenge.challenge_id, email);
+          msg.innerHTML = alertBox("ok",
+            "আবার কোড পাঠানো হয়েছে। মেয়াদ ১০ মিনিট।");
+        } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+      };
+    };
+    pageEmail();
+  }
+
+  // নিজের প্যানেল থেকে ইমেইল কোড চালু/বন্ধ — সব অ্যাডমিনের
+  // জন্য একই কার্ড (সুপার, মুহতামিম, হিসাবরক্ষক, শিক্ষক)।
+  // চালু শুধু নিজে, নিজের ইমেইল বসিয়ে কোড মিলিয়ে।
+  async function renderTwoFaPanel(box, prefix) {
+    if (!box) return;
+    const id = (x) => prefix + "-" + x;
+    const msg = (kind, text) => {
+      const m = document.getElementById(id("msg"));
+      if (m) m.innerHTML = alertBox(kind, text);
+    };
+    let st;
+    try {
+      st = await API.rpc("super_2fa_status",
+        { p_token: store.admin.token });
+    } catch (e) { box.innerHTML = alertBox("error", e.message); return; }
+    if (st.enabled) {
+      box.innerHTML = `<div id="${id("msg")}"></div>
+        <p>চালু আছে — লগইনে নম্বর ও পাসওয়ার্ডের পর
+          <strong dir="ltr">${esc(st.masked_email)}</strong>
+          ইমেইলে কোড যাবে। কোড শুধু এই ইমেইলেই যাবে।</p>
+        <div class="grid2"><div><label>বন্ধ করতে নিজের PIN দিন</label>
+          <input id="${id("off-pin")}" type="password"
+            inputmode="numeric" dir="ltr"></div></div>
+        <div class="btn-row"><button class="btn plain" id="${id("off")}">
+          ইমেইল কোড বন্ধ করুন</button></div>`;
+      document.getElementById(id("off")).onclick = async () => {
+        if (!confirm("ইমেইল কোড বন্ধ করবেন? তারপর শুধু নম্বর ও পাসওয়ার্ডেই লগইন হবে।")) return;
+        try {
+          const r = await API.rpc("super_2fa_disable", {
+            p_token: store.admin.token,
+            p_pin: document.getElementById(id("off-pin")).value });
+          if (!r || r.ok !== true)
+            throw new Error((r && r.error) || "বন্ধ হয়নি।");
+          await renderTwoFaPanel(box, prefix);
+          msg("ok", "ইমেইল কোড বন্ধ হয়েছে।");
+        } catch (e) { msg("error", e.message); }
+      };
+      return;
+    }
+    box.innerHTML = `<div id="${id("msg")}"></div>
+      <p class="muted">চালু করলে লগইনে নম্বর ও পাসওয়ার্ডের পর
+        নিজের ইমেইল দিতে হবে, কোড শুধু ওই ইমেইলেই যাবে, কোড
+        মিললেই প্যানেল খুলবে। নিজের ইমেইল বসিয়ে কোড মিলিয়ে
+        চালু করুন।</p>
+      <div class="grid2"><div><label>আমার ইমেইল</label>
+        <input id="${id("on-email")}" type="email" dir="ltr"
+          value="${esc(st.email || "")}"></div>
+      <div id="${id("on-code-wrap")}" hidden><label>ইমেইলে পাওয়া কোড</label>
+        <input id="${id("on-code")}" inputmode="numeric"
+          autocomplete="one-time-code" dir="ltr"></div></div>
+      <div class="btn-row">
+        <button class="btn" id="${id("on-send")}">কোড পাঠান</button>
+        <button class="btn" id="${id("on-verify")}" hidden>কোড মিলিয়ে চালু করুন</button>
+      </div>`;
+    let challengeId = null;
+    const sendBtn = document.getElementById(id("on-send"));
+    sendBtn.onclick = async () => {
+      const email = document.getElementById(id("on-email")).value.trim();
+      if (!email) { msg("error", "ইমেইল ঠিকানা দিন।"); return; }
+      sendBtn.disabled = true; sendBtn.textContent = "পাঠানো হচ্ছে…";
+      try {
+        const r = await API.rpc("super_2fa_enroll_start",
+          { p_token: store.admin.token, p_email: email });
+        if (!r || r.ok !== true)
+          throw new Error((r && r.error) || "শুরু হয়নি।");
+        challengeId = r.challenge_id;
+        await super2faSend(challengeId, email);
+        document.getElementById(id("on-code-wrap")).hidden = false;
+        document.getElementById(id("on-verify")).hidden = false;
+        document.getElementById(id("on-code")).focus();
+        msg("ok", "কোড পাঠানো হয়েছে। ইমেইল দেখে কোডটি বসান।");
+      } catch (e) { msg("error", e.message); }
+      finally { sendBtn.disabled = false;
+        sendBtn.textContent = "আবার কোড পাঠান"; }
+    };
+    document.getElementById(id("on-verify")).onclick = async () => {
+      try {
+        const r = await API.rpc("super_2fa_verify", {
+          p_challenge_id: challengeId,
+          p_code: document.getElementById(id("on-code")).value.trim() });
+        if (!r || r.ok !== true)
+          throw new Error((r && r.error) || "কোড মেলেনি।");
+        await renderTwoFaPanel(box, prefix);
+        msg("ok", "ইমেইল কোড চালু হয়েছে। পরের লগইন থেকে কোড লাগবে।");
+      } catch (e) { msg("error", e.message); }
+    };
   }
 
   function loginPage(kind, notice, prefillId) {
@@ -4760,6 +4948,10 @@
             try { await doLogin(b.dataset.loginChoice); }
             catch (e) { msg.innerHTML = loginErrorBox(e.message); }
           });
+        return;
+      }
+      if (r && r.code === "super_2fa") {
+        super2faLoginPage(r, form.querySelector("[name=id]").value, kind);
         return;
       }
       if (!r || r.ok !== true) {
@@ -6152,7 +6344,11 @@
               <input name="new_pin" type="password" inputmode="numeric" required autocomplete="new-password"></div>
           </div>
           <div class="btn-row"><button class="btn" type="submit">পাসওয়ার্ড বদলে দিন</button></div>
-          </form></section>`);
+          </form></section>
+        <section class="card"><h2>আমার লগইনে ইমেইল কোড (2FA)</h2>
+          <div id="t2-panel"><p class="muted">লোড হচ্ছে…</p></div>
+        </section>`);
+      renderTwoFaPanel(document.getElementById("t2-panel"), "t2");
       document.getElementById("t-pin-form").onsubmit = async (ev) => {
         ev.preventDefault();
         const fd = new FormData(ev.target);
@@ -6222,7 +6418,11 @@
               <div class="stat"><strong>${taka(f.balance)}</strong><span>মোট বকেয়া</span></div>
             </div>` : ""}
           </section>
+          <section class="card"><h2>আমার লগইনে ইমেইল কোড (2FA)</h2>
+            <div id="a2-panel"><p class="muted">লোড হচ্ছে…</p></div>
+          </section>
         `);
+      renderTwoFaPanel(document.getElementById("a2-panel"), "a2");
     } catch (e) { adminError(e); }
   }
 
@@ -10913,7 +11113,7 @@
     institution_update: "প্রতিষ্ঠানের তথ্য বদল", template_set: "টেমপ্লেট বাছাই",
     module_set: "মডিউল চালু/বন্ধ", admin_create: "অ্যাডমিন অ্যাকাউন্ট তৈরি",
     super_admin_create: "সুপার অ্যাডমিন অ্যাকাউন্ট তৈরি",
-    admin_pin_reset: "PIN রিসেট", admin_set_active: "অ্যাকাউন্ট চালু/বন্ধ",
+    admin_pin_reset: "PIN রিসেট", admin_2fa_disable: "ইমেইল কোড বন্ধ", admin_set_active: "অ্যাকাউন্ট চালু/বন্ধ",
     lead_mark_seen: "লিড দেখা হয়েছে চিহ্ন",
     payment_approve: "পেমেন্ট অনুমোদন", payment_reject: "পেমেন্ট বাতিল",
     payment_decide: "পেমেন্ট সিদ্ধান্ত",
@@ -11207,13 +11407,16 @@
         <div class="super-admin-row">
           <span><strong>${esc(au.display_name || au.username)}</strong>
             <span class="muted">(${esc(au.username)}) · ${esc(ROLE_NAMES[au.role] || au.role)}</span>
-            ${au.is_active ? `<span class="badge">চালু</span>` : `<span class="badge off">বন্ধ</span>`}</span>
+            ${au.is_active ? `<span class="badge">চালু</span>` : `<span class="badge off">বন্ধ</span>`}
+            ${au.two_factor_enabled ? `<span class="badge">ইমেইল কোড চালু</span>` : ""}</span>
           <span class="super-admin-actions">
             <input type="password" inputmode="numeric" placeholder="নতুন PIN"
               data-pin-for="${au.id}" dir="ltr" aria-label="নতুন PIN">
             <button class="btn plain small" data-reset-pin="${au.id}">PIN রিসেট</button>
             <button class="btn plain small" data-admin-active="${au.id}"
               data-on="${au.is_active}">${au.is_active ? "বন্ধ করুন" : "চালু করুন"}</button>
+            ${au.two_factor_enabled ? `<button class="btn plain small"
+              data-2fa-off="${au.id}">ইমেইল কোড বন্ধ</button>` : ""}
           </span>
         </div>`;
 
@@ -11224,6 +11427,8 @@
         ${supersR.ok ? (superAdmins.length ? superAdmins.map(adminRow).join("")
           : `<p class="muted">কোনো সুপার অ্যাডমিন অ্যাকাউন্ট পাওয়া যায়নি।</p>`)
           : `<p class="muted">তালিকা এখন আসছে না।</p>`}
+        <h3>আমার লগইনে ইমেইল কোড (2FA)</h3>
+        <div id="s2-panel"><p class="muted">লোড হচ্ছে…</p></div>
         <h3>নতুন সুপার অ্যাডমিন বানান</h3>
         <div class="grid2">
           <div><label>ব্যবহারকারীর নাম (ইংরেজিতে)</label>
@@ -11765,6 +11970,17 @@
             pageSuper();
           } catch (e) { showMsg("error", e.message); }
         });
+        root.querySelectorAll("[data-2fa-off]").forEach((b) => b.onclick = async () => {
+          if (!confirm("এই অ্যাডমিনের ইমেইল কোড বন্ধ করবেন? তিনি নিজের ইমেইলে ঢুকতে না পারলেই কেবল এটি করুন।")) return;
+          try {
+            const r = await API.rpc("super_2fa_admin_disable", {
+              p_token: store.admin.token, p_admin: b.dataset["2faOff"] });
+            if (!r || r.ok !== true)
+              throw new Error((r && r.error) || "বন্ধ হয়নি।");
+            pageSuper();
+            showMsg("ok", "ইমেইল কোড বন্ধ হয়েছে। তিনি আবার নিজে চালু করতে পারবেন।");
+          } catch (e) { showMsg("error", e.message); }
+        });
       };
       bindAdminActions(document.getElementById("supers-card"));
 
@@ -11798,6 +12014,9 @@
           showMsg("ok", "অ্যাডমিন অ্যাকাউন্ট তৈরি হয়েছে। নাম ও PIN তাকে জানিয়ে দিন।");
         } catch (e) { showMsg("error", e.message); }
       });
+
+      // ----- আমার লগইনে ইমেইল কোড (2FA, step44) -----
+      renderTwoFaPanel(document.getElementById("s2-panel"), "s2");
 
       // ----- নতুন সুপার অ্যাডমিন -----
       document.getElementById("super-create").onclick = async () => {
