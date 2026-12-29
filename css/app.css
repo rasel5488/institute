@@ -5933,3 +5933,10 @@ main.panel-main.panel-wide {
 .super-login-brand-txt{display:flex;flex-direction:column;line-height:1.15}
 .super-login-brand-txt strong{font-family:"KalpurushDigits","Kalpurush",sans-serif;font-size:1.8rem;color:var(--pa-green,#065f46)}
 .super-login-brand-txt small{color:#6b7f74;font-size:.92rem}
+
+/* ডায়েরি মন্তব্য (অভিভাবক + শিক্ষক/মুহতামিম) */
+.diary-comments { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--line);
+  border-radius: 10px; background: rgba(11, 93, 59, .04); }
+.diary-comment { padding: 8px 0; border-bottom: 1px dashed var(--line); }
+.diary-comment:last-child { border-bottom: none; }
+.diary-comments .g-dc-form { margin-top: 8px; }
