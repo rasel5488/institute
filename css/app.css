@@ -586,7 +586,10 @@ body.theme-dark .page-card, body.theme-dark .card { background: #16262f; color: 
 body.theme-dark .card h2, body.theme-dark .notice-item h3 { color: #fff; }
 
 /* ===== Responsive v4: ডেস্কটপে পুরো প্রস্থ, ফোনে user-friendly ===== */
-html, body { overflow-x: hidden; }
+/* overflow-x: clip — hidden দিলে body স্ক্রল-কন্টেইনার হয়ে
+   position: sticky (প্যানেলের সাইডবার) আটকে থাকে না, পেজ
+   স্ক্রল করলে সাইডবারের উপর কেটে যায়। clip-এ sticky কাজ করে। */
+html, body { overflow-x: hidden; overflow-x: clip; }
 .wrap { width: min(96vw, 1680px); max-width: 1680px; margin: 0 auto; padding: 0 10px; }
 main.inner-main, main.login-main { width: min(96vw, 1680px); max-width: 1680px; padding: 22px 10px 34px; }
 main.public-main > .card { width: min(96vw, 1100px); max-width: 1100px; }
@@ -5522,7 +5525,8 @@ main.panel-main.panel-wide {
   --pa-ink: #17352a; --pa-muted: #7a857c;
 }
 .pa-sidebar {
-  position: sticky; top: 0; height: 100vh; overflow-y: auto;
+  position: sticky; top: 0; height: 100vh; height: 100dvh;
+  overflow-y: auto; overscroll-behavior: contain;
   background:
     radial-gradient(420px 420px at 115% -8%, rgba(20, 160, 110, .55), transparent 62%),
     radial-gradient(360px 360px at -30% 108%, rgba(20, 160, 110, .35), transparent 62%),
@@ -5531,6 +5535,9 @@ main.panel-main.panel-wide {
   display: flex; flex-direction: column;
   scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.35) transparent;
 }
+/* মেনু অনেক হলে ভিতরের অংশ চেপে ছোট হবে না; সাইডবারের
+   নিজের স্ক্রলেই সব মেনু পাওয়া যাবে */
+.pa-sidebar > * { flex: none; }
 .pa-brand { display: flex; align-items: center; gap: 14px; }
 .pa-logo {
   width: 62px; height: 62px; flex: none; border-radius: 16px;
@@ -5774,6 +5781,19 @@ main.panel-main.panel-wide {
   .pa-child-hero { padding: 24px 20px; }
   .pa-child-ava, .pa-child-photo { width: 84px; height: 84px; }
   .pa-child-name { font-size: 1.7rem; }
+}
+/* ছোট উচ্চতার ডেস্কটপ স্ক্রিনে সাইডবার একটু ঘন, যাতে
+   অভিভাবকের সব মেনু স্ক্রল ছাড়াই দেখা যায় */
+@media (min-width: 901px) and (max-height: 920px) {
+  .pa-sidebar { padding: 20px 22px 18px; }
+  .pa-logo { width: 48px; height: 48px; border-radius: 13px; }
+  .pa-brand-txt strong { font-size: 1.55rem; }
+  .pa-pill { margin-top: 14px; padding: 5px 16px; }
+  .pa-side-sub { margin: 12px 2px 8px; }
+  .pa-nav { gap: 2px; }
+  .pa-nav a, .pa-nav span.soon { padding: 7px 12px; }
+  .pa-nav-ic { width: 32px; height: 32px; }
+  .pa-side-card { padding: 12px 14px; }
 }
 @media (max-width: 560px) {
   .pa-stat-grid { grid-template-columns: 1fr; }
