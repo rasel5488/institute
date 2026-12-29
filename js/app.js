@@ -18,13 +18,50 @@
   function settings() { return (site && site.settings) || { name: "জামিয়া নূরুল হুদা মাদ্রাসা" }; }
 
   // ---------- প্যানেলের নতুন ডেস্কটপ চেহারা (স্ক্রিনশটের ধাঁচ) ----------
-  const PA_ICON = { home: "হো", students: "শি", applications: "ভ", classes: "জা",
-    settings: "সে", sajan: "ও", assistant: "স", duty: "দা", attendance: "হা",
-    fees: "ফি", "event-fees": "ই", donors: "দা", accounts: "আ", exams: "প",
-    routine: "রু", leave: "ছু", diary: "ডা", complaints: "অ",
-    files: "ফা", notices: "নো",
-    gallery: "ছ", library: "লা", teachers: "শি", bkash: "বি", sms: "এ",
-    reports: "রি", backup: "ব্যা", subscription: "সা" };
+  // 3D আইকন: প্রতিটি কাজের নিজের রঙিন আইকন (প্রথম অক্ষর নয়)
+  const PA_ICON_DEF = {
+    home:["#fb923c","#ea580c",'<path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z" fill="#fff" stroke="none"/>'],
+    students:["#22c55e","#15803d",'<circle cx="12" cy="8" r="3.4" fill="#fff" stroke="none"/><path d="M4.5 20c1.2-3.6 4-5.2 7.5-5.2s6.3 1.6 7.5 5.2z" fill="#fff" stroke="none"/>'],
+    child:["#22c55e","#15803d",'<circle cx="12" cy="8" r="3.4" fill="#fff" stroke="none"/><path d="M4.5 20c1.2-3.6 4-5.2 7.5-5.2s6.3 1.6 7.5 5.2z" fill="#fff" stroke="none"/>'],
+    teachers:["#38bdf8","#2563eb",'<circle cx="12" cy="8" r="3.4" fill="#fff" stroke="none"/><path d="M4.5 20c1.2-3.6 4-5.2 7.5-5.2s6.3 1.6 7.5 5.2z" fill="#fff" stroke="none"/>'],
+    applications:["#60a5fa","#1d4ed8",'<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h5M10 16h5"/>'],
+    classes:["#a78bfa","#7c3aed",'<circle cx="8.5" cy="9" r="3" fill="#fff" stroke="none"/><circle cx="16.5" cy="9.5" r="2.5" fill="#fff" stroke="none" opacity=".85"/><path d="M2.8 19.5c.8-3 2.8-4.4 5.7-4.4s4.9 1.4 5.7 4.4zM15 15.2c2.6-.3 4.7 1.1 5.4 4.3h-4.2c-.2-1.7-.6-3.1-1.2-4.3z" fill="#fff" stroke="none"/>'],
+    settings:["#94a3b8","#475569",'<circle cx="12" cy="12" r="3.2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/>'],
+    sajan:["#34d399","#059669",'<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.3 3.6 5.2 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.2-3.6-8.5S9.6 5.8 12 3.5z"/>'],
+    assistant:["#c084fc","#9333ea",'<path d="M4 5h16v11H9l-5 4z"/><path d="M8 10h8M8 13h5"/>'],
+    duty:["#fb7185","#e11d48",'<path d="M12 3l7 2.5V11c0 4.8-3 8.3-7 10-4-1.7-7-5.2-7-10V5.5z"/><path d="m9 11.5 2 2 4-4.5"/>'],
+    attendance:["#f87171","#dc2626",'<rect x="4" y="5.5" width="16" height="15" rx="2.5"/><path d="M4 10h16M8 3.5v4M16 3.5v4M8.8 15.2l2.2 2.2 4.2-4.6"/>'],
+    present:["#4ade80","#16a34a",'<rect x="4" y="5.5" width="16" height="15" rx="2.5"/><path d="M4 10h16M8 3.5v4M16 3.5v4M8.8 15.2l2.2 2.2 4.2-4.6"/>'],
+    absent:["#f87171","#b91c1c",'<rect x="4" y="5.5" width="16" height="15" rx="2.5"/><path d="M4 10h16M8 3.5v4M16 3.5v4M9.5 13.5l5 5M14.5 13.5l-5 5"/>'],
+    fees:["#2dd4bf","#0d9488",'<circle cx="12" cy="12" r="8.5"/><path d="M9 8h6M9.5 8c2.8 0 4 1.1 4 2.6S12.3 13.2 9.5 13.2H9l4.5 4.8M12 5.5V8"/>'],
+    "event-fees":["#fbbf24","#d97706",'<path d="M4 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2.5a2.5 2.5 0 0 0 0 5V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2.5a2.5 2.5 0 0 0 0-5z"/><path d="M13 6v2M13 11v2M13 16v2"/>'],
+    donors:["#fb7185","#e11d48",'<path d="M12 20.5S4 15.4 4 9.9A4.4 4.4 0 0 1 12 7a4.4 4.4 0 0 1 8 2.9c0 5.5-8 10.6-8 10.6z" fill="#fff" stroke="none"/>'],
+    accounts:["#4ade80","#15803d",'<path d="M4 4v16h16"/><path d="M8 16v-5M12 16V8M16 16v-3M7.5 9.5 11 6l3 2 3.5-3.5"/>'],
+    exams:["#fbbf24","#f59e0b",'<circle cx="12" cy="9.5" r="5.5"/><path d="m9.3 9.6 1.9 1.9 3.6-4M8.8 14.2 7 21l5-2.6L17 21l-1.8-6.8"/>'],
+    results:["#60a5fa","#2563eb",'<circle cx="12" cy="9.5" r="5.5"/><path d="m9.3 9.6 1.9 1.9 3.6-4M8.8 14.2 7 21l5-2.6L17 21l-1.8-6.8"/>'],
+    routine:["#60a5fa","#1d4ed8",'<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/>'],
+    leave:["#facc15","#ca8a04",'<rect x="4" y="5.5" width="16" height="15" rx="2.5"/><path d="M4 10h16M8 3.5v4M16 3.5v4M8.5 16h7"/>'],
+    diary:["#fbbf24","#ea580c",'<path d="M6 3h13v18H6z"/><path d="M6 3v18M10 8h5M10 12h5M10 16h3"/>'],
+    complaints:["#f472b6","#db2777",'<path d="M4 5h16v11H9l-5 4z"/><path d="M8.5 10.5h.01M12 10.5h.01M15.5 10.5h.01"/>'],
+    files:["#2dd4bf","#0f766e",'<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/>'],
+    notices:["#fb923c","#ea580c",'<path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 3h-15z"/><path d="M10 21a2.2 2.2 0 0 0 4 0"/>'],
+    gallery:["#f472b6","#9333ea",'<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.8" fill="#fff" stroke="none"/><path d="m5 18 5-5 3.5 3.5L17 13l2 2.5"/>'],
+    library:["#a78bfa","#6d28d9",'<path d="M5 4h4v16H5zM11 4h4v16h-4zM16.5 5.2l3.4 1-4.2 14.6-3.4-1z"/>'],
+    bkash:["#f472b6","#be185d",'<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>'],
+    sms:["#38bdf8","#0284c7",'<path d="M4 5h16v11H9l-5 4z"/><path d="M8 9.5h8M8 13h5"/>'],
+    reports:["#818cf8","#4f46e5",'<path d="M6 3h12v18H6z"/><path d="M9.5 17v-4M12.5 17V9M15.5 17v-6"/>'],
+    backup:["#94a3b8","#334155",'<path d="M4 8a8 8 0 0 1 14-3l2 2M20 16a8 8 0 0 1-14 3l-2-2"/><path d="M20 3v4h-4M4 21v-4h4"/>'],
+    subscription:["#c084fc","#7c3aed",'<path d="M4 18h16M4.5 18 3 8l5.5 4L12 5l3.5 7L21 8l-1.5 10z"/>'],
+    pin:["#fbbf24","#b45309",'<rect x="5.5" y="10.5" width="13" height="9.5" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/><circle cx="12" cy="15.2" r="1.6" fill="#fff" stroke="none"/>'],
+    logout:["#f87171","#991b1b",'<path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M14 8l4 4-4 4M18 12H9"/>'],
+    search:["#34d399","#047857",'<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>'],
+    subjects:["#38bdf8","#0369a1",'<path d="M5 4h13v16H5z"/><path d="M5 4v16M9 8h5M9 12h5"/>'],
+    user:["#34d399","#047857",'<circle cx="12" cy="8" r="3.4" fill="#fff" stroke="none"/><path d="M4.5 20c1.2-3.6 4-5.2 7.5-5.2s6.3 1.6 7.5 5.2z" fill="#fff" stroke="none"/>'],
+  };
+  function paIcon(key, cls) {
+    const d = PA_ICON_DEF[key] || PA_ICON_DEF.home;
+    return `<span class="pa-ic3d ${cls || ""}" aria-hidden="true" style="--g1:${d[0]};--g2:${d[1]}"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${d[2]}</svg></span>`;
+  }
   function paDateText() {
     try {
       return new Date().toLocaleDateString("bn-BD",
@@ -45,12 +82,12 @@
         <p>${esc(settings().name || "")} <span aria-hidden="true">•</span> ${esc(paDateText())}</p></div>
       <div class="pa-top-actions">
         <div class="pa-search-wrap">
-          <label class="pa-search"><span aria-hidden="true">⌕</span>
+          <label class="pa-search">${paIcon("search","pa-ic-search")}
             <input id="pa-search" type="search" placeholder="খুঁজুন..." autocomplete="off"
               aria-label="প্যানেলের কাজ খুঁজুন"></label>
           <div class="pa-search-results" id="pa-search-results" hidden></div>
         </div>
-        <span class="pa-avatar" aria-hidden="true">${esc(avatarLetter || "প")}</span>
+        ${paIcon("user","pa-avatar-ic")}
         ${actionHtml || ""}
       </div>
     </header>`;
@@ -91,7 +128,7 @@
   }
   function paStat(icon, color, value, label, sub) {
     return `<div class="pa-stat"><div class="pa-stat-top">
-      <span class="pa-stat-ic ${color}">${esc(icon)}</span>
+      ${paIcon(icon,"pa-stat-ic")}
       <strong>${value}</strong></div>
       <div class="pa-stat-label">${esc(label)}</div>
       ${sub ? `<div class="pa-stat-sub">${sub}</div>` : ""}</div>`;
@@ -152,8 +189,8 @@
   // কোন টেমপ্লেটে কোন অংশ আছে — সাজান পেজে শুধু ওই
   // টেমপ্লেটের অংশগুলোই দেখাবে (রাসেল ভাই, ২০২৬-১২-২৭ রাত)।
   const TEMPLATE_SECTIONS = {
-    "madrasa-1": ["notices", "about", "departments", "gallery", "donation", "contact"],
-    "school-1": ["notices", "about", "departments", "gallery", "contact"],
+    "madrasa-1": ["notices", "notices", "departments", "gallery", "donation", "contact"],
+    "school-1": ["notices", "notices", "departments", "gallery", "contact"],
   };
   function templateSections() {
     const t = siteTemplate();
@@ -4829,17 +4866,17 @@
   function guardianShell(body, active) {
     active = active || "home";
     const items = [
-      ["home", "হো", "হোম"],
-      ["child", "স", "সন্তানের তথ্য"],
-      ...(moduleOn("attendance") ? [["attendance", "হা", "হাজিরা"]] : []),
-      ["diary", "ডা", "ডায়েরি"],
-      ["complaints", "অ", "অভিযোগ বাক্স"],
-      ...(moduleOn("exams") ? [["results", "ফ", "ফলাফল"]] : []),
-      ...(moduleOn("fees") ? [["fees", "ফি", "ফি ও বকেয়া"]] : []),
-      ...(moduleOn("routine") ? [["routine", "রু", "রুটিন"]] : []),
-      ...(moduleOn("notices") || moduleOn("files") ? [["notices", "নো", "নোটিশ"]] : []),
-      ...(moduleOn("leave") ? [["leave", "ছু", "ছুটির আবেদন"]] : []),
-      ["pin", "পি", "পিন বদলান"],
+      ["home", "home", "হোম"],
+      ["child", "child", "সন্তানের তথ্য"],
+      ...(moduleOn("attendance") ? [["attendance", "attendance", "হাজিরা"]] : []),
+      ["diary", "diary", "ডায়েরি"],
+      ["complaints", "complaints", "অভিযোগ বাক্স"],
+      ...(moduleOn("exams") ? [["results", "results", "ফলাফল"]] : []),
+      ...(moduleOn("fees") ? [["fees", "fees", "ফি ও বকেয়া"]] : []),
+      ...(moduleOn("routine") ? [["routine", "routine", "রুটিন"]] : []),
+      ...(moduleOn("notices") || moduleOn("files") ? [["notices", "notices", "নোটিশ"]] : []),
+      ...(moduleOn("leave") ? [["leave", "leave", "ছুটির আবেদন"]] : []),
+      ["pin", "pin", "পিন বদলান"],
     ];
     shell(`<div class="pa-panel pa-guardian" id="g-top">
       <aside class="pa-sidebar">
@@ -4847,8 +4884,8 @@
         <nav class="pa-nav" aria-label="অভিভাবক মেনু">
           ${items.map(([k, ic, t]) =>
             `<a href="#/guardian/${k}" class="${k === active ? "active" : ""}">
-               <span class="pa-nav-ic" aria-hidden="true">${ic}</span>${t}</a>`).join("")}
-          <a href="#" id="g-logout"><span class="pa-nav-ic" aria-hidden="true">ল</span>লগআউট</a>
+               ${paIcon(ic,"pa-nav-ic")}${t}</a>`).join("")}
+          <a href="#" id="g-logout">${paIcon("logout","pa-nav-ic")}লগআউট</a>
         </nav>
         <div class="pa-side-card">
           <strong>সহকারী</strong>
@@ -5019,17 +5056,17 @@
         const attPct = attTotal ? Math.round(Number(at.present) * 100 / attTotal) : 0;
         el.innerHTML = `${td ? `<p style="margin:14px 0 0"><span class="badge pa-today-badge ${td.status === "present" ? "" : td.status === "absent" ? "off" : "warn"}">${esc(td.label)}</span></p>` : ""}
         <div class="pa-stat-grid pa-guardian-stats">
-          ${at ? paStat("হা", "c-green", bnNum(attPct) + "%", "মাসের উপস্থিতি", "এই মাসে")
-            + paStat("দি", "c-orange", bnNum(at.present) + " দিন", "উপস্থিত", "এই মাসে")
-            + paStat("অ", "c-red", bnNum(at.absent) + " দিন", "অনুপস্থিত",
+          ${at ? paStat("attendance", "c-green", bnNum(attPct) + "%", "মাসের উপস্থিতি", "এই মাসে")
+            + paStat("present", "c-orange", bnNum(at.present) + " দিন", "উপস্থিত", "এই মাসে")
+            + paStat("absent", "c-red", bnNum(at.absent) + " দিন", "অনুপস্থিত",
               Number(at.leave) ? "ছুটি " + bnNum(at.leave) + " দিন" : "এই মাসে") : ""}
           ${fe ? (Number(fe.balance) > 0
-            ? paStat("ফি", "c-purple", taka(fe.balance), "বকেয়া ফি", "ফি বকেয়া আছে")
-            : paStat("ফি", "c-purple", "বকেয়া নেই", "ফি", "সব পরিশোধ")) : ""}
+            ? paStat("fees", "c-purple", taka(fe.balance), "বকেয়া ফি", "ফি বকেয়া আছে")
+            : paStat("fees", "c-purple", "বকেয়া নেই", "ফি", "সব পরিশোধ")) : ""}
           ${moduleOn("exams") ? (ex
-            ? paStat("ফ", "c-blue", bnNum(ex.obtained) + " / " + bnNum(ex.full_total),
+            ? paStat("results", "c-blue", bnNum(ex.obtained) + " / " + bnNum(ex.full_total),
               "সর্বশেষ ফল", esc(ex.name))
-            : paStat("ফ", "c-blue", "এখনো নেই", "পরীক্ষার ফলাফল", "দেওয়া হয়নি")) : ""}
+            : paStat("results", "c-blue", "এখনো নেই", "পরীক্ষার ফলাফল", "দেওয়া হয়নি")) : ""}
         </div>`;
       } catch (e) { el.innerHTML = ""; }
     })();
@@ -5408,7 +5445,7 @@
     gallery: ["gallery"], files: ["files"], notices: ["notices"],
     diary: ["diary"], complaints: ["complaints"] };
   function teacherMenuKeys() {
-    const keys = ["home", "attendance", "diary", "exams", "routine", "leave", "notices"];
+    const keys = ["home", "home", "diary", "exams", "routine", "leave", "notices"];
     const a = store.admin;
     (Array.isArray(a && a.duties) ? a.duties : []).forEach((d) => {
       (DUTY_MENU_KEYS[d] || []).forEach((k) => {
@@ -5418,20 +5455,20 @@
     return keys;
   }
   const ADMIN_MENU = [
-    ["home", "হোম", true],
+    ["home", "home", true],
     ["students", "ছাত্র", true], ["applications", "ভর্তি আবেদন", true],
     ["classes", "জামাত / ক্লাস", true], ["settings", "সেটিংস", true],
     ["sajan", "ওয়েবসাইট সাজান", true],
     ["assistant", "সহকারী শেখান", true],
     ["duty", "দায়িত্ব দিন", true],
-    ["attendance", "হাজিরা", true], ["fees", "ফি ও রসিদ", true],
+    ["attendance", "attendance", true], ["fees", "fees", true],
     ["event-fees", "ইভেন্ট ফি", true, "fees"],
     ["donors", "দাতা ও যাকাত", true], ["accounts", "আয়-ব্যয়", true],
-    ["exams", "পরীক্ষা ও ফলাফল", true], ["routine", "রুটিন", true],
-    ["leave", "ছুটির আবেদন", true], ["diary", "ডায়েরি ও হোমওয়ার্ক", true],
-    ["complaints", "অভিযোগ বাক্স", true],
+    ["exams", "পরীক্ষা ও ফলাফল", true], ["routine", "routine", true],
+    ["leave", "leave", true], ["diary", "diary", true],
+    ["complaints", "complaints", true],
     ["files", "ফাইল / পিডিএফ", true],
-    ["notices", "নোটিশ", true], ["gallery", "ছবি গ্যালারি", true],
+    ["notices", "notices", true], ["gallery", "ছবি গ্যালারি", true],
     ["library", "লাইব্রেরি", true], ["teachers", "শিক্ষক ও বেতন", true],
     ["bkash", "বিকাশ পেমেন্ট", true], ["sms", "SMS", true],
     ["reports", "রিপোর্ট", true], ["backup", "ব্যাকআপ", true, "reports"],
@@ -5607,8 +5644,8 @@
             aria-haspopup="true" aria-expanded="false">+ নতুন কাজ</button>
           <span class="admin-plus-menu" id="a-plus-menu" hidden>
             ${plusLinks.map(([k, t]) => k === "add-student"
-              ? `<button type="button" id="a-plus-student">${t}</button>`
-              : `<a href="#/admin/${k}">${t}</a>`).join("")}
+              ? `<button type="button" id="a-plus-student">${paIcon("students","pa-nav-ic")}${t}</button>`
+              : `<a href="#/admin/${k}">${paIcon(k,"pa-nav-ic")}${t}</a>`).join("")}
           </span>
         </span>`;
     shell(`<div class="pa-panel ${isTeacher ? "pa-teacher" : "pa-admin"}">
@@ -5618,9 +5655,9 @@
         <nav class="pa-nav" aria-label="${isTeacher ? "শিক্ষক" : "অ্যাডমিন"} মেনু">
           ${menu.map(([k, t, ready]) => ready
             ? `<a href="#/admin/${k}" class="${k === active ? "active" : ""}">
-                 <span class="pa-nav-ic" aria-hidden="true">${esc(PA_ICON[k] || t.charAt(0))}</span>${t}</a>`
-            : `<span class="soon"><span class="pa-nav-ic" aria-hidden="true">${esc(PA_ICON[k] || t.charAt(0))}</span>${t}<span class="soon-tag">পরের ধাপে</span></span>`).join("")}
-          <a href="#" id="a-logout"><span class="pa-nav-ic" aria-hidden="true">ল</span>লগআউট</a>
+                 ${paIcon(k,"pa-nav-ic")}${t}</a>`
+            : `<span class="soon">${paIcon(k,"pa-nav-ic")}${t}<span class="soon-tag">পরের ধাপে</span></span>`).join("")}
+          <a href="#" id="a-logout">${paIcon("logout","pa-nav-ic")}লগআউট</a>
         </nav>
         <div class="pa-side-card">
           <strong class="name-font">${esc(a.display_name || roleName)}</strong>
@@ -6026,13 +6063,13 @@
         <h2 class="pa-page-title">আজকের ক্লাস ও কাজ</h2>
         <p class="pa-page-sub">আসসালামু আলাইকুম, ${esc(d.display_name || "")}। আজ ${bnDate(d.today)}।</p>
         <div class="pa-stat-grid">
-          ${paStat("জা", "c-green", cls.length ? esc(cls.map((c) => c.name).join(", ")) : "—",
+          ${paStat("classes", "c-green", cls.length ? esc(cls.map((c) => c.name).join(", ")) : "—",
             "আমার জামাত", cls.length ? bnNum(studentsToday) + " জন শিক্ষার্থী" : "এখনো জামাত দেওয়া হয়নি")}
-          ${paStat("হা", "c-orange", bnNum(presentToday) + "/" + bnNum(studentsToday),
+          ${paStat("attendance", "c-orange", bnNum(presentToday) + "/" + bnNum(studentsToday),
             "আজ উপস্থিত", "অনুপস্থিত " + bnNum(absentToday) + " জন")}
-          ${paStat("বি", "c-blue", bnNum((d.my_subjects || []).length) + "টি",
+          ${paStat("subjects", "c-blue", bnNum((d.my_subjects || []).length) + "টি",
             "আমার বিষয়", esc((d.my_subjects || []).map((x) => x.subject).join(", ") || "রুটিন থেকে আসবে"))}
-          ${paStat("প", "c-purple", bnNum(d.exams_unpublished),
+          ${paStat("exams", "c-purple", bnNum(d.exams_unpublished),
             "ফলাফল প্রকাশ বাকি", "ছুটির আবেদন অপেক্ষমাণ " + bnNum(d.leave_pending) + "টি")}
         </div>
         <section class="card"><h2>আমার জামাত</h2>
@@ -6048,23 +6085,6 @@
           ${(d.my_subjects || []).length ? `<h3 style="margin:16px 0 6px">আমার বিষয় (রুটিন থেকে)</h3>
           <p class="muted">${d.my_subjects.map((x) =>
             `${esc(x.class_name)} — ${esc(x.subject)}`).join(" · ")}</p>` : ""}
-        </section>
-        <section class="card"><h2>দ্রুত কাজ</h2>
-          <div class="admin-quick">
-            ${moduleOn("attendance") ? `<a href="#/admin/attendance"><span class="pa-qic c-green">হা</span>হাজিরা নিন</a>` : ""}
-            <a href="#/admin/diary"><span class="pa-qic c-blue">ডা</span>ডায়েরি ও হোমওয়ার্ক</a>
-            ${moduleOn("exams") ? `<a href="#/admin/exams"><span class="pa-qic c-purple">প</span>পরীক্ষার নম্বর দিন</a>` : ""}
-            ${moduleOn("leave") ? `<a href="#/admin/leave"><span class="pa-qic c-orange">ছু</span>ছুটির আবেদন</a>` : ""}
-            ${moduleOn("routine") ? `<a href="#/admin/routine"><span class="pa-qic c-teal">রু</span>রুটিন</a>` : ""}
-            ${moduleOn("notices") ? `<a href="#/admin/notices"><span class="pa-qic c-red">নো</span>নোটিশ দেখুন</a>` : ""}
-            ${hasDuty("students") ? `<a href="#/admin/students"><span class="pa-qic c-green">শি</span>শিক্ষার্থী</a>` : ""}
-            ${moduleOn("fees") && hasDuty("fees") ? `<a href="#/admin/fees"><span class="pa-qic c-purple">ফি</span>ফি ও রসিদ</a>` : ""}
-            ${moduleOn("donors") && hasDuty("donors") ? `<a href="#/admin/donors"><span class="pa-qic c-teal">দা</span>দাতা ও যাকাত</a>` : ""}
-            ${moduleOn("accounts") && hasDuty("accounts") ? `<a href="#/admin/accounts"><span class="pa-qic c-blue">আ</span>আয়-ব্যয়</a>` : ""}
-            ${moduleOn("library") && hasDuty("library") ? `<a href="#/admin/library"><span class="pa-qic c-orange">লা</span>লাইব্রেরি</a>` : ""}
-            ${moduleOn("gallery") && hasDuty("gallery") ? `<a href="#/admin/gallery"><span class="pa-qic c-red">ছ</span>ছবি গ্যালারি</a>` : ""}
-            ${moduleOn("files") && hasDuty("files") ? `<a href="#/admin/files"><span class="pa-qic c-teal">ফা</span>ফাইল / পিডিএফ</a>` : ""}
-          </div>
         </section>
         <section class="card"><h2>পাসওয়ার্ড বদলান</h2>
           <div id="t-pin-msg"></div>
@@ -6103,10 +6123,6 @@
     try {
       const d = await API.rpc("admin_dashboard", { p_token: store.admin.token });
       const f = d.fees;
-      const quick = ADMIN_MENU.filter(([k, t, ready, mod]) => k !== "home"
-        && moduleOn(mod || k)
-        && ((k !== "subscription" && k !== "sajan" && k !== "assistant"
-          && k !== "duty") || isInstitutionAdmin()));
       const attPct = Number(d.total_students)
         ? Math.round(Number(d.today_present) * 100 / Number(d.total_students)) : 0;
       const feePct = f && Number(f.month_expected)
@@ -6114,18 +6130,17 @@
       adminShell("home", `
         <h2 class="pa-page-title">প্রতিষ্ঠানের আজকের চিত্র</h2>
         <div class="pa-stat-grid">
-          ${paStat("শি", "c-green", bnNum(d.total_students), "মোট শিক্ষার্থী",
+          ${paStat("students", "c-green", bnNum(d.total_students), "মোট শিক্ষার্থী",
             "শিক্ষক " + bnNum(d.total_teachers) + " জন")}
-          ${paStat("হা", "c-orange", bnNum(d.today_present), "আজ উপস্থিত",
+          ${paStat("attendance", "c-orange", bnNum(d.today_present), "আজ উপস্থিত",
             bnNum(attPct) + "% হাজিরা")}
-          ${paStat("শি", "c-blue", bnNum(d.total_teachers), "শিক্ষক",
+          ${paStat("teachers", "c-blue", bnNum(d.total_teachers), "শিক্ষক",
             "অনুপস্থিত শিক্ষার্থী " + bnNum(d.today_absent) + " জন")}
-          ${f ? paStat("ফি", "c-purple", taka(f.month_collected), "মাসের আদায়",
-            "বকেয়া " + taka(f.balance)) : paStat("হা", "c-purple",
+          ${f ? paStat("fees", "c-purple", taka(f.month_collected), "মাসের আদায়",
+            "বকেয়া " + taka(f.balance)) : paStat("attendance", "c-purple",
             bnNum(d.today_not_marked), "আজ হাজিরা বাকি", "")}
         </div>
-        <div class="pa-home-cols">
-          <section class="card"><h2>আজকের হাজিরা ও আদায়</h2>
+        <section class="card pa-home-wide"><h2>আজকের হাজিরা ও আদায়</h2>
             <div class="pa-bar-row"><div class="pa-bar-head">
               <span>আজকের উপস্থিতি</span><strong class="c-green-t">${bnNum(attPct)}%</strong></div>
               <div class="pa-bar"><i class="c-green" style="width:${attPct}%"></i></div>
@@ -6150,13 +6165,7 @@
               <div class="stat"><strong>${taka(f.balance)}</strong><span>মোট বকেয়া</span></div>
             </div>` : ""}
           </section>
-          <section class="card"><h2>দ্রুত কাজ</h2>
-            <div class="admin-quick pa-quick">
-              ${quick.map(([k, t], i) => `<a href="#/admin/${k}">
-                <span class="pa-qic ${["c-green","c-orange","c-blue","c-red","c-purple","c-teal"][i % 6]}">${esc(PA_ICON[k] || t.charAt(0))}</span>${t}</a>`).join("")}
-            </div>
-          </section>
-        </div>`);
+        `);
     } catch (e) { adminError(e); }
   }
 
@@ -10840,7 +10849,7 @@
     ["routine", "রুটিন"], ["leave", "ছুটি"], ["library", "লাইব্রেরি"], ["bkash", "বিকাশ"],
     ["sms", "গেট SMS"], ["reports", "রিপোর্ট"], ["id_card", "আইডি কার্ড"],
     ["teachers", "শিক্ষক ও বেতন"]];
-  const CORE_MODULES = ["attendance", "fees", "notices", "teachers"];
+  const CORE_MODULES = ["attendance", "attendance", "notices", "teachers"];
   const ROLE_NAMES = { super_admin: "সুপার অ্যাডমিন", muhtamim: "প্রতিষ্ঠান অ্যাডমিন",
     accountant: "হিসাবরক্ষক", teacher: "শিক্ষক" };
   const AUDIT_NAMES = { institution_create: "প্রতিষ্ঠান তৈরি",
