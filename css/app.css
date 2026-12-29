@@ -5924,3 +5924,11 @@ main.panel-main.panel-wide {
   .pa-super .super-summary{grid-template-columns:1fr}
   .pa-super .super-summary > .super-stat:last-child{grid-column:auto}
 }
+
+/* সুপার অ্যাডমিন লগইন (pathangon.com/superadmin): শুধু পাঠাঙ্গন ব্র্যান্ড */
+.super-login-card{margin-top:8vh!important;border-radius:24px;padding:34px 30px}
+.super-login-brand{display:flex;align-items:center;gap:14px;margin-bottom:22px}
+.super-login-brand .pa-logo{width:56px;height:56px;border-radius:15px;border:1px solid #e5eee8}
+.super-login-brand-txt{display:flex;flex-direction:column;line-height:1.15}
+.super-login-brand-txt strong{font-family:"KalpurushDigits","Kalpurush",sans-serif;font-size:1.8rem;color:var(--pa-green,#065f46)}
+.super-login-brand-txt small{color:#6b7f74;font-size:.92rem}
