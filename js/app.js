@@ -5620,12 +5620,11 @@
       throw new Error("এই ব্রাউজারে অনলাইন কল চলবে না। " +
         "অফলাইন কলে মোবাইল নম্বরে কল করুন।");
     }
-    try {
-      return await navigator.mediaDevices.getUserMedia({
+    const micConstraints = (exact) => ({
         audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: false,
+          echoCancellation: exact ? { exact: true } : true,
+          noiseSuppression: exact ? { exact: true } : true,
+          autoGainControl: exact ? { exact: false } : false,
           channelCount: { ideal: 1 },
           sampleRate: { ideal: 48000 },
           sampleSize: { ideal: 16 },
@@ -5633,6 +5632,14 @@
         },
         video: false,
       });
+    try {
+      try {
+        return await navigator.mediaDevices.getUserMedia(
+          micConstraints(true));
+      } catch (_) {
+        return await navigator.mediaDevices.getUserMedia(
+          micConstraints(false));
+      }
     } catch (_) {
       throw new Error("মাইকের অনুমতি পাওয়া যায়নি। ব্রাউজারের " +
         "ঠিকানার পাশের তালা/সেটিংস থেকে মাইক চালু করে আবার চেষ্টা করুন।");
@@ -5646,7 +5653,7 @@
         const clean = params.split(";").map((s) => s.trim())
           .filter((s) => s && !/^(stereo|sprop-stereo|useinbandfec|maxaveragebitrate|maxplaybackrate)=/i.test(s));
         clean.push("stereo=0", "sprop-stereo=0", "useinbandfec=1",
-          "maxaveragebitrate=32000", "maxplaybackrate=48000");
+          "maxaveragebitrate=24000", "maxplaybackrate=48000");
         return "a=fmtp:" + pt + " " + clean.join(";");
       });
   }
@@ -5670,7 +5677,7 @@
     audio.autoplay = true;
     audio.playsInline = true;
     audio.setAttribute("playsinline", "");
-    audio.volume = 0.9;
+    audio.volume = 0.7;
     // display:none হলে কিছু mobile browser শব্দ আটকে দেয়;
     // তাই ১px করে পর্দায় রাখা হয়।
     audio.style.cssText = "position:fixed;width:1px;height:1px;" +
@@ -5762,14 +5769,14 @@
         an.getByteTimeDomainData(buf);
         let peak = 0;
         for (const v of buf) peak = Math.max(peak, Math.abs(v - 128));
-        const loud = peak > 42;
+        const loud = peak > 20;
         if (loud && !ducked && !session.muted && session.stream) {
           ducked = true;
           session.stream.getAudioTracks()
             .forEach((t) => { t.enabled = false; });
         } else if (!loud && ducked) {
           if (!quietSince) quietSince = Date.now();
-          if (Date.now() - quietSince > 350) {
+          if (Date.now() - quietSince > 180) {
             ducked = false; quietSince = 0;
             if (!session.muted && session.stream)
               session.stream.getAudioTracks()
