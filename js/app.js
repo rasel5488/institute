@@ -5621,8 +5621,15 @@
     }
     try {
       return await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true,
-          autoGainControl: true },
+        audio: {
+          echoCancellation: { ideal: true },
+          noiseSuppression: { ideal: true },
+          autoGainControl: { ideal: true },
+          channelCount: { ideal: 1 },
+          sampleRate: { ideal: 48000 },
+          sampleSize: { ideal: 16 },
+          latency: { ideal: 0.02 },
+        },
         video: false,
       });
     } catch (_) {
@@ -5630,18 +5637,35 @@
         "ঠিকানার পাশের তালা/সেটিংস থেকে মাইক চালু করে আবার চেষ্টা করুন।");
     }
   }
+  // Opus mono + FEC: noise কম, কথা পরিষ্কার; bitrate সীমিত।
+  function paCallTuneSdp(sdp) {
+    return String(sdp || "").replace(
+      /a=fmtp:(\d+) ([^\r\n]*)/g, (m, pt, params) => {
+        if (!/opus/i.test(m) && !/minptime/i.test(params)) return m;
+        const clean = params.split(";").map((s) => s.trim())
+          .filter((s) => s && !/^(stereo|sprop-stereo|useinbandfec|maxaveragebitrate|maxplaybackrate)=/i.test(s));
+        clean.push("stereo=0", "sprop-stereo=0", "useinbandfec=1",
+          "maxaveragebitrate=32000", "maxplaybackrate=48000");
+        return "a=fmtp:" + pt + " " + clean.join(";");
+      });
+  }
   function paCallMakePeer(session, iceServers) {
+    if (session.pc) return session.pc; // একটাই peer, একটাই stream
     const pc = new RTCPeerConnection({ iceServers,
       iceCandidatePoolSize: 4, bundlePolicy: "max-bundle",
       rtcpMuxPolicy: "require" });
     session.pc = pc;
-    session.stream.getTracks().forEach((t) =>
-      pc.addTrack(t, session.stream));
+    const seen = new Set();
+    session.stream.getAudioTracks().forEach((t) => {
+      if (seen.has(t.id)) return;
+      seen.add(t.id);
+      pc.addTrack(t, session.stream);
+    });
     const audio = document.createElement("audio");
     audio.autoplay = true;
     audio.playsInline = true;
     audio.setAttribute("playsinline", "");
-    audio.volume = 1;
+    audio.volume = 0.9;
     // display:none হলে কিছু mobile browser শব্দ আটকে দেয়;
     // তাই ১px করে পর্দায় রাখা হয়।
     audio.style.cssText = "position:fixed;width:1px;height:1px;" +
@@ -5649,13 +5673,19 @@
     document.body.appendChild(audio);
     session.remoteAudio = audio;
     pc.ontrack = (ev) => {
-      let stream = ev.streams && ev.streams[0];
+      paCallStopRing(session); // কথা এলেই ringback/ringtone বন্ধ
+      if (ev.track.kind !== "audio") return;
+      // একটাই remote stream, একটাই track — duplicate হলে echo।
+      let stream = session.remoteStream;
       if (!stream) {
-        stream = session.remoteStream || new MediaStream();
-        if (!stream.getTracks().includes(ev.track))
-          stream.addTrack(ev.track);
+        stream = (ev.streams && ev.streams[0]) || new MediaStream();
+        session.remoteStream = stream;
       }
-      session.remoteStream = stream;
+      stream.getAudioTracks().forEach((t) => {
+        if (t.id !== ev.track.id) stream.removeTrack(t);
+      });
+      if (!stream.getTracks().some((t) => t.id === ev.track.id))
+        stream.addTrack(ev.track);
       if (audio.srcObject !== stream) audio.srcObject = stream;
       audio.muted = false;
       audio.play().catch(() => {
@@ -5720,7 +5750,7 @@
         await session.pc.setLocalDescription(offer);
         session.remoteSet = false;
         await paCallSendSignal(session, "offer",
-          { type: offer.type, sdp: offer.sdp });
+          { type: offer.type, sdp: paCallTuneSdp(offer.sdp) });
       } catch (_) {}
     };
     if (delay) setTimeout(go, delay); else go();
@@ -5800,7 +5830,7 @@
         await session.pc.setLocalDescription(answer);
         // ধরার খবর accept আগেই গেছে; এখানে WebRTC answer।
         await paCallSendSignal(session, "answer",
-          { type: answer.type, sdp: answer.sdp });
+          { type: answer.type, sdp: paCallTuneSdp(answer.sdp) });
       } else if (kind === "answer" && session.kind === "caller") {
         const desc = paCallSdpOf(payload, "answer");
         if (!desc) return;
@@ -5989,7 +6019,7 @@
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
       await paCallSendSignal(session, "offer",
-        { type: offer.type, sdp: offer.sdp });
+        { type: offer.type, sdp: paCallTuneSdp(offer.sdp) });
       paCallStartPolls(session);
       paCallStartRing(session, false);
       session.ringTimer = setTimeout(() => {
