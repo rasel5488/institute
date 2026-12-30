@@ -6478,3 +6478,28 @@ body.pay-modal-open{overflow:hidden}
 .pa-paypage #pay-trx-form .pay-submit-btn,.pa-paypage #pay-trx-form .lead-msg{grid-column:1/-1}
 .pa-paypage .pay-method-logo img{height:52px;max-width:160px}
 }
+
+/* ===== হালকা পান্না minimal রঙ (Rasel বাছাই 2026-12-30) =====
+   গাঢ় সবুজ #0B5D4E শুধু লেখা/শিরোনামে, highlight হালকা #E7F3EF,
+   কমলা #F59E0B শুধু মূল button-এ, background cream #FFF9F0 */
+:root{--green:#0B5D4E;--green-dark:#0B5D4E;--cream:#FFF9F0}
+.pa-panel{--pa-green:#0B5D4E;--pa-green-2:#0B5D4E;--pa-orange:#F59E0B;--pa-ink:#0B5D4E}
+.pa-main{background:#FFF9F0}
+.pa-sidebar{background:linear-gradient(180deg,#0B5D4E,#084a3e)}
+.pa-nav a.active{background:#E7F3EF;color:#0B5D4E;box-shadow:none;border:1px solid rgba(255,255,255,.35)}
+.pa-nav a.active .pa-nav-ic{background:#fff;color:#0B5D4E}
+.pa-pill{background:#E7F3EF;color:#0B5D4E}
+.side-nav a:hover,.side-nav a.active,.admin-topnav>a:hover,.admin-topnav>a.active,.admin-plus-menu a:hover,.admin-plus-menu button:hover,.admin-quick a:hover{background:#E7F3EF;color:#0B5D4E}
+.seg button.on.present,.sub-seg button.on{background:#E7F3EF;color:#0B5D4E;box-shadow:inset 0 0 0 1px #0B5D4E}
+.renew-opt.on{border-color:#0B5D4E;background:#E7F3EF;color:#0B5D4E}
+.super-tab.on{background:#E7F3EF!important;color:#0B5D4E!important;box-shadow:inset 0 0 0 1px #0B5D4E}
+.pa-paypage{--green:#0B5D4E;--green-dark:#0B5D4E;--green-soft:#E7F3EF;--orange:#F59E0B;--orange-dark:#B45309;--navy:#0B5D4E;--shadow-green:none;--shadow-orange:none}
+.pa-paypage .billing-opt.on{background:#E7F3EF;color:#0B5D4E;box-shadow:inset 0 0 0 1px #0B5D4E}
+.pa-paypage .pay-pkg-btn.on,.pa-paypage .pay-pkg-btn.is-suggested.on{border-color:#0B5D4E;background:#E7F3EF}
+.pa-paypage .pay-pkg-btn.is-suggested{border-color:#cfe3d8;background:#fff}
+.pa-paypage .btn-primary{background:#F59E0B;color:#1c2420;box-shadow:none}
+.pa-paypage .btn-teal,.pa-paypage .pay-submit-btn{background:#F59E0B;color:#1c2420;box-shadow:none}
+.pa-paypage .btn-teal:hover,.pa-paypage .pay-submit-btn:hover{background:#d97706}
+.pa-paypage .pay-step.done .pay-step-dot{background:#E7F3EF;border-color:#0B5D4E;color:#0B5D4E}
+.pa-paypage .pay-step.now .pay-step-dot{background:#F59E0B;border-color:#F59E0B}
+.pa-paypage .pay-status.ok .pay-status-icon{background:#E7F3EF;color:#0B5D4E;box-shadow:none}
