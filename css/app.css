@@ -5946,3 +5946,175 @@ main.panel-main.panel-wide {
 .tpl2-principal-ava{width:100%;height:210px}
 .tpl3-principal-ava{width:100%;height:210px;margin-bottom:16px}
 .tpl5-principal-ava{border-radius:10px;aspect-ratio:4/3;width:100%}
+
+/* ===== জামাত/শ্রেণি গ্রুপ (তিন প্যানেল) ===== */
+.pa-group-nav-badge{
+  margin-left:auto;min-width:26px;height:26px;padding:0 7px;
+  display:inline-flex;align-items:center;justify-content:center;
+  border-radius:999px;background:var(--pa-orange,#f5820b);color:#fff;
+  font-size:.82rem;font-weight:800;line-height:1;
+  box-shadow:inset 0 1px 2px rgba(255,255,255,.5),0 4px 10px rgba(0,0,0,.2);
+}
+.pa-group-nav-badge[hidden]{display:none}
+.pa-nav a.active .pa-group-nav-badge{background:#d64541}
+.pa-group-layout{
+  display:grid;grid-template-columns:minmax(230px,320px) minmax(0,1fr);
+  gap:18px;align-items:start;
+}
+.pa-group-list{
+  display:flex;flex-direction:column;gap:10px;max-height:720px;
+  overflow-y:auto;padding:2px;scrollbar-width:thin;
+}
+.pa-group-item{
+  width:100%;text-align:left;font:inherit;color:var(--pa-ink,#17352a);
+  background:#fffdf7;border:1px solid #eee3cb;border-radius:18px;
+  padding:14px 16px;cursor:pointer;display:flex;flex-direction:column;gap:3px;
+  transition:border-color .15s,background .15s,transform .15s;
+}
+.pa-group-item:hover{border-color:#b9d4c3;background:#f4faf5;transform:translateY(-1px)}
+.pa-group-item.active{
+  background:linear-gradient(135deg,#065f46,#03402e);color:#fff;
+  border-color:#065f46;box-shadow:0 10px 24px rgba(4,84,63,.24);
+}
+.pa-group-item-top{display:flex;align-items:center;gap:10px;justify-content:space-between}
+.pa-group-item-top strong{font-size:1.05rem;overflow-wrap:anywhere}
+.pa-group-unread{
+  flex:none;min-width:26px;height:26px;padding:0 7px;border-radius:999px;
+  display:inline-flex;align-items:center;justify-content:center;
+  background:#f5820b;color:#fff;font-size:.82rem;font-weight:800;
+}
+.pa-group-item-meta{color:#7a857c;font-size:.88rem}
+.pa-group-item.active .pa-group-item-meta{color:#b9d4c3}
+.pa-group-last{
+  color:#66756a;font-size:.9rem;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;
+}
+.pa-group-item.active .pa-group-last{color:#dcefe2}
+.pa-group-chat{
+  min-width:0;border:1px solid #eee3cb;border-radius:22px;
+  background:#fffdf7;overflow:hidden;
+}
+.pa-group-head{
+  display:flex;align-items:center;justify-content:space-between;gap:16px;
+  padding:18px 20px;background:linear-gradient(120deg,#065f46,#03402e);color:#fff;
+}
+.pa-group-head h3{margin:0;font-size:1.35rem;font-weight:400;overflow-wrap:anywhere}
+.pa-group-head p{margin:2px 0 0;color:#b9d4c3}
+.pa-group-head .btn{flex:none}
+.pa-group-settings{
+  display:flex;align-items:center;flex-wrap:wrap;gap:12px 20px;
+  padding:14px 20px;background:#f6efdc;border-bottom:1px solid #eee3cb;
+}
+.pa-group-settings label{
+  display:inline-flex;align-items:center;gap:8px;margin:0;font-weight:700;
+}
+.pa-group-settings input[type=checkbox]{
+  width:20px;height:20px;accent-color:#0a6b4f;
+}
+.pa-group-setting-msg{color:#0a6b4f;font-weight:700}
+.pa-group-members{padding:16px 20px;border-bottom:1px solid #eee3cb;background:#fff}
+.pa-group-members[hidden]{display:none}
+.pa-group-members h3{margin:0 0 10px;font-size:1.1rem}
+.pa-group-member-list{display:flex;flex-wrap:wrap;gap:8px}
+.pa-group-member-list span{
+  display:inline-flex;align-items:center;gap:7px;padding:7px 12px;
+  border-radius:999px;background:#e7f4ec;color:#17352a;
+}
+.pa-group-member-list small{color:#66756a}
+.pa-group-messages{
+  height:min(58vh,620px);min-height:340px;overflow-y:auto;
+  padding:20px;background:
+    radial-gradient(420px 260px at 110% -10%,rgba(20,160,110,.12),transparent 62%),
+    #f6f2e9;
+  scrollbar-width:thin;
+}
+.pa-group-older{text-align:center;margin-bottom:14px}
+.pa-group-message{display:flex;margin:0 0 12px}
+.pa-group-message.mine{justify-content:flex-end}
+.pa-group-bubble{
+  max-width:min(78%,680px);padding:12px 15px;border-radius:18px 18px 18px 6px;
+  background:#fff;border:1px solid #e8e0cc;color:#17352a;
+  box-shadow:0 5px 16px rgba(70,65,35,.07);overflow-wrap:anywhere;
+}
+.pa-group-message.mine .pa-group-bubble{
+  background:linear-gradient(135deg,#0a6b4f,#04543f);color:#fff;
+  border-color:#04543f;border-radius:18px 18px 6px 18px;
+}
+.pa-group-message.deleted .pa-group-bubble{
+  background:#f1eee5;color:#7a857c;font-style:italic;
+}
+.pa-group-sender{
+  display:flex;flex-wrap:wrap;gap:4px 9px;align-items:baseline;
+  margin-bottom:4px;font-size:.88rem;
+}
+.pa-group-sender span{color:#7a857c}
+.pa-group-message.mine .pa-group-sender span{color:#b9d4c3}
+.pa-group-body{white-space:pre-wrap;line-height:1.55}
+.pa-group-reply-preview{
+  margin:6px 0 8px;padding:8px 10px;border-left:4px solid #f5820b;
+  border-radius:8px;background:rgba(245,130,11,.1);
+  display:flex;flex-direction:column;font-size:.9rem;
+}
+.pa-group-message.mine .pa-group-reply-preview{background:rgba(255,255,255,.13)}
+.pa-group-actions{display:flex;gap:8px;margin-top:7px}
+.pa-group-actions button{
+  border:0;background:none;padding:2px 4px;font:inherit;font-size:.86rem;
+  font-weight:700;color:#0a6b4f;cursor:pointer;
+}
+.pa-group-message.mine .pa-group-actions button{color:#ffd9ad}
+.pa-group-actions button.danger{color:#c0392b}
+.pa-group-message.mine .pa-group-actions button.danger{color:#ffc4bd}
+.pa-group-actions button:disabled{opacity:.55;cursor:wait}
+.pa-group-composer-slot{padding:14px 16px 16px;background:#fff;border-top:1px solid #eee3cb}
+.pa-group-replying{
+  display:flex;align-items:flex-start;justify-content:space-between;gap:12px;
+  padding:9px 12px;margin-bottom:10px;border-left:4px solid #f5820b;
+  border-radius:9px;background:#fff7e8;color:#5c4a1f;overflow-wrap:anywhere;
+}
+.pa-group-replying button{
+  flex:none;border:0;background:none;font-size:1.35rem;line-height:1;
+  cursor:pointer;color:#7a5b00;
+}
+.pa-group-readonly{
+  padding:10px 13px;margin-bottom:10px;border-radius:12px;
+  background:#fff3cf;color:#6b5510;font-weight:700;
+}
+.pa-group-composer{display:flex;align-items:flex-end;gap:12px}
+.pa-group-composer textarea{
+  flex:1;min-width:0;resize:vertical;min-height:52px;max-height:150px;
+  padding:13px 15px;border:1px solid #d8e2da;border-radius:16px;
+  font:inherit;line-height:1.45;background:#fffdf7;
+}
+.pa-group-composer textarea:focus{
+  outline:2px solid rgba(10,107,79,.28);border-color:#0a6b4f;
+}
+.pa-group-composer .btn{flex:none}
+.pa-group-empty{
+  padding:34px 20px;text-align:center;color:#7a857c;
+}
+.pa-group-msg:empty{display:none}
+.pa-group-msg{margin-bottom:14px}
+.sr-only{
+  position:absolute;width:1px;height:1px;padding:0;margin:-1px;
+  overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;
+}
+@media (max-width:900px){
+  .pa-group-layout{grid-template-columns:1fr}
+  .pa-group-list{
+    flex-direction:row;max-height:none;overflow-x:auto;overflow-y:hidden;
+    padding:2px 2px 8px;-webkit-overflow-scrolling:touch;
+  }
+  .pa-group-item{flex:0 0 min(78vw,300px)}
+  .pa-group-messages{height:52vh;min-height:320px;padding:16px 12px}
+  .pa-group-bubble{max-width:88%}
+  .pa-group-head{padding:16px}
+  .pa-group-settings{padding:13px 16px}
+}
+@media (max-width:560px){
+  .pa-group-head{align-items:flex-start}
+  .pa-group-head h3{font-size:1.18rem}
+  .pa-group-composer{gap:8px}
+  .pa-group-composer .btn{padding:12px 18px}
+  .pa-group-bubble{max-width:92%}
+  .pa-group-settings .btn{width:100%}
+}
