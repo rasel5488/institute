@@ -5264,7 +5264,8 @@
     try {
       if (!paCallAudioCtx)
         paCallAudioCtx = new (window.AudioContext ||
-          window.webkitAudioContext)();
+          window.webkitAudioContext)(
+          { latencyHint: "interactive", sampleRate: 48000 });
       if (paCallAudioCtx.state === "suspended")
         paCallAudioCtx.resume().catch(() => {});
       return paCallAudioCtx;
@@ -5526,7 +5527,7 @@
     [session.signalInt, session.statusInt, session.timerInt,
       session.ringTimer]
       .forEach((t) => { if (t) clearInterval(t); });
-    if (session.feedbackRaf) cancelAnimationFrame(session.feedbackRaf);
+    if (session.feedbackRaf) clearTimeout(session.feedbackRaf);
     session.signalInt = session.statusInt = session.timerInt =
       session.ringTimer = null;
     if (session.pc) {
@@ -5628,7 +5629,7 @@
           channelCount: { ideal: 1 },
           sampleRate: { ideal: 48000 },
           sampleSize: { ideal: 16 },
-          latency: { ideal: 0.02 },
+          latency: { ideal: 0.01 },
         },
         video: false,
       });
@@ -5645,17 +5646,41 @@
         "ঠিকানার পাশের তালা/সেটিংস থেকে মাইক চালু করে আবার চেষ্টা করুন।");
     }
   }
-  // Opus mono + FEC: noise কম, কথা পরিষ্কার; bitrate সীমিত।
+  // Opus mono + FEC + ptime 20ms: কথা দ্রুত (latency কম),
+  // noise কম, bitrate সীমিত।
   function paCallTuneSdp(sdp) {
-    return String(sdp || "").replace(
+    let out = String(sdp || "").replace(/a=ptime:\d+\r?\n/g, "");
+    out = out.replace(
       /a=fmtp:(\d+) ([^\r\n]*)/g, (m, pt, params) => {
         if (!/opus/i.test(m) && !/minptime/i.test(params)) return m;
         const clean = params.split(";").map((s) => s.trim())
-          .filter((s) => s && !/^(stereo|sprop-stereo|useinbandfec|maxaveragebitrate|maxplaybackrate)=/i.test(s));
+          .filter((s) => s && !/^(stereo|sprop-stereo|useinbandfec|usedtx|minptime|maxaveragebitrate|maxplaybackrate)=/i.test(s));
         clean.push("stereo=0", "sprop-stereo=0", "useinbandfec=1",
-          "maxaveragebitrate=24000", "maxplaybackrate=48000");
-        return "a=fmtp:" + pt + " " + clean.join(";");
+          "usedtx=0", "minptime=10",
+          "maxaveragebitrate=32000", "maxplaybackrate=48000");
+        return "a=fmtp:" + pt + " " + clean.join(";") +
+          "\r\na=ptime:20";
       });
+    return out;
+  }
+  // Receiver jitter buffer ছোট: কথা জমিয়ে না রেখে সঙ্গে সঙ্গে
+  // বাজবে (support থাকলে)। Sender priority high।
+  function paCallLowLatency(pc) {
+    try {
+      pc.getReceivers().forEach((r) => {
+        try { r.jitterBufferTarget = 30; } catch (_) {}
+        try { r.playoutDelayHint = 0; } catch (_) {}
+      });
+      pc.getSenders().forEach((sd) => {
+        try {
+          const params = sd.getParameters();
+          (params.encodings || []).forEach((e) => {
+            e.priority = "high"; e.networkPriority = "high";
+          });
+          sd.setParameters(params).catch(() => {});
+        } catch (_) {}
+      });
+    } catch (_) {}
   }
   function paCallMakePeer(session, iceServers) {
     if (session.pc) return session.pc; // একটাই peer, একটাই stream
@@ -5699,6 +5724,7 @@
       if (!stream.getTracks().some((t) => t.id === ev.track.id))
         stream.addTrack(ev.track);
       if (audio.srcObject !== stream) audio.srcObject = stream;
+      paCallLowLatency(pc);
       paCallFeedbackGuard(session, stream);
       audio.muted = false;
       audio.play().catch(() => {
@@ -5760,7 +5786,7 @@
       if (!ctx) return;
       const src = ctx.createMediaStreamSource(stream);
       const an = ctx.createAnalyser();
-      an.fftSize = 512;
+      an.fftSize = 256;
       src.connect(an);
       const buf = new Uint8Array(an.frequencyBinCount);
       let ducked = false, quietSince = 0;
@@ -5783,7 +5809,7 @@
                 .forEach((t) => { t.enabled = true; });
           }
         } else if (loud) quietSince = 0;
-        session.feedbackRaf = requestAnimationFrame(tick);
+        session.feedbackRaf = setTimeout(tick, 40);
       };
       tick();
     } catch (_) {}
