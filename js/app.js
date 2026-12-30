@@ -6230,9 +6230,35 @@
       paCallLeaveCleanup("admin");
     }
   });
+  // page reload/বন্ধ হলে server-এও কল শেষ: keepalive fetch,
+  // নইলে connected কল আটকে থেকে পরের কল আটকে দিত।
+  function paCallEndBeacon(session) {
+    if (!session || session.done || !session.callId ||
+        !session.token || session.beaconSent) return;
+    session.beaconSent = true;
+    try {
+      const cfg = window.APP_CONFIG || {};
+      if (!cfg.SUPABASE_URL || !cfg.SUPABASE_ANON_KEY) return;
+      fetch(cfg.SUPABASE_URL.replace(/\/$/, "") +
+          "/rest/v1/rpc/call_end", {
+        method: "POST", keepalive: true,
+        headers: { "Content-Type": "application/json",
+          apikey: cfg.SUPABASE_ANON_KEY,
+          Authorization: "Bearer " + cfg.SUPABASE_ANON_KEY },
+        body: JSON.stringify({ p_token: session.token,
+          p: { call_id: session.callId } }),
+      }).catch(() => {});
+    } catch (_) {}
+  }
   window.addEventListener("pagehide", () => {
-    if (paCall && !paCall.done) paCallCleanup(paCall);
+    if (paCall && !paCall.done) {
+      paCallEndBeacon(paCall);
+      paCallCleanup(paCall);
+    }
     stopGuardianCallPoll();
+  });
+  window.addEventListener("beforeunload", () => {
+    if (paCall && !paCall.done) paCallEndBeacon(paCall);
   });
 
 
