@@ -5225,6 +5225,9 @@
   }
 
   async function logout(kind) {
+    // চলমান কল/incoming poll আগে বন্ধ (token থাকতেই end/reject
+    // signal + call_end পাঠানো হয়), তারপর logout RPC।
+    paCallLeaveCleanup(kind === "guardian" ? "guardian" : "admin");
     const s = kind === "guardian" ? store.guardian : store.admin;
     if (s && s.token) { try { await API.rpc("logout", { p_token: s.token }); } catch (_) {} }
     if (kind === "guardian") store.guardian = null;
@@ -5232,6 +5235,736 @@
       try { sessionStorage.removeItem("pa_admin_renew_order"); } catch (_) {} }
     location.hash = "#/";
   }
+
+
+
+  // ---------- অভিভাবক কল (step60): অনলাইন WebRTC + অফলাইন tel ----------
+  // অনলাইন কল: অ্যাডমিন ওয়েবসাইট থেকে অভিভাবকের অ্যাপ/ওয়েবসাইটে
+  // বাজবে। সিগন্যাল (offer/answer/ice/accept/reject/end) Supabase
+  // RPC দিয়ে যায় — App v1.71-এর হুবহু আকার: সব ডাকে p:{...}
+  // wrapper, call_signals ১ সেকেন্ড poll, আসা কল call_pending।
+  // শব্দ সরাসরি WebRTC-তে।
+  // ICE সার্ভার আসে একই origin-এর /api/call-ice থেকে (প্রতিষ্ঠানের
+  // প্যানেল pathangon.com/<slug>-এ থাকে বলে absolute পথ)।
+  // অনুমতির আসল যাচাই সার্ভারে: muhtamim সবাইকে, teacher নিজের
+  // জামাতের ছাত্রের অভিভাবককে, accountant শুধু guardian_call
+  // duty থাকলে — UI শুধু বোতাম দেখানো/লুকানোর কাজ করে।
+  const PA_CALL_STUN = [
+    { urls: "stun:stun.cloudflare.com:3478" },
+    { urls: "stun:stun.l.google.com:19302" },
+  ];
+  let paCall = null; // চলমান কলের session (একবারে একটাই)
+  let paGuardianCallTimer = null;
+  let paGuardianCallToken = "";
+  let paGuardianCallPolling = false;
+  let paGuardianIncomingId = ""; // পর্দায় দেখানো incoming কলের id
+  let paGuardianDismissedId = ""; // কেটে দেওয়া id — আবার দেখাবে না
+
+  function canGuardianCall() {
+    const a = store.admin;
+    if (!a) return false;
+    if (a.role === "muhtamim" || a.role === "teacher") return true;
+    if (a.role === "accountant") return hasDuty("guardian_call");
+    return false;
+  }
+  function paPhoneIcon(cls) {
+    return `<svg class="pa-call-ic ${cls || ""}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.13.96.36 1.9.7 2.8a2 2 0 0 1-.45 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.45c.9.34 1.84.57 2.8.7A2 2 0 0 1 22 16.9z"/></svg>`;
+  }
+  // অফলাইন কল: tel:+88<11 সংখ্যার মোবাইল>; নম্বর ভুল হলে খালি।
+  function paTelHref(mobile) {
+    let d = String(mobile || "").replace(/[^0-9]/g, "");
+    if (d.startsWith("880")) d = d.slice(2);
+    if (!/^01[0-9]{9}$/.test(d)) return "";
+    return "tel:+88" + d;
+  }
+  function paCallRpcError(r, fallback) {
+    const e = new Error((r && r.error) || fallback);
+    e.code = (r && r.code) || "";
+    return e;
+  }
+  async function paCallRpc(name, args, fallback) {
+    const r = await API.rpc(name, args);
+    if (r && r.ok === false) throw paCallRpcError(r, fallback);
+    return r;
+  }
+  // অবস্থার নাম backend-এ যাই হোক, এখানে এক আকারে আনা হয়।
+  function paCallStatusOf(obj) {
+    const s = String((obj && (obj.status || obj.state)) || "")
+      .trim().toLowerCase();
+    if (["ringing", "pending", "calling", "created", "initiated",
+      "waiting"].includes(s)) return "ringing";
+    if (["answered", "connected", "active", "in_call", "ongoing",
+      "accepted"].includes(s)) return "answered";
+    if (["declined", "rejected"].includes(s)) return "declined";
+    if (["missed", "expired", "no_answer", "timeout"].includes(s))
+      return "missed";
+    if (["cancelled", "canceled"].includes(s)) return "cancelled";
+    if (["ended", "completed", "finished", "hung_up"].includes(s))
+      return "ended";
+    if (["failed", "error"].includes(s)) return "failed";
+    return s;
+  }
+  function paCallIdOf(obj) {
+    return String((obj && (obj.call_id || obj.id)) || "");
+  }
+  function paCallTerminalText(session, status) {
+    if (status === "declined")
+      return session.kind === "guardian"
+        ? "কল কেটে দেওয়া হয়েছে।"
+        : "অভিভাবক কল কেটে দিয়েছেন।";
+    if (status === "missed")
+      return session.kind === "guardian"
+        ? "কলটি ধরা হয়নি।"
+        : "অভিভাবক কল ধরেননি।";
+    if (status === "cancelled")
+      return session.kind === "guardian"
+        ? "প্রতিষ্ঠান থেকে কল বাতিল করা হয়েছে।"
+        : "কল বাতিল করা হয়েছে।";
+    if (status === "failed")
+      return "কল সংযোগ করা যায়নি। আবার চেষ্টা করুন।";
+    return "কল শেষ হয়েছে।";
+  }
+  function paCallClock(sec) {
+    const m = Math.floor(sec / 60), s = sec % 60;
+    const two = (n) => bnNum(String(n).padStart(2, "0"));
+    return two(m) + ":" + two(s);
+  }
+
+  // কল পর্দা (menu / বাজছে / সংযুক্ত / আসা কল — সব একই খোলসে)
+  function paCallModal(html) {
+    paCallCloseModal();
+    const back = document.createElement("div");
+    back.className = "modal-back pa-call-back";
+    back.id = "pa-call-back";
+    back.innerHTML = `<div class="modal pa-call-modal" role="dialog"
+      aria-modal="true">${html}</div>`;
+    document.body.appendChild(back);
+    return back;
+  }
+  function paCallCloseModal() {
+    const old = document.getElementById("pa-call-back");
+    if (old) old.remove();
+  }
+  function paCallScreenHtml(session, statusText) {
+    const title = session.kind === "guardian"
+      ? (session.callerName || session.institutionName || "প্রতিষ্ঠান")
+      : (session.guardianName || "অভিভাবক");
+    const sub = [
+      session.studentName ? "শিক্ষার্থী: " + session.studentName : "",
+      session.kind === "guardian" && session.institutionName
+        ? session.institutionName : "",
+      session.kind === "caller" && session.institutionName
+        ? session.institutionName : "",
+    ].filter(Boolean).join(" · ");
+    return `<div class="pa-call-avatar${session.ringing ? " is-ringing" : ""}"
+        aria-hidden="true">${paPhoneIcon("pa-call-ic-lg")}</div>
+      <h2 class="pa-call-title">${esc(title)}</h2>
+      ${sub ? `<p class="muted pa-call-sub">${esc(sub)}</p>` : ""}
+      <p class="pa-call-status" id="pa-call-status" aria-live="polite">
+        ${esc(statusText || "")}</p>
+      <p class="pa-call-timer" id="pa-call-timer" hidden>০০:০০</p>
+      <div class="pa-call-controls" id="pa-call-controls"></div>`;
+  }
+  function paCallPaint(session, statusText) {
+    if (!session.back || !document.body.contains(session.back)) return;
+    const st = session.back.querySelector("#pa-call-status");
+    if (st && statusText) st.textContent = statusText;
+    const av = session.back.querySelector(".pa-call-avatar");
+    if (av) av.classList.toggle("is-ringing", !!session.ringing);
+    paCallPaintControls(session);
+  }
+  function paCallPaintControls(session) {
+    if (!session.back) return;
+    const box = session.back.querySelector("#pa-call-controls");
+    if (!box) return;
+    if (session.done) {
+      box.innerHTML = `<button type="button" class="btn plain"
+        id="pa-call-close">বন্ধ করুন</button>`;
+      box.querySelector("#pa-call-close").onclick = () => {
+        if (paCall === session) paCall = null;
+        paCallCloseModal();
+      };
+      return;
+    }
+    if (session.incoming && !session.answered) {
+      box.innerHTML = `
+        <button type="button" class="btn pa-call-answer" id="pa-call-answer">
+          ${paPhoneIcon()} ধরুন</button>
+        <button type="button" class="btn danger pa-call-end" id="pa-call-decline">
+          ${paPhoneIcon("is-down")} কাটুন</button>`;
+      box.querySelector("#pa-call-answer").onclick = () =>
+        paGuardianAnswer(session);
+      box.querySelector("#pa-call-decline").onclick = () =>
+        paCallHangup(session);
+      return;
+    }
+    box.innerHTML = `
+      <button type="button" class="btn plain pa-call-mute" id="pa-call-mute"
+        aria-pressed="${session.muted ? "true" : "false"}"
+        ${session.stream ? "" : "disabled"}>
+        ${session.muted ? "মাইক চালু করুন" : "মাইক বন্ধ করুন"}</button>
+      <button type="button" class="btn danger pa-call-end" id="pa-call-end">
+        ${paPhoneIcon("is-down")} শেষ করুন</button>`;
+    box.querySelector("#pa-call-mute").onclick = () => {
+      session.muted = !session.muted;
+      (session.stream ? session.stream.getAudioTracks() : [])
+        .forEach((t) => { t.enabled = !session.muted; });
+      paCallPaintControls(session);
+    };
+    box.querySelector("#pa-call-end").onclick = () =>
+      paCallHangup(session);
+  }
+  function paCallStartTimer(session) {
+    if (session.timerInt) return;
+    session.connectedAt = Date.now();
+    const el = session.back &&
+      session.back.querySelector("#pa-call-timer");
+    if (el) { el.hidden = false; el.textContent = paCallClock(0); }
+    session.timerInt = setInterval(() => {
+      const t = session.back &&
+        session.back.querySelector("#pa-call-timer");
+      if (t) t.textContent = paCallClock(
+        Math.floor((Date.now() - session.connectedAt) / 1000));
+    }, 1000);
+  }
+  // সব বন্ধ: poll, timer, মাইক, peer connection, দূরের শব্দ।
+  function paCallCleanup(session) {
+    if (!session) return;
+    [session.signalInt, session.statusInt, session.timerInt,
+      session.ringTimer]
+      .forEach((t) => { if (t) clearInterval(t); });
+    session.signalInt = session.statusInt = session.timerInt =
+      session.ringTimer = null;
+    if (session.pc) {
+      try { session.pc.onicecandidate = null; } catch (_) {}
+      try { session.pc.ontrack = null; } catch (_) {}
+      try { session.pc.onconnectionstatechange = null; } catch (_) {}
+      try { session.pc.close(); } catch (_) {}
+      session.pc = null;
+    }
+    if (session.stream) {
+      session.stream.getTracks().forEach((t) => {
+        try { t.stop(); } catch (_) {}
+      });
+      session.stream = null;
+    }
+    if (session.remoteAudio) {
+      try { session.remoteAudio.pause(); } catch (_) {}
+      session.remoteAudio.srcObject = null;
+      session.remoteAudio.remove();
+      session.remoteAudio = null;
+    }
+  }
+  // শেষ অবস্থা দেখিয়ে পরিষ্কার করা; পর্দা ব্যবহারকারী বন্ধ করবেন।
+  function paCallFinish(session, text) {
+    if (session.done) return;
+    session.done = true;
+    session.ringing = false;
+    paCallCleanup(session);
+    if (session.kind === "guardian") {
+      paGuardianIncomingId = "";
+      if (session.callId) paGuardianDismissedId = session.callId;
+    }
+    if (!session.back || !document.body.contains(session.back)) {
+      session.back = paCallModal(paCallScreenHtml(session, text));
+    }
+    paCallPaint(session, text);
+  }
+  // দূরে শেষের খবর: আগে signal (reject/end), তারপর call_end RPC।
+  // পর্দা সঙ্গে সঙ্গে বন্ধ হয়; এই পাঠানো পেছনে চলতে থাকে। signal
+  // আটকে গেলে ২.৫ সেকেন্ড পরে call_end এমনিতেই যাবে।
+  function paCallEndRemote(session, signalKind) {
+    if (!session.callId || !session.token) return;
+    const callId = session.callId, token = session.token;
+    const send = signalKind
+      ? API.rpc("call_signal_send", { p_token: token,
+          p: { call_id: callId, kind: signalKind, payload: {} } })
+          .catch(() => {})
+      : Promise.resolve();
+    Promise.race([send,
+      new Promise((r) => setTimeout(r, 2500))]).then(() =>
+      API.rpc("call_end", { p_token: token,
+        p: { call_id: callId } }).catch(() => {}));
+  }
+  // নিজে কাটা: অভিভাবক না ধরেই কাটলে reject, বাকি সব ক্ষেত্রে
+  // (admin বাজতে থাকা অবস্থায় বাতিল, দুই দিকেরই সংযুক্ত কল
+  // শেষ) end signal; দুটোতেই শেষে call_end।
+  function paCallHangup(session) {
+    if (!session || session.done) return;
+    paCallEndRemote(session,
+      session.kind === "guardian" && !session.answered
+        ? "reject" : "end");
+    paCallFinish(session, session.answered
+      ? "কল শেষ হয়েছে।"
+      : session.kind === "guardian"
+        ? "কল কেটে দেওয়া হয়েছে।" : "কল বাতিল করা হয়েছে।");
+  }
+  async function paCallFetchIce(session) {
+    try {
+      const r = await fetch("/api/call-ice", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: session.token,
+          call_id: session.callId }),
+      });
+      const data = await r.json().catch(() => null);
+      if (!r.ok || !data || data.ok === false || !data.iceServers)
+        throw new Error((data && data.message_bn) || "ice_failed");
+      // Cloudflare object আকারে দিতে পারে; RTCPeerConnection-এ
+      // array লাগে বলে object হলে মুড়ে দেওয়া হয়।
+      return Array.isArray(data.iceServers)
+        ? data.iceServers : [data.iceServers];
+    } catch (_) {
+      // ICE API না পেলেও public STUN দিয়ে চেষ্টা চলুক।
+      return PA_CALL_STUN;
+    }
+  }
+  async function paCallMic(session) {
+    if (!navigator.mediaDevices ||
+        !navigator.mediaDevices.getUserMedia ||
+        typeof RTCPeerConnection === "undefined") {
+      throw new Error("এই ব্রাউজারে অনলাইন কল চলবে না। " +
+        "অফলাইন কলে মোবাইল নম্বরে কল করুন।");
+    }
+    try {
+      return await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true,
+          autoGainControl: true },
+        video: false,
+      });
+    } catch (_) {
+      throw new Error("মাইকের অনুমতি পাওয়া যায়নি। ব্রাউজারের " +
+        "ঠিকানার পাশের তালা/সেটিংস থেকে মাইক চালু করে আবার চেষ্টা করুন।");
+    }
+  }
+  function paCallMakePeer(session, iceServers) {
+    const pc = new RTCPeerConnection({ iceServers });
+    session.pc = pc;
+    session.stream.getTracks().forEach((t) =>
+      pc.addTrack(t, session.stream));
+    const audio = document.createElement("audio");
+    audio.autoplay = true;
+    audio.setAttribute("playsinline", "");
+    audio.style.display = "none";
+    document.body.appendChild(audio);
+    session.remoteAudio = audio;
+    pc.ontrack = (ev) => {
+      if (ev.streams && ev.streams[0])
+        audio.srcObject = ev.streams[0];
+      audio.play().catch(() => {});
+    };
+    pc.onicecandidate = (ev) => {
+      if (!ev.candidate || session.done) return;
+      const payload = ev.candidate.toJSON
+        ? ev.candidate.toJSON() : ev.candidate;
+      session.sentIce.add(JSON.stringify(payload));
+      paCallSendSignal(session, "ice", payload);
+    };
+    pc.onconnectionstatechange = () => {
+      if (session.done) return;
+      const st = pc.connectionState;
+      if (st === "connected") {
+        session.ringing = false;
+        session.answered = true;
+        paCallPaint(session, "সংযুক্ত");
+        paCallStartTimer(session);
+      } else if (st === "disconnected") {
+        paCallPaint(session, "সংযোগ দুর্বল হচ্ছে…");
+      } else if (st === "failed") {
+        paCallEndRemote(session, "end");
+        paCallFinish(session,
+          "কল সংযোগ করা যায়নি। ইন্টারনেট দেখে আবার চেষ্টা করুন, " +
+          "অথবা অফলাইন কলে মোবাইল নম্বরে কল করুন।");
+      }
+    };
+    return pc;
+  }
+  function paCallSendSignal(session, kind, payload) {
+    if (!session.callId || session.done) return Promise.resolve();
+    return API.rpc("call_signal_send", {
+      p_token: session.token,
+      p: { call_id: session.callId, kind, payload: payload || {} },
+    }).catch(() => {});
+  }
+  async function paCallApplySignal(session, sig) {
+    if (!sig || session.done) return;
+    const kind = String(sig.kind || "").toLowerCase();
+    // অবস্থার signal: payload লাগে না ({} বা খালি আসতে পারে)।
+    // নিজের পাঠানো ফিরে এলেও ক্ষতি নেই — নিজে কাটলে done আগেই
+    // true, আর নিজের accept-এ অবস্থা একই থাকে।
+    if (kind === "accept") {
+      if (session.kind === "caller" && !session.answered) {
+        session.answered = true;
+        session.ringing = false;
+        if (session.ringTimer) clearTimeout(session.ringTimer);
+        paCallPaint(session, "সংযুক্ত হচ্ছে…");
+      }
+      return;
+    }
+    if (kind === "reject") {
+      if (session.kind === "caller")
+        paCallFinish(session, paCallTerminalText(session, "declined"));
+      return;
+    }
+    if (kind === "end") {
+      paCallFinish(session, paCallTerminalText(session,
+        session.kind === "guardian" && !session.answered
+          ? "cancelled" : "ended"));
+      return;
+    }
+    if (!session.pc) return;
+    let payload = sig.payload;
+    if (typeof payload === "string") {
+      try { payload = JSON.parse(payload); } catch (_) { return; }
+    }
+    if (!payload || typeof payload !== "object") return;
+    // নিজের পাঠানো signal ফিরে এলে বাদ (poll দুই দিকেরই দিতে পারে)
+    if ((kind === "offer" && session.kind === "caller") ||
+        (kind === "answer" && session.kind === "guardian")) return;
+    try {
+      if (kind === "offer" && session.kind === "guardian" &&
+          !session.remoteSet) {
+        await session.pc.setRemoteDescription(
+          { type: payload.type || "offer", sdp: payload.sdp });
+        session.remoteSet = true;
+        await paCallFlushIce(session);
+        const answer = await session.pc.createAnswer();
+        await session.pc.setLocalDescription(answer);
+        // ধরার খবর accept আগেই গেছে; এখানে WebRTC answer।
+        await paCallSendSignal(session, "answer",
+          { type: answer.type, sdp: answer.sdp });
+      } else if (kind === "answer" && session.kind === "caller" &&
+          !session.remoteSet) {
+        await session.pc.setRemoteDescription(
+          { type: payload.type || "answer", sdp: payload.sdp });
+        session.remoteSet = true;
+        session.ringing = false;
+        session.answered = true;
+        if (session.ringTimer) clearTimeout(session.ringTimer);
+        paCallPaint(session, "সংযুক্ত হচ্ছে…");
+        await paCallFlushIce(session);
+      } else if (kind === "ice" || kind === "candidate") {
+        if (session.sentIce.has(JSON.stringify(payload))) return;
+        if (!session.remoteSet) { session.iceQueue.push(payload); return; }
+        await session.pc.addIceCandidate(payload);
+      }
+    } catch (_) { /* একটা signal ব্যর্থ হলে বাকিগুলো চলবে */ }
+  }
+  async function paCallFlushIce(session) {
+    const queued = session.iceQueue.splice(0);
+    for (const c of queued) {
+      try { await session.pc.addIceCandidate(c); } catch (_) {}
+    }
+  }
+  function paCallHandleStatus(session, raw) {
+    const status = paCallStatusOf(raw);
+    if (!status || session.done) return;
+    if (["declined", "missed", "cancelled", "ended", "failed"]
+        .includes(status)) {
+      // নিজে শেষ করে থাকলে done আগেই true; এখানে অন্য দিকের খবর।
+      paCallFinish(session, paCallTerminalText(session, status));
+      return;
+    }
+    if (status === "answered" && !session.answered) {
+      session.answered = true;
+      session.ringing = false;
+      paCallPaint(session, "সংযুক্ত হচ্ছে…");
+    }
+  }
+  function paCallStartPolls(session) {
+    if (session.signalInt || session.done) return;
+    const pollSignals = async () => {
+      if (session.done || session.signalPolling) return;
+      session.signalPolling = true;
+      try {
+        const r = await API.rpc("call_signals", {
+          p_token: session.token,
+          p: { call_id: session.callId,
+            after_id: session.lastSignalId || 0 },
+        });
+        if (r && r.ok === false) throw paCallRpcError(r, "");
+        const signals = (r && Array.isArray(r.signals))
+          ? r.signals : [];
+        for (const sig of signals) {
+          const id = Number(sig && sig.id);
+          if (Number.isFinite(id) &&
+              Number.isFinite(Number(session.lastSignalId)) &&
+              id > Number(session.lastSignalId || 0))
+            session.lastSignalId = id;
+          await paCallApplySignal(session, sig);
+          if (session.done) break;
+        }
+        if (r && r.last_id !== undefined && r.last_id !== null) {
+          // last_id সংখ্যা হোক বা অন্য আকারের, backend যা দিল
+          // পরের poll-এ হুবহু সেটাই ফেরত যাবে।
+          const lid = Number(r.last_id);
+          if (Number.isFinite(lid) &&
+              Number.isFinite(Number(session.lastSignalId)))
+            session.lastSignalId = Math.max(lid,
+              Number(session.lastSignalId) || 0);
+          else session.lastSignalId = r.last_id;
+        }
+        // status এলে সেটাও মানা হয় (missed/ended ইত্যাদি);
+        // না এলেও accept/reject/end signal-এই অবস্থা বদলায়।
+        if (r && r.status) paCallHandleStatus(session, r);
+      } catch (_) { /* পরের poll-এ আবার চেষ্টা */ }
+      finally { session.signalPolling = false; }
+    };
+    pollSignals();
+    session.signalInt = setInterval(pollSignals, 1000);
+  }
+  function paCallNewSession(kind, token) {
+    return {
+      kind, token, callId: "", pc: null, stream: null,
+      remoteAudio: null, back: null, ringing: true, answered: false,
+      incoming: false, done: false, muted: false, remoteSet: false,
+      iceQueue: [], sentIce: new Set(), lastSignalId: 0,
+      signalInt: null, statusInt: null, timerInt: null,
+      signalPolling: false, statusPolling: false, connectedAt: 0,
+      ringTimer: null, answering: false,
+      studentName: "", guardianName: "", callerName: "",
+      institutionName: "",
+    };
+  }
+
+  // ছাত্রের সারি/বিস্তারি থেকে: অনলাইন না অফলাইন — ছোট menu।
+  function openGuardianCallMenu(st) {
+    if (!st || !canGuardianCall()) return;
+    if (paCall && !paCall.done) {
+      paCallModal(`<h2 class="pa-call-title">কল চলছে</h2>
+        <p class="pa-call-status">একটি কল ইতিমধ্যে চলছে। সেটি শেষ
+          করে আবার চেষ্টা করুন।</p>
+        <div class="pa-call-controls">
+          <button type="button" class="btn plain" id="pa-call-menu-close">
+            বন্ধ করুন</button></div>`);
+      document.getElementById("pa-call-menu-close").onclick = () => {
+        paCallCloseModal();
+        if (paCall && paCall.back) document.body.appendChild(paCall.back);
+      };
+      return;
+    }
+    const tel = paTelHref(st.guardian_mobile);
+    const back = paCallModal(`
+      <div class="pa-call-avatar" aria-hidden="true">
+        ${paPhoneIcon("pa-call-ic-lg")}</div>
+      <h2 class="pa-call-title">অভিভাবককে কল করুন</h2>
+      <p class="muted pa-call-sub">${esc(st.guardian_name || "অভিভাবক")}
+        ${st.name ? " · শিক্ষার্থী: " + esc(st.name) : ""}</p>
+      <div class="pa-call-options">
+        <button type="button" class="btn pa-call-option"
+          id="pa-call-online">${paPhoneIcon()}
+          <span><strong>অনলাইন কল</strong>
+          <small>অভিভাবকের অ্যাপে বাজবে</small></span></button>
+        ${tel ? `<a class="btn plain pa-call-option" href="${esc(tel)}">
+          ${paPhoneIcon()}
+          <span><strong>অফলাইন কল</strong>
+          <small>${esc(st.guardian_mobile)} নম্বরে সরাসরি কল</small></span></a>`
+        : `<button type="button" class="btn plain pa-call-option" disabled>
+          ${paPhoneIcon()}
+          <span><strong>অফলাইন কল</strong>
+          <small>অভিভাবকের মোবাইল নম্বর ঠিক নেই</small></span></button>`}
+      </div>
+      <div class="pa-call-controls">
+        <button type="button" class="btn plain" id="pa-call-menu-close">
+          বাতিল</button></div>`);
+    back.querySelector("#pa-call-menu-close").onclick =
+      () => paCallCloseModal();
+    back.querySelector("#pa-call-online").onclick = () =>
+      startGuardianOnlineCall(st);
+  }
+
+  async function startGuardianOnlineCall(st) {
+    const a = store.admin;
+    if (!a || !a.token) return;
+    const session = paCallNewSession("caller", a.token);
+    session.studentName = st.name || "";
+    session.guardianName = st.guardian_name || "";
+    session.institutionName = settings().name || "";
+    paCall = session;
+    session.back = paCallModal(
+      paCallScreenHtml(session, "মাইক চালু হচ্ছে…"));
+    paCallPaintControls(session);
+    try {
+      session.stream = await paCallMic(session);
+      if (session.done) { paCallCleanup(session); return; }
+      paCallPaint(session, "কল করা হচ্ছে…");
+      const r = await paCallRpc("call_start",
+        { p_token: session.token,
+          p: { student_id: st.id,
+            guardian_mobile: st.guardian_mobile } },
+        "কল শুরু করা যায়নি। আবার চেষ্টা করুন।");
+      session.callId = paCallIdOf(r);
+      if (!session.callId)
+        throw new Error("কল শুরু করা যায়নি। আবার চেষ্টা করুন।");
+      if (r.student_name) session.studentName = r.student_name;
+      if (r.guardian_name) session.guardianName = r.guardian_name;
+      if (r.institution_name)
+        session.institutionName = r.institution_name;
+      if (session.done) { // মাইক/call_start চলাকালে কেটে দিয়েছেন
+        paCallEndRemote(session, "end");
+        paCallCleanup(session);
+        return;
+      }
+      session.back.innerHTML = `<div class="modal pa-call-modal"
+        role="dialog" aria-modal="true">${
+        paCallScreenHtml(session, "বাজছে… অভিভাবকের অ্যাপে কল যাচ্ছে")}</div>`;
+      paCallPaintControls(session);
+      const iceServers = await paCallFetchIce(session);
+      if (session.done) { paCallCleanup(session); return; }
+      const pc = paCallMakePeer(session, iceServers);
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      await paCallSendSignal(session, "offer",
+        { type: offer.type, sdp: offer.sdp });
+      paCallStartPolls(session);
+      session.ringTimer = setTimeout(() => {
+        if (session.done || session.answered) return;
+        paCallEndRemote(session, "end");
+        paCallFinish(session,
+          paCallTerminalText(session, "missed"));
+      }, 70000);
+    } catch (e) {
+      // কল তৈরি হয়ে গিয়ে থাকলে বাতিল করে দেওয়া হয়, যাতে
+      // অভিভাবকের ফোনে অযথা বাজতে না থাকে।
+      if (session.callId && !session.done)
+        paCallEndRemote(session, "end");
+      if (!session.done)
+        paCallFinish(session, e.message ||
+          "কল শুরু করা যায়নি। আবার চেষ্টা করুন।");
+      else paCallCleanup(session);
+    }
+  }
+
+  // ---------- অভিভাবক ওয়েবসাইটে আসা কল ----------
+  function stopGuardianCallPoll() {
+    if (paGuardianCallTimer) clearInterval(paGuardianCallTimer);
+    paGuardianCallTimer = null;
+    paGuardianCallToken = "";
+  }
+  function startGuardianCallPoll() {
+    const g = store.guardian;
+    if (!g || !g.token) { stopGuardianCallPoll(); return; }
+    if (paGuardianCallTimer && paGuardianCallToken === g.token) return;
+    stopGuardianCallPoll();
+    paGuardianCallToken = g.token;
+    paGuardianCallPollOnce();
+    paGuardianCallTimer = setInterval(paGuardianCallPollOnce, 3000);
+  }
+  async function paGuardianCallPollOnce() {
+    const g = store.guardian;
+    if (!g || !g.token || paGuardianCallPolling) return;
+    const ringing = paCall && !paCall.done &&
+      paCall.kind === "guardian" && paCall.incoming &&
+      !paCall.answered;
+    if (paCall && !paCall.done && !ringing) return;
+    paGuardianCallPolling = true;
+    try {
+      const r = await API.rpc("call_pending", { p_token: g.token });
+      if (r && r.ok === false) return;
+      const call = r && r.call && typeof r.call === "object"
+        ? r.call : null;
+      if (ringing) {
+        // caller বাতিল করেছেন বা মেয়াদ শেষ — call_pending-এ
+        // আর নেই মানেই বাজা শেষ, পর্দা সরিয়ে দেওয়া হয়।
+        if (!call || paCallIdOf(call) !== paCall.callId)
+          paCallFinish(paCall,
+            "প্রতিষ্ঠান থেকে কল বাতিল করা হয়েছে।");
+        return;
+      }
+      // call_pending-এ call থাকা মানেই বাজছে (status নাও থাকতে
+      // পারে); status থাকলে শেষ-অবস্থারটা দেখানো হবে না।
+      const st = call ? paCallStatusOf(call) : "";
+      if (!call || !paCallIdOf(call) ||
+          ["declined", "missed", "cancelled", "ended", "failed",
+            "answered"].includes(st)) {
+        if (!call) paGuardianDismissedId = "";
+        return;
+      }
+      const id = paCallIdOf(call);
+      if (id === paGuardianIncomingId || id === paGuardianDismissedId)
+        return;
+      paGuardianIncomingId = id;
+      const session = paCallNewSession("guardian", g.token);
+      session.callId = id;
+      session.incoming = true;
+      session.callerName = call.caller_name || "";
+      session.institutionName = call.institution_name ||
+        settings().name || "";
+      session.studentName = call.student_name || "";
+      session.guardianName = call.guardian_name || "";
+      paCall = session;
+      session.back = paCallModal(paCallScreenHtml(session,
+        "প্রতিষ্ঠান থেকে কল আসছে"));
+      paCallPaintControls(session);
+    } catch (_) { /* পরের poll-এ আবার চেষ্টা */ }
+    finally { paGuardianCallPolling = false; }
+  }
+  async function paGuardianAnswer(session) {
+    if (!session || session.done || session.answering) return;
+    session.answering = true;
+    paCallPaint(session, "মাইক চালু হচ্ছে…");
+    try {
+      session.stream = await paCallMic(session);
+      if (session.done) { paCallCleanup(session); return; }
+      const iceServers = await paCallFetchIce(session);
+      if (session.done) { paCallCleanup(session); return; }
+      paCallMakePeer(session, iceServers);
+      // ধরার খবর: accept signal আগে, WebRTC answer signal
+      // offer পেলেই poll থেকে যাবে — দুটোই পাঠানো হয়।
+      await paCallSendSignal(session, "accept", {});
+      if (session.done) { paCallCleanup(session); return; }
+      session.answered = true;
+      session.ringing = false;
+      paCallPaint(session, "সংযুক্ত হচ্ছে…");
+      // offer আগেই এসে থাকতে পারে; poll সেটা তুলে answer পাঠাবে।
+      paCallStartPolls(session);
+    } catch (e) {
+      // মাইক না পেলে কল বাজতেই থাকে — অনুমতি দিয়ে আবার
+      // "ধরুন" চাপা যাবে, অথবা "কাটুন" দিয়ে কেটে দেওয়া যাবে।
+      session.answering = false;
+      if (session.pc) {
+        try { session.pc.close(); } catch (_) {}
+        session.pc = null;
+      }
+      if (session.remoteAudio) {
+        session.remoteAudio.remove();
+        session.remoteAudio = null;
+      }
+      if (session.stream) {
+        session.stream.getTracks().forEach((t) => t.stop());
+        session.stream = null;
+      }
+      if (!session.done) paCallPaint(session, e.message ||
+        "কল ধরা যায়নি। আবার চেষ্টা করুন।");
+    }
+  }
+  // লগআউট/রুট বদল: প্যানেল ছাড়লে চলমান কল ও incoming poll বন্ধ।
+  function paCallLeaveCleanup(kind) {
+    if (kind === "guardian") stopGuardianCallPoll();
+    if (paCall && !paCall.done &&
+        (kind === "all" || paCall.kind === kind ||
+          (kind === "admin" && paCall.kind === "caller"))) {
+      paCallHangup(paCall);
+      paCallCloseModal();
+      paCall = null;
+    }
+  }
+  window.addEventListener("hashchange", () => {
+    const h = location.hash || "";
+    if (!h.startsWith("#/guardian")) {
+      stopGuardianCallPoll();
+      if (paCall && !paCall.done && paCall.kind === "guardian")
+        paCallLeaveCleanup("guardian");
+    }
+    if (!h.startsWith("#/admin") && paCall && !paCall.done &&
+        paCall.kind === "caller") {
+      paCallLeaveCleanup("admin");
+    }
+  });
+  window.addEventListener("pagehide", () => {
+    if (paCall && !paCall.done) paCallCleanup(paCall);
+    stopGuardianCallPoll();
+  });
 
 
   // ---------- জামাত/শ্রেণি গ্রুপ (website; step51 RPC) ----------
@@ -5762,6 +6495,9 @@
     const lo = document.getElementById("g-logout");
     if (lo) lo.onclick = (e) => { e.preventDefault(); logout("guardian"); };
     if (store.guardian) bindGroupBadge(store.guardian.token);
+    // আসা কলের খোঁজ: guardianShell যতবারই আঁকা হোক, একটাই
+    // ৩ সেকেন্ডের timer থাকে (একই token হলে নতুন বসে না)।
+    startGuardianCallPoll();
   }
   // ---------- অভিভাবক পোর্টাল (সন্তান + হাজিরা + ফি) ----------
 
@@ -7662,12 +8398,14 @@
       const canFee = moduleOn("fees")
         && (["muhtamim", "accountant"].includes(store.admin.role)
           || hasDuty("fees"));
+      const canCall = canGuardianCall();
       const rowHtml = (st) => `<tr>
           <td>${st.photo_data ? `<img class="avatar" src="${esc(safeImgUrl(st.photo_data))}" alt="">` : `<div class="avatar"></div>`}</td>
           <td><span class="name-font">${esc(st.name)}</span><br><span class="muted">আইডি: ${esc(st.student_code)}${st.roll_no ? " · রোল: " + esc(st.roll_no) : ""}</span></td>
           <td>${esc(st.class_name || "—")}</td><td>${esc(st.guardian_mobile)}</td>
           <td>${st.has_pin ? `<span class="badge">আছে</span>` : `<span class="badge warn">নেই</span>`}</td>
-          <td style="white-space:nowrap"><button class="btn plain small" data-idcard="${st.id}">আইডি</button>
+          <td style="white-space:nowrap">${canCall ? `<button class="btn plain small pa-call-row-btn" data-call="${st.id}" aria-label="${esc(st.name)}-এর অভিভাবককে কল করুন" title="অভিভাবককে কল করুন">${paPhoneIcon()}কল</button>` : ""}
+          <button class="btn plain small" data-idcard="${st.id}">আইডি</button>
           ${canFee ? `<button class="btn plain small" data-fee="${st.id}">ফি ও রসিদ</button>` : ""}
           <button class="btn plain small" data-edit="${st.id}">সম্পাদনা</button></td></tr>`;
       const render = (list) => {
@@ -7692,6 +8430,8 @@
           idCardModal(current.find((x) => x.id === b.dataset.idcard)));
         body.querySelectorAll("[data-fee]").forEach((b) => b.onclick = () =>
           studentFeeModal(current.find((x) => x.id === b.dataset.fee)));
+        body.querySelectorAll("[data-call]").forEach((b) => b.onclick = () =>
+          openGuardianCallMenu(current.find((x) => x.id === b.dataset.call)));
       };
       render(students);
       document.getElementById("add-student").onclick = () => studentModal(null, classes);
@@ -7760,6 +8500,8 @@
         <p class="muted">তথ্য বদলালে কার্ডও বদলে যাবে। ছাপাতে ছাত্র তালিকা থেকে "ID কার্ড" বাটন ব্যবহার করুন।</p>
       </div>`}
       <div class="btn-row"><button class="btn" type="submit">সংরক্ষণ করুন</button>
+      ${!isNew && canGuardianCall()
+        ? `<button class="btn plain pa-call-row-btn" type="button" id="sm-call">${paPhoneIcon()}অভিভাবককে কল করুন</button>` : ""}
       <button class="btn plain" type="button" id="sm-cancel">বাতিল</button>
       ${!isNew && store.admin.role === "muhtamim"
         ? `<button class="btn danger" type="button" id="sm-delete" style="margin-left:auto">মুছুন</button>` : ""}</div>
@@ -7774,6 +8516,16 @@
       } catch (err) { back.querySelector("#sm-msg").innerHTML = alertBox("error", err.message); }
     };
     back.querySelector("#sm-cancel").onclick = () => back.remove();
+    const smCallBtn = back.querySelector("#sm-call");
+    if (smCallBtn) smCallBtn.onclick = () => {
+      // ফর্মে নম্বর বদলে থাকলে অফলাইন কলে সেটাই যাবে।
+      const fd = new FormData(back.querySelector("#sm-form"));
+      openGuardianCallMenu(Object.assign({}, st, {
+        name: fd.get("name") || st.name,
+        guardian_name: fd.get("guardian_name") || st.guardian_name,
+        guardian_mobile: fd.get("guardian_mobile") || st.guardian_mobile,
+      }));
+    };
     const delBtn = back.querySelector("#sm-delete");
     if (delBtn) delBtn.onclick = async () => {
       if (!confirm(`"${st.name}"-কে মুছে ফেলবেন? এটা ফেরত আনা যাবে না।`)) return;
