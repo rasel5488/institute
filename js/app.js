@@ -6552,6 +6552,14 @@
     return !!(a && (a.role === "muhtamim"
       || (Array.isArray(a.duties) && a.duties.includes(key))));
   }
+  // AI স্ক্যান: মোহতামিমের duty লাগে না; teacher/accountant শুধু
+  // ai_scan duty থাকলে। (hasDuty-র ভেতরেও muhtamim আছে, তবু
+  // নিয়মটা এখানে স্পষ্ট রাখা হলো যাতে ভুল বার্তা না আসে।)
+  function canAiScan() {
+    const a = store.admin;
+    return !!(a && (a.role === "muhtamim"
+      || (Array.isArray(a.duties) && a.duties.includes("ai_scan"))));
+  }
   const DUTY_MENU_KEYS = { students: ["students", "applications", "classes"],
     attendance: ["attendance"], fees: ["fees", "event-fees"],
     donors: ["donors"],
@@ -6749,7 +6757,7 @@
         || hasDuty("jamaat_group")) &&
       // AI স্ক্যান: শুধু মুহতামিম অথবা ai_scan দায়িত্বপ্রাপ্ত
       // (শিক্ষক/হিসাবরক্ষক — দায়িত্ব ছাড়া কারো মেনুতে নয়)
-      (k !== "ai-scan" || hasDuty("ai_scan")));
+      (k !== "ai-scan" || canAiScan()));
     const plusLinks = [
       ["add-student", "নতুন ছাত্র"],
       ["applications", "ভর্তি আবেদন"],
@@ -11559,8 +11567,18 @@
   // সার্ভারে (status/bulk RPC ও scan API token যাচাই করে)।
   async function pageAdminAiScan() {
     if (!adminGuard()) return;
-    if (!moduleOn("ai_scan") || !hasDuty("ai_scan")) {
-      location.hash = "#/admin/home"; return;
+    // module বন্ধ আর duty না থাকা — দুটো আলাদা বার্তা। মোহতামিমকে
+    // কখনো duty-র কথা বলা হবে না; তাঁর duty লাগেই না।
+    if (!moduleOn("ai_scan") || !canAiScan()) {
+      const msg = !moduleOn("ai_scan")
+        ? "AI স্ক্যান module চালু নেই। এই প্রতিষ্ঠানের জন্য module চালু করলে মোহতামিম সরাসরি ব্যবহার করতে পারবেন।"
+        : "AI স্ক্যানের দায়িত্ব আপনার দেওয়া হয়নি। মোহতামিমের কাছ থেকে দায়িত্ব নিন।";
+      adminShell("ai-scan", `
+        <section class="card ai-scan-card">
+          <h2 class="pa-h-icon">${paIcon("ai-scan","pa-h-ic")}AI স্ক্যান — খাতা থেকে শিক্ষার্থী যোগ</h2>
+          ${alertBox("error", msg)}
+        </section>`);
+      return;
     }
     const tok = store.admin.token;
     const classWord = isSchool() ? "শ্রেণি" : "জামাত";
@@ -11679,7 +11697,7 @@
       if (!status) { box.innerHTML = `<div class="spinner">লোড হচ্ছে…</div>`; return; }
       if (status.module_enabled === false) {
         box.innerHTML = alertBox("error",
-          "এই প্রতিষ্ঠানে AI স্ক্যান চালু নেই। পাঠাঙ্গনের সঙ্গে যোগাযোগ করুন।");
+          "AI স্ক্যান module চালু নেই। এই প্রতিষ্ঠানের জন্য module চালু করলে মোহতামিম সরাসরি ব্যবহার করতে পারবেন।");
         return;
       }
       const remaining = status.remaining;
