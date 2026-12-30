@@ -6307,3 +6307,174 @@ main.panel-main.panel-wide {
   .pa-call-modal { padding: 22px 16px; }
   .pa-call-controls .btn { flex: 1 1 120px; }
 }
+
+/* ===== Admin panel payment page = homepage payment page হুবহু
+   (Rasel 2026-12-30) — shop style.css-এর pay-* CSS, .pa-paypage
+   scope-এ, যাতে panel-এর বাকি design না ভাঙে ===== */
+.pa-paypage{--white:#ffffff;--surface:#ffffff;--slate:#e9eff6;--ink:#17283b;--navy:#12314e;--muted:#4b5a6a;--green:#04543f;--green-dark:#03392b;--green-soft:#e7f2ec;--orange:#ff8a00;--orange-dark:#d96f00;--line:#d7e3ee;--radius-btn:11px;--radius-card:16px;--shadow:0 10px 30px rgba(18,49,78,.10);--shadow-green:0 10px 24px rgba(4,84,63,.28);--shadow-orange:0 10px 24px rgba(255,138,0,.32);display:grid;gap:22px;max-width:780px;margin:0 auto 22px;color:var(--ink)}
+.pa-paypage h2,.pa-paypage h3{font-family:"Kalpurush","Hind Siliguri",sans-serif;color:var(--navy)}
+.pa-paypage .num{font-family:"Kalpurush","Hind Siliguri",sans-serif}
+.pa-paypage .btn{display:inline-block;padding:12px 24px;border-radius:var(--radius-btn);font-weight:700;border:1px solid transparent;cursor:pointer;font-family:inherit;font-size:1rem;text-align:center}
+.pa-paypage .pay-pkg-btn.is-suggested{border-color:#d4a017;background:#fffaf0}
+.pa-paypage .pay-pkg-btn.is-suggested.on{border-color:var(--orange);background:#fff7ee}
+.pa-paypage .pay-help-actions{display:flex;gap:12px;flex-wrap:wrap}
+.pa-paypage .pay-help-btn{flex:1 1 240px}
+.pa-paypage .btn-primary{background:var(--orange);color:var(--ink);box-shadow:var(--shadow-orange);transition:background .2s,transform .2s}.btn-primary:hover{background:#ffa02e;transform:translateY(-1px)}
+.pa-paypage .btn-teal{background:var(--green);color:#fff;box-shadow:var(--shadow-green);transition:background .2s,transform .2s}.btn-teal:hover{background:var(--green-dark);transform:translateY(-1px)}
+.pa-paypage .btn-ghost{background:var(--surface);border-color:var(--line)}.btn-ghost:hover{border-color:var(--green);color:var(--green)}.btn-block{width:100%}
+.pa-paypage .step-no{display:inline-grid;place-items:center;width:40px;height:40px;border-radius:12px;background:var(--orange);color:var(--ink);font-weight:700;font-size:1.15rem;margin-bottom:14px}
+.pa-paypage .lead-msg{min-height:1.4em;font-weight:600}.lead-msg.ok{color:var(--green)}.lead-msg.err{color:#b3261e}
+.pa-paypage .billing-switch{display:flex;justify-content:center;gap:6px;width:fit-content;max-width:100%;margin:6px auto 38px;padding:6px;background:var(--surface);border:1px solid var(--line);border-radius:999px;box-shadow:var(--shadow)}
+.pa-paypage .billing-opt{position:relative;border:0;background:transparent;font-family:"Kalpurush","Hind Siliguri",sans-serif;font-size:1.15rem;font-weight:700;color:var(--navy);padding:10px 46px;border-radius:999px;cursor:pointer;transition:background .2s,color .2s}
+.pa-paypage .billing-opt:hover{color:var(--green)}
+.pa-paypage .billing-opt.on{background:var(--green);color:#fff;box-shadow:var(--shadow-green)}
+.pa-paypage .billing-opt:focus-visible{outline:3px solid var(--orange);outline-offset:2px}
+.pa-paypage .billing-badge{position:absolute;top:-17px;right:-16px;background:var(--orange);color:var(--ink);font-family:"Hind Siliguri",sans-serif;font-size:.85rem;font-weight:700;line-height:1.4;padding:3px 13px;border-radius:999px;box-shadow:var(--shadow-orange);white-space:nowrap}
+.pa-paypage .pay-section{padding-top:48px}
+.pa-paypage .pay-wrap{max-width:780px;display:grid;gap:22px}
+.pa-paypage .pay-notice{background:#fff7ee;border:1px solid var(--orange);border-radius:var(--radius-card);padding:16px 20px;color:var(--ink)}
+.pa-paypage .pay-notice a{color:var(--green);font-weight:700;text-decoration:underline;text-underline-offset:3px}
+.pa-paypage .pay-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-card);padding:28px;box-shadow:var(--shadow)}
+.pa-paypage .pay-card[hidden]{display:none}
+.pa-paypage .pay-card>p{color:var(--muted);margin-bottom:16px}
+.pa-paypage .pay-card-title{font-size:1.35rem;margin-bottom:16px}
+.pa-paypage .pay-step-head{display:flex;align-items:center;gap:14px;margin-bottom:18px}
+.pa-paypage .pay-step-head .step-no{margin-bottom:0;flex:none}
+.pa-paypage .pay-step-head h2{font-size:1.35rem}
+.pa-paypage .pay-pkg-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:24px}
+.pa-paypage .pay-pkg-btn{display:grid;gap:2px;text-align:left;font-family:inherit;font-size:.98rem;color:var(--ink);background:var(--slate);border:2px solid var(--line);border-radius:var(--radius-card);padding:16px;cursor:pointer;transition:border-color .2s,background .2s}
+.pa-paypage .pay-pkg-btn strong{font-family:"Kalpurush","Hind Siliguri",sans-serif;font-size:1.12rem;color:var(--navy)}
+.pa-paypage .pay-pkg-btn span{color:var(--muted)}
+.pa-paypage .pay-pkg-btn .pay-pkg-price{font-weight:700;color:var(--green)}
+.pa-paypage .pay-pkg-btn:hover{border-color:#a9c8b8}
+.pa-paypage .pay-pkg-btn.on{border-color:var(--orange);background:#fff7ee}
+.pa-paypage .pay-pkg-btn[disabled]{opacity:.6;cursor:not-allowed}
+.pa-paypage .pay-billing{margin:6px auto 24px}
+.pa-paypage .pay-summary{display:flex;justify-content:space-between;align-items:center;gap:18px;flex-wrap:wrap;background:var(--green-soft);border:1px solid #a9c8b8;border-radius:var(--radius-card);padding:16px 20px}
+.pa-paypage .pay-summary span{display:block;color:var(--muted);font-weight:600;font-size:.92rem}
+.pa-paypage .pay-summary strong{font-family:"Kalpurush","Hind Siliguri",sans-serif;font-size:1.18rem;color:var(--navy)}
+.pa-paypage .pay-summary-amount{text-align:right}
+.pa-paypage .pay-summary-amount strong{font-size:1.7rem;color:var(--orange-dark)}
+.pa-paypage .pay-number-preview{margin-top:14px;font-weight:600;color:var(--muted)}
+.pa-paypage .pay-number-preview strong{color:var(--green);font-size:1.1rem;letter-spacing:.04em}
+.pa-paypage .pay-lock-note{margin-top:14px;color:var(--muted);font-weight:600}
+.pa-paypage .pay-form{display:grid;gap:16px}
+.pa-paypage .pay-form label{display:grid;gap:6px;font-weight:700}
+.pa-paypage .pay-form input{font-family:inherit;font-size:1rem;padding:12px 14px;border:1px solid var(--line);border-radius:var(--radius-btn);background:var(--white);color:var(--ink)}
+.pa-paypage .pay-form input:focus{outline:2px solid var(--green);outline-offset:1px}
+.pa-paypage .pay-form input[disabled]{background:var(--slate);color:var(--muted)}
+.pa-paypage .pay-alt{margin-top:16px;color:var(--muted)}
+.pa-paypage .pay-alt a{color:var(--green);font-weight:700;text-decoration:underline;text-underline-offset:3px}
+.pa-paypage .pay-order-line{color:var(--ink)!important}
+.pa-paypage .pay-order-line strong{color:var(--green)}
+.pa-paypage .pay-order-line span{color:var(--muted)}
+.pa-paypage .pay-big-box{background:var(--slate);border:1px solid var(--line);border-radius:var(--radius-card);padding:16px 20px;margin-bottom:14px}
+.pa-paypage .pay-big-box>span{display:block;color:var(--muted);font-weight:700;margin-bottom:6px}
+.pa-paypage .pay-big-row{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.pa-paypage .pay-big-number{font-family:"Kalpurush","Hind Siliguri",sans-serif;font-size:2rem;letter-spacing:.06em;color:var(--navy);word-break:break-all}
+.pa-paypage .pay-big-amount{font-family:"Kalpurush","Hind Siliguri",sans-serif;font-size:2rem;color:var(--orange-dark)}
+.pa-paypage .pay-copy-btn{display:inline-flex;align-items:center;gap:8px;padding:10px 18px;flex:none}
+.pa-paypage .pay-status{border-radius:var(--radius-card);padding:20px;margin-top:18px;border:1px solid var(--line)}
+.pa-paypage .pay-status[hidden]{display:none}
+.pa-paypage .pay-status h3{font-size:1.25rem;margin-bottom:8px}
+.pa-paypage .pay-status p{color:var(--muted);margin-bottom:12px}
+.pa-paypage .pay-status.ok{background:var(--green-soft);border-color:var(--green)}
+.pa-paypage .pay-status.ok h3{color:var(--green-dark)}
+.pa-paypage .pay-status.wait{background:#fff7ee;border-color:var(--orange)}
+.pa-paypage .pay-status.wait h3{color:var(--orange-dark)}
+.pa-paypage .pay-status.err{background:#fdf0ef;border-color:#e0a49f}
+.pa-paypage .pay-status.err h3{color:#b3261e}
+.pa-paypage .pay-support a{color:var(--green);font-weight:700;text-decoration:underline;text-underline-offset:3px}
+.pa-paypage .pay-reset-btn{background:none;border:0;font-family:inherit;font-size:1rem;font-weight:700;color:var(--muted);cursor:pointer;padding:0}
+.pa-paypage .pay-reset-btn:hover{color:var(--green);text-decoration:underline;text-underline-offset:4px}
+@media(max-width:640px){.pay-pkg-grid{grid-template-columns:1fr}.pay-card{padding:22px 18px}
+.pa-paypage .pay-big-number,.pa-paypage .pay-big-amount{font-size:1.65rem}.pay-summary-amount{text-align:left}
+.pa-paypage .page-hero h1{font-size:1.9rem}}
+/* পেমেন্ট: পণ্য-পছন্দ ও আইডি দিয়ে রিনিউ (2026-12-26) */
+.pa-paypage .pay-subtitle{font-size:1.12rem;margin:4px 0 12px}
+.pa-paypage .pay-product-grid{margin-bottom:10px}
+.pa-paypage .pay-product-note{color:var(--muted);font-weight:600;margin-bottom:20px}
+.pa-paypage .pay-admin-note{background:var(--green-soft);border:1px solid #a9c8b8;border-radius:var(--radius-btn);padding:12px 16px;color:var(--green-dark)!important;font-weight:700}
+.pa-paypage .pay-renew-card{border-color:#a9c8b8}
+.pa-paypage .pay-renew-confirm{background:#fff7ee;border:2px solid var(--orange);border-radius:var(--radius-card);padding:20px;margin-top:18px;display:grid;gap:6px}
+.pa-paypage .pay-renew-confirm[hidden]{display:none}
+.pa-paypage .pay-renew-label{color:var(--muted);font-weight:700;font-size:.92rem}
+.pa-paypage .pay-renew-name{font-family:"Kalpurush","Hind Siliguri",sans-serif;font-size:1.7rem;line-height:1.3;color:var(--navy);word-break:break-word}
+.pa-paypage .pay-renew-meta{color:var(--muted);font-weight:600}
+.pa-paypage .pay-renew-question{font-weight:700;color:var(--orange-dark);margin-top:8px}
+.pa-paypage .pay-renew-actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:10px}
+.pa-paypage .pay-renew-actions .btn{flex:1 1 200px}
+.pa-paypage .pay-renew-done{background:var(--green-soft);border:1px solid var(--green);border-radius:var(--radius-card);padding:16px 20px;margin-top:18px;color:var(--green-dark);font-weight:700}
+.pa-paypage .pay-renew-done[hidden]{display:none}
+.pa-paypage .pay-step2-renew{margin-top:0;margin-bottom:18px}
+.pa-paypage #pay-renew-code{text-transform:uppercase;letter-spacing:.04em}
+@media(max-width:640px){.pay-renew-name{font-size:1.45rem}.pay-renew-actions .btn{flex:1 1 100%}}
+/* পেমেন্ট উইন্ডো (modal) — বিকাশ/নগদ/রকেট, প্রসেসিং, সফল/ব্যর্থ */
+body.pay-modal-open{overflow:hidden}
+.pa-paypage .pay-modal{position:fixed;inset:0;z-index:200;display:grid;place-items:center;padding:16px}
+.pa-paypage .pay-modal[hidden]{display:none}
+.pa-paypage .pay-modal-overlay{position:absolute;inset:0;background:rgba(3,57,43,.55);backdrop-filter:blur(3px)}
+.pa-paypage .pay-modal-box{position:relative;background:var(--surface);border-radius:20px;box-shadow:0 24px 60px rgba(3,57,43,.35);width:100%;max-width:520px;max-height:calc(100dvh - 32px);overflow-y:auto;padding:26px 24px 20px;animation:pay-modal-in .22s ease}
+@keyframes pay-modal-in{from{opacity:0;transform:translateY(14px) scale(.98)}to{opacity:1;transform:none}}
+.pa-paypage .pay-modal-close{position:absolute;top:14px;right:14px;width:38px;height:38px;border-radius:50%;border:1px solid var(--line);background:var(--slate);color:var(--muted);cursor:pointer;display:grid;place-items:center}
+.pa-paypage .pay-modal-close:hover{color:var(--ink);border-color:#a9c8b8}
+.pa-paypage .pay-modal-title{text-align:center;font-size:1.55rem;margin-bottom:14px}
+.pa-paypage .pay-steps{display:flex;align-items:center;justify-content:center;gap:8px;margin-bottom:18px}
+.pa-paypage .pay-step{display:flex;align-items:center;gap:6px;font-weight:700;color:var(--muted);font-size:.95rem}
+.pa-paypage .pay-step-dot{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;border:2px solid var(--line);background:var(--surface);font-size:.85rem}
+.pa-paypage .pay-step.done{color:var(--green)}
+.pa-paypage .pay-step.done .pay-step-dot{background:var(--green);border-color:var(--green);color:#fff}
+.pa-paypage .pay-step.now{color:var(--green-dark)}
+.pa-paypage .pay-step.now .pay-step-dot{background:var(--orange);border-color:var(--orange);color:var(--ink)}
+.pa-paypage .pay-step-line{width:34px;height:2px;background:var(--line);border-radius:2px}
+.pa-paypage .pay-modal-order{text-align:center;margin-bottom:14px}
+.pa-paypage .pay-methods{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:16px}
+.pa-paypage .pay-method-btn{position:relative;display:grid;justify-items:center;gap:4px;padding:14px 6px 10px;background:var(--surface);border:2px solid var(--line);border-radius:16px;cursor:pointer;font-family:inherit;transition:border-color .18s,background .18s,transform .18s}
+.pa-paypage .pay-method-btn:hover{transform:translateY(-1px)}
+.pa-paypage .pay-method-logo{display:grid;justify-items:center;align-items:center;min-height:48px}.pay-method-logo img{height:44px;width:auto;max-width:130px;object-fit:contain}
+.pa-paypage .pay-method-brand{font-weight:800;font-size:1.02rem;letter-spacing:-.01em;line-height:1.1}
+.pa-paypage .brand-bkash{color:#e2136e}.brand-nagad{color:#ee4023}.brand-rocket{color:#8c3494}
+.pa-paypage .pay-method-name{font-weight:700;color:var(--muted);font-size:.92rem}
+.pa-paypage .pay-method-check{position:absolute;top:8px;right:8px;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;color:#fff;opacity:0;transform:scale(.6);transition:opacity .18s,transform .18s}
+.pa-paypage .pay-method-btn.on .pay-method-check{opacity:1;transform:none}
+.pa-paypage .pay-method-btn.on .pay-method-name{color:var(--ink)}
+.pa-paypage .method-bkash.on{border-color:#e2136e;background:#fdf0f6}.method-bkash .pay-method-check{background:#e2136e}
+.pa-paypage .method-nagad.on{border-color:#f6921e;background:#fff6ec}.method-nagad .pay-method-check{background:#f6921e}
+.pa-paypage .method-rocket.on{border-color:#8c3494;background:#f8f0fa}.method-rocket .pay-method-check{background:#8c3494}
+.pa-paypage .pay-method-box{margin-bottom:12px}
+.pa-paypage .pay-method-note{color:var(--muted);font-weight:600;margin-top:8px;font-size:.94rem}
+.pa-paypage .pay-amount-box{background:var(--green-soft);border-color:#a9c8b8;margin-bottom:18px}
+.pa-paypage .pay-amount-box .pay-big-amount{color:var(--green-dark)}
+.pa-paypage .pay-label-note{color:var(--muted);font-weight:600;font-size:.9rem}
+.pa-paypage .pay-submit-btn{background:var(--green);box-shadow:var(--shadow-green);padding:15px 24px;font-size:1.08rem;margin-top:6px}
+.pa-paypage .pay-submit-btn:hover{background:var(--green-dark)}
+.pa-paypage .pay-submit-btn[disabled]{opacity:.55;cursor:not-allowed;transform:none}
+.pa-paypage .pay-status{text-align:center}
+.pa-paypage .pay-status-icon{display:grid;place-items:center;width:68px;height:68px;margin:2px auto 12px;border-radius:50%}
+.pa-paypage .pay-status-icon[hidden]{display:none}
+.pa-paypage .pay-status.ok .pay-status-icon{background:var(--green);color:#fff;box-shadow:var(--shadow-green);animation:pay-pop .35s ease}
+.pa-paypage .pay-status.err .pay-status-icon{background:#b3261e;color:#fff;animation:pay-pop .35s ease}
+.pa-paypage .pay-status.wait .pay-status-icon{background:#fff7ee}
+@keyframes pay-pop{from{transform:scale(.6);opacity:0}to{transform:scale(1);opacity:1}}
+.pa-paypage .pay-spinner{display:block;width:40px;height:40px;border-radius:50%;border:4px solid #f3d9b8;border-top-color:var(--orange);animation:pay-spin .8s linear infinite}
+@keyframes pay-spin{to{transform:rotate(360deg)}}
+.pa-paypage .pay-status .btn{margin-top:6px}
+.pa-paypage .pay-support{text-align:left;margin-bottom:12px}
+.pa-paypage .pay-modal-safe{display:flex;align-items:center;justify-content:center;gap:7px;color:var(--muted);font-weight:600;font-size:.92rem;margin-top:16px;text-align:center}
+.pa-paypage .pay-modal-safe .ic{color:var(--green)}
+@media(max-width:560px){
+.pa-paypage .pay-modal{padding:0;align-items:end}
+.pa-paypage .pay-modal-box{max-width:none;max-height:94dvh;border-radius:20px 20px 0 0;padding:22px 16px 18px}
+.pa-paypage .pay-method-brand{font-size:.92rem}
+.pa-paypage .pay-big-number{font-size:1.5rem}
+.pa-paypage .pay-step-line{width:20px}
+}
+/* ডেস্কটপে চওড়া পেমেন্ট উইন্ডো, পাশাপাশি সাজ; ফোনে আগের শিট */
+@media(min-width:641px){
+.pa-paypage .pay-modal-box{max-width:760px;padding:30px 34px 24px}
+.pa-paypage .pay-boxes{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:18px}
+.pa-paypage .pay-boxes .pay-big-box{margin-bottom:0}
+.pa-paypage #pay-trx-form{display:grid;grid-template-columns:1fr 1fr;gap:18px 16px}
+.pa-paypage #pay-trx-form .pay-submit-btn,.pa-paypage #pay-trx-form .lead-msg{grid-column:1/-1}
+.pa-paypage .pay-method-logo img{height:52px;max-width:160px}
+}
