@@ -26457,3 +26457,2263 @@ select
                 and mm.module_key = 'ai_scan' and mm.is_enabled
               where m.slug = 'iqra-bismi'))
     as iqra_ai_scan_enabled;
+
+-- step57: প্রতিষ্ঠান registration — email code + আবেদন জমা (ধাপ ২)
+-- Rasel-এর নিয়ম ২০২৬-১২-৩০: form submit হলে দেওয়া email-এ
+-- code যাবে, code বসালে তবেই registration সম্পূর্ণ হবে, যাতে
+-- ভুয়া registration না হয়। সফল হলে আবেদন কর্তৃপক্ষের কাছে
+-- পৌঁছেছে বলে popup দেখাবে।
+-- এই ধাপে শুধু আবেদন জমা (অবস্থা pending)। প্রতিষ্ঠান live,
+-- super-admin approve, login — পরের ধাপে। Form-এ ফ্রি ট্রায়াল
+-- বা website নাম নেই; website আমরাই দেব, trial পরে দেওয়া হবে।
+-- Login মোবাইল নম্বর ও মোহতামিমের নাম দুটো দিয়েই হবে বলে
+-- আবেদনে দুটোই সংরক্ষণ করা হয়।
+-- নিরাপত্তা: PIN ও code দুটোই hash হয়ে থাকে, plain কোথাও নয়।
+-- Code বানায়/যাচাই করে শুধু service_role RPC (দোকানের
+-- api/registration.js); anon সরাসরি টেবিল/RPC ছুঁতে পারবে না।
+-- Code: ৬ সংখ্যা, মেয়াদ ১০ মিনিট, ভুলের সীমা ৫, পাঠানোর
+-- সীমা ৩, দুই পাঠানোর মাঝে ১ মিনিট (step44-এর একই নিয়ম)।
+-- Idempotent: বারবার চালালেও একই ফল, জমা আবেদন মুছবে না।
+
+create table if not exists public.institution_registrations (
+  id uuid primary key default gen_random_uuid(),
+  institution_name text not null,
+  institution_type text not null
+    check (institution_type in ('madrasa', 'school')),
+  district text not null default '',
+  upazila text not null default '',
+  address text not null default '',
+  student_count int not null check (student_count between 1 and 100000),
+  head_name text not null,          -- মোহতামিম/প্রধান শিক্ষক; login-এও চলবে
+  mobile text not null check (mobile ~ '^01[3-9][0-9]{8}$'),
+  email text not null,
+  template_choice text not null
+    check (template_choice in ('1', '2', '3', '4', '5')),
+  pin_hash text not null,
+  status text not null default 'code_pending'
+    check (status in ('code_pending', 'pending', 'approved', 'rejected')),
+  code_hash text,
+  code_expires_at timestamptz,
+  code_attempts int not null default 0,
+  code_send_count int not null default 0,
+  last_code_sent_at timestamptz,
+  email_verified_at timestamptz,
+  submitted_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+alter table public.institution_registrations enable row level security;
+revoke all on public.institution_registrations from anon, authenticated;
+grant all on public.institution_registrations to service_role;
+
+-- একই মোবাইল/email-এ চলমান বা জমা আবেদন একটাই; rejected হলে
+-- আবার আবেদন করা যাবে।
+create unique index if not exists institution_registrations_mobile_live
+  on public.institution_registrations (mobile)
+  where status in ('code_pending', 'pending', 'approved');
+create unique index if not exists institution_registrations_email_live
+  on public.institution_registrations (lower(email))
+  where status in ('code_pending', 'pending', 'approved');
+create index if not exists institution_registrations_status_idx
+  on public.institution_registrations (status, created_at desc);
+
+-- ---------- আবেদন + code চাওয়া ----------
+-- p: form-এর সব field (pin plain আসে, এখানেই hash হয়)।
+-- ফেরত code শুধু service_role API-র জন্য (email পাঠাতে);
+-- browser-এ code কখনো যাবে না।
+create or replace function public.registration_request_code(p jsonb)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  r institution_registrations;
+  v_name text := trim(coalesce(p->>'institution_name', ''));
+  v_type text := trim(coalesce(p->>'institution_type', ''));
+  v_district text := trim(coalesce(p->>'district', ''));
+  v_upazila text := trim(coalesce(p->>'upazila', ''));
+  v_address text := trim(coalesce(p->>'address', ''));
+  v_students int;
+  v_head text := trim(coalesce(p->>'head_name', ''));
+  v_mobile text := normalize_mobile(p->>'mobile');
+  v_email text := lower(trim(coalesce(p->>'email', '')));
+  v_template text := trim(coalesce(p->>'template', ''));
+  v_pin text := normalize_pin(trim(coalesce(p->>'pin', '')));
+  v_code text;
+begin
+  -- মোবাইল +880/880 আকারে এলেও 01 আকারে নেওয়া
+  if v_mobile like '8801%' and length(v_mobile) = 13 then
+    v_mobile := '0' || substr(v_mobile, 4);
+  end if;
+  begin
+    v_students := nullif(regexp_replace(
+      translate(coalesce(p->>'student_count', ''), '০১২৩৪৫৬৭৮৯', '0123456789'),
+      '[^0-9]', '', 'g'), '')::int;
+  exception when others then
+    v_students := null;
+  end;
+
+  if v_name = '' or length(v_name) > 200 then
+    return jsonb_build_object('ok', false, 'code', 'bad_name',
+      'error', 'প্রতিষ্ঠানের নাম দিন।');
+  end if;
+  if v_type not in ('madrasa', 'school') then
+    return jsonb_build_object('ok', false, 'code', 'bad_type',
+      'error', 'প্রতিষ্ঠানের ধরন বেছে নিন।');
+  end if;
+  if v_district = '' or v_upazila = '' or v_address = ''
+     or length(v_district) > 100 or length(v_upazila) > 100
+     or length(v_address) > 300 then
+    return jsonb_build_object('ok', false, 'code', 'bad_address',
+      'error', 'জেলা, উপজেলা ও ঠিকানা দিন।');
+  end if;
+  if v_students is null or v_students < 1 or v_students > 100000 then
+    return jsonb_build_object('ok', false, 'code', 'bad_students',
+      'error', 'মোট ছাত্রসংখ্যা সংখ্যায় দিন।');
+  end if;
+  if v_head = '' or length(v_head) > 120 then
+    return jsonb_build_object('ok', false, 'code', 'bad_head',
+      'error', 'মোহতামিম / প্রধান শিক্ষকের নাম দিন।');
+  end if;
+  if v_mobile !~ '^01[3-9][0-9]{8}$' then
+    return jsonb_build_object('ok', false, 'code', 'bad_mobile',
+      'error', 'সঠিক ১১ সংখ্যার মোবাইল নম্বর দিন (01 দিয়ে শুরু)।');
+  end if;
+  if v_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]{2,}$' or length(v_email) > 160 then
+    return jsonb_build_object('ok', false, 'code', 'bad_email',
+      'error', 'সঠিক Email ঠিকানা দিন।');
+  end if;
+  if v_template not in ('1', '2', '3', '4', '5') then
+    return jsonb_build_object('ok', false, 'code', 'bad_template',
+      'error', 'একটি Template বেছে নিন।');
+  end if;
+  if v_pin !~ '^[0-9]{4,12}$' then
+    return jsonb_build_object('ok', false, 'code', 'bad_pin',
+      'error', 'PIN কমপক্ষে ৪ সংখ্যার হতে হবে।');
+  end if;
+
+  -- এক দিনের বেশি পুরনো অসমাপ্ত আবেদন (code বসানো হয়নি)
+  -- আটকে রাখবে না; মুছে নতুন করে শুরু করা যাবে।
+  delete from institution_registrations
+   where status = 'code_pending'
+     and created_at < now() - interval '1 day'
+     and (mobile = v_mobile or lower(email) = v_email);
+
+  -- আগেই account আছে এমন মোবাইল/email-এ নতুন আবেদন নয়
+  if exists (select 1 from admin_users
+              where is_active
+                and (mobile = v_mobile or username = v_mobile)) then
+    return jsonb_build_object('ok', false, 'code', 'duplicate_mobile',
+      'error', 'এই মোবাইল নম্বরে আগেই account আছে। Login করে দেখুন, অথবা কর্তৃপক্ষের সঙ্গে যোগাযোগ করুন।');
+  end if;
+  if exists (select 1 from admin_users
+              where is_active and lower(coalesce(email, '')) = v_email) then
+    return jsonb_build_object('ok', false, 'code', 'duplicate_email',
+      'error', 'এই Email-এ আগেই account আছে। Login করে দেখুন, অথবা কর্তৃপক্ষের সঙ্গে যোগাযোগ করুন।');
+  end if;
+
+  select * into r from institution_registrations
+   where status in ('code_pending', 'pending', 'approved')
+     and (mobile = v_mobile or lower(email) = v_email)
+   order by created_at desc limit 1 for update;
+
+  if r.id is not null and r.status <> 'code_pending' then
+    return jsonb_build_object('ok', false, 'code', 'duplicate',
+      'error', 'এই মোবাইল বা Email দিয়ে আগেই registration করা হয়েছে। কর্তৃপক্ষের সঙ্গে যোগাযোগ করুন।');
+  end if;
+
+  if r.id is not null then
+    -- অসমাপ্ত আবেদন: একই মোবাইল+email হলে তথ্য হালনাগাদ করে
+    -- আবার code; আলাদা হলে duplicate (অন্যের আবেদন বদলানো নয়)
+    if r.mobile <> v_mobile or lower(r.email) <> v_email then
+      return jsonb_build_object('ok', false, 'code', 'duplicate',
+        'error', 'এই মোবাইল বা Email দিয়ে একটি আবেদন চলমান আছে। আগের আবেদনের তথ্য দিয়ে আবার চেষ্টা করুন, অথবা কর্তৃপক্ষের সঙ্গে যোগাযোগ করুন।');
+    end if;
+    if r.code_send_count >= 3 then
+      return jsonb_build_object('ok', false, 'code', 'send_limit',
+        'error', 'কোড পাঠানোর সীমা শেষ। কর্তৃপক্ষের সঙ্গে যোগাযোগ করুন।');
+    end if;
+    if r.last_code_sent_at is not null
+       and r.last_code_sent_at > now() - interval '1 minute' then
+      return jsonb_build_object('ok', false, 'code', 'cooldown',
+        'error', 'এক মিনিট পর আবার কোড পাঠান।',
+        'registration_id', r.id, 'email', r.email);
+    end if;
+    v_code := lpad((floor(random() * 1000000))::int::text, 6, '0');
+    update institution_registrations set
+      institution_name = v_name, institution_type = v_type,
+      district = v_district, upazila = v_upazila, address = v_address,
+      student_count = v_students, head_name = v_head,
+      template_choice = v_template,
+      pin_hash = crypt(v_pin, gen_salt('bf')),
+      code_hash = crypt(v_code, gen_salt('bf')),
+      code_expires_at = now() + interval '10 minutes',
+      code_attempts = 0, code_send_count = code_send_count + 1,
+      last_code_sent_at = now(), updated_at = now()
+     where id = r.id;
+    return jsonb_build_object('ok', true, 'registration_id', r.id,
+      'email', v_email, 'code', v_code);
+  end if;
+
+  v_code := lpad((floor(random() * 1000000))::int::text, 6, '0');
+  insert into institution_registrations (
+    institution_name, institution_type, district, upazila, address,
+    student_count, head_name, mobile, email, template_choice, pin_hash,
+    status, code_hash, code_expires_at, code_send_count, last_code_sent_at)
+  values (
+    v_name, v_type, v_district, v_upazila, v_address,
+    v_students, v_head, v_mobile, v_email, v_template,
+    crypt(v_pin, gen_salt('bf')),
+    'code_pending', crypt(v_code, gen_salt('bf')),
+    now() + interval '10 minutes', 1, now())
+  returning * into r;
+  return jsonb_build_object('ok', true, 'registration_id', r.id,
+    'email', v_email, 'code', v_code);
+exception when unique_violation then
+  return jsonb_build_object('ok', false, 'code', 'duplicate',
+    'error', 'এই মোবাইল বা Email দিয়ে আগেই registration করা হয়েছে। কর্তৃপক্ষের সঙ্গে যোগাযোগ করুন।');
+end $$;
+revoke execute on function public.registration_request_code(jsonb)
+  from public, anon, authenticated;
+grant execute on function public.registration_request_code(jsonb)
+  to service_role;
+
+-- ---------- আবার code পাঠানো ----------
+create or replace function public.registration_resend_code(
+  p_registration_id uuid)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  r institution_registrations;
+  v_code text;
+begin
+  select * into r from institution_registrations
+   where id = p_registration_id for update;
+  if r.id is null or r.status <> 'code_pending' then
+    return jsonb_build_object('ok', false, 'code', 'not_found',
+      'error', 'আবেদনটি পাওয়া যাচ্ছে না। আবার form পূরণ করুন।');
+  end if;
+  if r.code_send_count >= 3 then
+    return jsonb_build_object('ok', false, 'code', 'send_limit',
+      'error', 'কোড পাঠানোর সীমা শেষ। কর্তৃপক্ষের সঙ্গে যোগাযোগ করুন।');
+  end if;
+  if r.last_code_sent_at is not null
+     and r.last_code_sent_at > now() - interval '1 minute' then
+    return jsonb_build_object('ok', false, 'code', 'cooldown',
+      'error', 'এক মিনিট পর আবার কোড পাঠান।');
+  end if;
+  v_code := lpad((floor(random() * 1000000))::int::text, 6, '0');
+  update institution_registrations set
+    code_hash = crypt(v_code, gen_salt('bf')),
+    code_expires_at = now() + interval '10 minutes',
+    code_attempts = 0, code_send_count = code_send_count + 1,
+    last_code_sent_at = now(), updated_at = now()
+   where id = r.id;
+  return jsonb_build_object('ok', true, 'registration_id', r.id,
+    'email', r.email, 'code', v_code);
+end $$;
+revoke execute on function public.registration_resend_code(uuid)
+  from public, anon, authenticated;
+grant execute on function public.registration_resend_code(uuid)
+  to service_role;
+
+-- ---------- code যাচাই: মিললেই আবেদন pending ----------
+create or replace function public.registration_verify_code(
+  p_registration_id uuid, p_code text)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  r institution_registrations;
+  v_code text := normalize_pin(trim(coalesce(p_code, '')));
+begin
+  select * into r from institution_registrations
+   where id = p_registration_id for update;
+  if r.id is null then
+    return jsonb_build_object('ok', false, 'code', 'not_found',
+      'error', 'আবেদনটি পাওয়া যাচ্ছে না। আবার form পূরণ করুন।');
+  end if;
+  if r.status = 'pending' then
+    return jsonb_build_object('ok', true, 'already_submitted', true,
+      'registration_id', r.id, 'status', r.status);
+  end if;
+  if r.status <> 'code_pending' or r.code_hash is null then
+    return jsonb_build_object('ok', false, 'code', 'not_found',
+      'error', 'আবেদনটি পাওয়া যাচ্ছে না। আবার form পূরণ করুন।');
+  end if;
+  if r.code_expires_at < now() then
+    return jsonb_build_object('ok', false, 'code', 'expired',
+      'error', 'কোডের মেয়াদ শেষ। আবার কোড পাঠান।');
+  end if;
+  if r.code_attempts >= 5 then
+    return jsonb_build_object('ok', false, 'code', 'too_many',
+      'error', 'অনেকবার ভুল কোড দেওয়া হয়েছে। আবার কোড পাঠান।');
+  end if;
+  if v_code !~ '^[0-9]{6}$' or r.code_hash <> crypt(v_code, r.code_hash) then
+    update institution_registrations
+       set code_attempts = code_attempts + 1, updated_at = now()
+     where id = r.id;
+    return jsonb_build_object('ok', false, 'code', 'wrong_code',
+      'error', 'কোড ভুল হয়েছে। Email-এর কোডটি আবার দেখে বসান।',
+      'attempts_left', greatest(0, 5 - (r.code_attempts + 1)));
+  end if;
+  update institution_registrations set
+    status = 'pending', code_hash = null, code_expires_at = null,
+    email_verified_at = now(), submitted_at = now(), updated_at = now()
+   where id = r.id;
+  return jsonb_build_object('ok', true, 'registration_id', r.id,
+    'status', 'pending');
+end $$;
+revoke execute on function public.registration_verify_code(uuid, text)
+  from public, anon, authenticated;
+grant execute on function public.registration_verify_code(uuid, text)
+  to service_role;
+
+notify pgrst, 'reload schema';
+
+-- ---------- যাচাই ----------
+select
+  'step57' as step,
+  to_regclass('public.institution_registrations') is not null as table_ok,
+  (select relrowsecurity from pg_class
+    where oid = 'public.institution_registrations'::regclass) as rls_on,
+  not has_table_privilege('anon',
+    'public.institution_registrations', 'select') as anon_blocked,
+  not has_table_privilege('authenticated',
+    'public.institution_registrations', 'select') as auth_blocked,
+  has_table_privilege('service_role',
+    'public.institution_registrations', 'select') as service_ok,
+  to_regprocedure('public.registration_request_code(jsonb)') is not null
+    as request_fn,
+  to_regprocedure('public.registration_resend_code(uuid)') is not null
+    as resend_fn,
+  to_regprocedure('public.registration_verify_code(uuid,text)') is not null
+    as verify_fn,
+  not has_function_privilege('anon',
+    'public.registration_request_code(jsonb)', 'execute')
+    as request_anon_blocked,
+  not has_function_privilege('anon',
+    'public.registration_verify_code(uuid,text)', 'execute')
+    as verify_anon_blocked,
+  has_function_privilege('service_role',
+    'public.registration_request_code(jsonb)', 'execute')
+    as request_service_ok,
+  exists (select 1 from pg_indexes
+           where schemaname = 'public'
+             and indexname = 'institution_registrations_mobile_live')
+    as mobile_unique_idx,
+  exists (select 1 from pg_indexes
+           where schemaname = 'public'
+             and indexname = 'institution_registrations_email_live')
+    as email_unique_idx;
+
+-- ============================================================
+-- step58 (ধাপ ৩) — নিচে step58.sql হুবহু
+-- ============================================================
+-- step58: registration ধাপ ৩ — super-admin approve/reject,
+-- payment_pending প্রতিষ্ঠান, নাম/মোবাইলে login, write আটক
+-- (local তৈরি; live চালানো হয়নি)
+-- নিয়ম: আবেদন approve হলে প্রতিষ্ঠান তৈরি হবে কিন্তু
+-- activation_status='payment_pending' থাকবে — trial নয়,
+-- subscription_until null। মোহতামিম login করতে পারবেন
+-- (ধূসর panel + শুধু payment), অন্য ভূমিকা আটকাবে, আর
+-- operational table-এ লেখা trigger দিয়ে বন্ধ থাকবে।
+-- পেমেন্ট মিললে (ধাপ ৪) activation_status='live' হবে।
+-- Idempotent: বারবার চালালেও একই ফল, ডাটা মুছবে না।
+
+-- ---------- নতুন column ----------
+alter table public.madrasas
+  add column if not exists activation_status text
+    not null default 'live';
+alter table public.madrasas
+  add column if not exists student_count int;
+alter table public.madrasas
+  add column if not exists registration_id uuid
+    references public.institution_registrations(id)
+    on delete set null;
+
+do $$
+begin
+  alter table public.madrasas
+    drop constraint if exists madrasas_activation_status_check;
+  alter table public.madrasas
+    add constraint madrasas_activation_status_check
+    check (activation_status in ('live', 'payment_pending'));
+  alter table public.madrasas
+    drop constraint if exists madrasas_student_count_check;
+  alter table public.madrasas
+    add constraint madrasas_student_count_check
+    check (student_count is null
+           or student_count between 1 and 100000);
+end $$;
+
+create unique index if not exists madrasas_registration_id_key
+  on public.madrasas (registration_id)
+  where registration_id is not null;
+
+alter table public.institution_registrations
+  add column if not exists madrasa_id uuid
+    references public.madrasas(id) on delete set null;
+alter table public.institution_registrations
+  add column if not exists decided_by uuid
+    references public.admin_users(id) on delete set null;
+alter table public.institution_registrations
+  add column if not exists decided_at timestamptz;
+alter table public.institution_registrations
+  add column if not exists reject_reason text;
+
+create index if not exists institution_registrations_madrasa_idx
+  on public.institution_registrations (madrasa_id)
+  where madrasa_id is not null;
+
+-- ---------- ছাত্রসংখ্যা অনুযায়ী প্রস্তাবিত প্যাকেজ ----------
+create or replace function public.suggested_package(p_count int)
+returns text language sql immutable as $$
+  select case
+    when p_count is null then null
+    when p_count <= 200 then 'small'
+    when p_count <= 700 then 'medium'
+    else 'large' end
+$$;
+revoke execute on function public.suggested_package(int)
+  from public, anon, authenticated;
+
+-- আবেদনের নিরাপদ আকার: PIN/code hash কখনো নয়
+create or replace function public.registration_json(
+  r public.institution_registrations)
+returns jsonb language sql stable security definer
+set search_path = public, extensions as $$
+  select jsonb_build_object(
+    'id', r.id,
+    'institution_name', r.institution_name,
+    'institution_type', r.institution_type,
+    'district', r.district,
+    'upazila', r.upazila,
+    'address', r.address,
+    'student_count', r.student_count,
+    'suggested_package', suggested_package(r.student_count),
+    'head_name', r.head_name,
+    'mobile', r.mobile,
+    'email', r.email,
+    'template_choice', r.template_choice,
+    'template', r.institution_type || '-' || r.template_choice,
+    'status', r.status,
+    'email_verified_at', r.email_verified_at,
+    'submitted_at', r.submitted_at,
+    'madrasa_id', r.madrasa_id,
+    'institution_id', r.madrasa_id,
+    'slug', (select m.slug from madrasas m
+              where m.id = r.madrasa_id),
+    'activation_status', (select m.activation_status
+                            from madrasas m
+                           where m.id = r.madrasa_id),
+    'decided_by', r.decided_by,
+    'decided_at', r.decided_at,
+    'reject_reason', r.reject_reason,
+    'created_at', r.created_at,
+    'updated_at', r.updated_at)
+$$;
+revoke execute on function
+  public.registration_json(public.institution_registrations)
+  from public, anon, authenticated;
+
+-- ---------- super-admin: আবেদনের তালিকা ----------
+-- p_status null হলে সব অবস্থা; নইলে ওই অবস্থারগুলোই।
+create or replace function public.super_registration_list(
+  p_token uuid, p_status text default null)
+returns jsonb language plpgsql stable security definer
+set search_path = public, extensions as $$
+declare a admin_users;
+begin
+  a := require_admin(p_token, array['super_admin']);
+  if p_status is not null
+     and p_status not in ('code_pending', 'pending',
+                          'approved', 'rejected') then
+    raise exception 'আবেদনের অবস্থা ঠিক বেছে নিন।';
+  end if;
+  return coalesce((
+    select jsonb_agg(registration_json(r)
+                     order by r.created_at desc)
+      from institution_registrations r
+     where p_status is null or r.status = p_status),
+    '[]'::jsonb);
+end $$;
+revoke execute on function
+  public.super_registration_list(uuid, text) from public;
+grant execute on function
+  public.super_registration_list(uuid, text)
+  to anon, authenticated;
+
+-- ---------- super-admin: এক আবেদনের বিস্তারিত ----------
+create or replace function public.super_registration_detail(
+  p_token uuid, p_id uuid)
+returns jsonb language plpgsql stable security definer
+set search_path = public, extensions as $$
+declare a admin_users; r institution_registrations;
+begin
+  a := require_admin(p_token, array['super_admin']);
+  select * into r from institution_registrations where id = p_id;
+  if r.id is null then
+    raise exception 'আবেদনটি পাওয়া যায়নি।';
+  end if;
+  return registration_json(r);
+end $$;
+revoke execute on function
+  public.super_registration_detail(uuid, uuid) from public;
+grant execute on function
+  public.super_registration_detail(uuid, uuid)
+  to anon, authenticated;
+
+-- ---------- super-admin: আবেদন approve ----------
+-- শুধু pending। প্রতিষ্ঠান payment_pending অবস্থায় তৈরি,
+-- মোহতামিমের username = তাঁর নাম (lower trim), PIN আবেদনের
+-- hash-ই, email verified বলে 2FA চালু। একই মোবাইল/email-এ
+-- আগের account থাকলে বাংলা error, পুরো কাজ rollback।
+create or replace function public.super_registration_approve(
+  p_token uuid, p_id uuid)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  a admin_users;
+  r institution_registrations;
+  v_slug text;
+  v_id uuid;
+  v_tpl text;
+  k text;
+  v_tries int := 0;
+begin
+  a := require_admin(p_token, array['super_admin']);
+  select * into r from institution_registrations
+   where id = p_id for update;
+  if r.id is null then
+    raise exception 'আবেদনটি পাওয়া যায়নি।';
+  end if;
+  if r.status <> 'pending' then
+    raise exception 'এই আবেদনের সিদ্ধান্ত আগেই হয়ে গেছে।';
+  end if;
+  if exists (select 1 from admin_users
+              where mobile = r.mobile
+                 or username = r.mobile) then
+    raise exception 'এই মোবাইল নম্বরে আগেই account আছে। আবেদনটি approve করা যাবে না।';
+  end if;
+  if exists (select 1 from admin_users
+              where lower(coalesce(email, '')) = lower(r.email)) then
+    raise exception 'এই Email-এ আগেই account আছে। আবেদনটি approve করা যাবে না।';
+  end if;
+
+  v_tpl := r.institution_type || '-' || r.template_choice;
+  if not valid_site_template(r.institution_type, v_tpl) then
+    raise exception 'আবেদনের Template ঠিক নেই।';
+  end if;
+
+  -- slug auto: pa-xxxxxx, unique, reserved নামের ধাঁচ নয়
+  loop
+    v_tries := v_tries + 1;
+    if v_tries > 50 then
+      raise exception 'প্রতিষ্ঠানের ঠিকানা তৈরি করা যাচ্ছে না। আবার চেষ্টা করুন।';
+    end if;
+    v_slug := 'pa-' || substr(md5(gen_random_uuid()::text), 1, 6);
+    continue when exists (select 1 from madrasas
+                           where slug = v_slug);
+    begin
+      insert into madrasas (
+        slug, name, institution_type, is_active,
+        subscription_until, subscription_status, is_trial,
+        activation_status, student_count, registration_id)
+      values (
+        v_slug, r.institution_name, r.institution_type, true,
+        null, 'active', false,
+        'payment_pending', r.student_count, r.id)
+      returning id into v_id;
+      exit;
+    exception when unique_violation then
+      -- slug মিলে গেলে নতুন slug; অন্য unique সমস্যা হলে থামো
+      if exists (select 1 from madrasas where slug = v_slug) then
+        continue;
+      end if;
+      raise;
+    end;
+  end loop;
+
+  insert into institution_settings (
+    madrasa_id, name, site_template, address, phone, email,
+    principal_name)
+  values (
+    v_id, r.institution_name, v_tpl,
+    r.address || ', ' || r.upazila || ', ' || r.district,
+    r.mobile, lower(r.email), r.head_name);
+  insert into sms_settings (madrasa_id) values (v_id)
+  on conflict (madrasa_id) do nothing;
+
+  foreach k in array all_module_keys() loop
+    insert into madrasa_modules values (
+      v_id, k,
+      k in ('attendance', 'fees', 'notices', 'teachers',
+            'diary', 'complaints'));
+  end loop;
+
+  insert into admin_users (
+    madrasa_id, username, display_name, role, pin_hash,
+    mobile, email, two_factor_enabled, is_active)
+  values (
+    v_id, lower(trim(r.head_name)), trim(r.head_name),
+    'muhtamim', r.pin_hash,
+    r.mobile, lower(r.email), true, true);
+
+  update institution_registrations set
+    status = 'approved', madrasa_id = v_id,
+    decided_by = a.id, decided_at = now(),
+    reject_reason = null, updated_at = now()
+   where id = r.id;
+
+  perform super_audit(a, 'registration_approve',
+    jsonb_build_object(
+      'registration_id', r.id, 'madrasa_id', v_id,
+      'slug', v_slug, 'name', r.institution_name,
+      'institution_type', r.institution_type,
+      'student_count', r.student_count,
+      'suggested_package', suggested_package(r.student_count)));
+
+  return jsonb_build_object(
+    'ok', true, 'status', 'approved',
+    'registration_id', r.id,
+    'institution_id', v_id, 'madrasa_id', v_id,
+    'slug', v_slug,
+    'activation_status', 'payment_pending',
+    'payment_pending', true,
+    'student_count', r.student_count,
+    'suggested_package', suggested_package(r.student_count));
+exception when unique_violation then
+  raise exception 'এই মোবাইল নম্বর বা Email-এ আগেই account আছে। আবেদনটি approve করা যাবে না।';
+end $$;
+revoke execute on function
+  public.super_registration_approve(uuid, uuid) from public;
+grant execute on function
+  public.super_registration_approve(uuid, uuid)
+  to anon, authenticated;
+
+-- ---------- super-admin: আবেদন reject ----------
+-- কারণ বাধ্যতামূলক। rejected হলে step57-এর unique index
+-- (শুধু code_pending/pending/approved) আটকায় না, তাই একই
+-- মোবাইল/email-এ আবার আবেদন করা যাবে।
+create or replace function public.super_registration_reject(
+  p_token uuid, p_id uuid, p_reason text)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  a admin_users;
+  r institution_registrations;
+  v_reason text := trim(coalesce(p_reason, ''));
+begin
+  a := require_admin(p_token, array['super_admin']);
+  if v_reason = '' then
+    raise exception 'বাতিলের কারণ লিখুন।';
+  end if;
+  if length(v_reason) > 1000 then
+    raise exception 'বাতিলের কারণ ছোট করে লিখুন।';
+  end if;
+  select * into r from institution_registrations
+   where id = p_id for update;
+  if r.id is null then
+    raise exception 'আবেদনটি পাওয়া যায়নি।';
+  end if;
+  if r.status <> 'pending' then
+    raise exception 'এই আবেদনের সিদ্ধান্ত আগেই হয়ে গেছে।';
+  end if;
+  update institution_registrations set
+    status = 'rejected', decided_by = a.id,
+    decided_at = now(), reject_reason = v_reason,
+    updated_at = now()
+   where id = r.id;
+  perform super_audit(a, 'registration_reject',
+    jsonb_build_object(
+      'registration_id', r.id, 'name', r.institution_name,
+      'reason', v_reason));
+  return jsonb_build_object(
+    'ok', true, 'status', 'rejected',
+    'registration_id', r.id, 'reject_reason', v_reason);
+end $$;
+revoke execute on function
+  public.super_registration_reject(uuid, uuid, text) from public;
+grant execute on function
+  public.super_registration_reject(uuid, uuid, text)
+  to anon, authenticated;
+
+-- ---------- payment_pending: operational লেখা আটক ----------
+-- sessions / payment orders / settings / modules / madrasas /
+-- admin_users এই তালিকায় নেই (login ও payment চলবে)।
+-- ধাপ ৪ / super কাজে ছাড়: একই transaction-এ
+--   select set_config('pathangon.allow_pending_write','1',true);
+create or replace function public.block_pending_write()
+returns trigger language plpgsql security definer
+set search_path = public, extensions as $$
+declare v_madrasa uuid;
+begin
+  if coalesce(current_setting(
+       'pathangon.allow_pending_write', true), '') = '1' then
+    return case when tg_op = 'DELETE' then old else new end;
+  end if;
+  v_madrasa := nullif(case when tg_op = 'DELETE'
+                           then to_jsonb(old)->>'madrasa_id'
+                           else to_jsonb(new)->>'madrasa_id'
+                      end, '')::uuid;
+  -- update-এ প্রতিষ্ঠান বদলে pending-তে ঢোকানোও আটকাবে
+  if tg_op = 'UPDATE'
+     and nullif(to_jsonb(old)->>'madrasa_id', '')::uuid
+         is distinct from v_madrasa
+     and exists (select 1 from madrasas
+                  where id = nullif(
+                          to_jsonb(old)->>'madrasa_id', '')::uuid
+                    and activation_status = 'payment_pending') then
+    raise exception 'পেমেন্ট সম্পন্ন না হলে এই কাজ করা যাবে না। আগে প্যাকেজের পেমেন্ট সম্পন্ন করুন।';
+  end if;
+  if v_madrasa is not null
+     and exists (select 1 from madrasas
+                  where id = v_madrasa
+                    and activation_status = 'payment_pending') then
+    raise exception 'পেমেন্ট সম্পন্ন না হলে এই কাজ করা যাবে না। আগে প্যাকেজের পেমেন্ট সম্পন্ন করুন।';
+  end if;
+  return case when tg_op = 'DELETE' then old else new end;
+end $$;
+revoke execute on function public.block_pending_write()
+  from public, anon, authenticated;
+
+-- সবগুলো table-এই madrasa_id আছে (setup.sql যাচাই করা);
+-- তবু column/table না থাকলে বাদ যাবে, deploy আটকাবে না।
+do $$
+declare t text;
+begin
+  foreach t in array array[
+    'students', 'classes', 'attendance',
+    'admission_applications', 'notices', 'teachers',
+    'teacher_classes', 'class_fees', 'fee_payments',
+    'event_fees', 'event_fee_claims', 'bkash_submissions',
+    'donors', 'donations', 'ledger_entries', 'exams',
+    'routine_entries', 'leave_applications', 'diary_entries',
+    'diary_comments', 'complaints', 'files', 'gallery_photos',
+    'library_books', 'book_loans', 'salary_payments',
+    'categories', 'assistant_notes']
+  loop
+    if to_regclass('public.' || t) is not null
+       and exists (select 1 from information_schema.columns
+                    where table_schema = 'public'
+                      and table_name = t
+                      and column_name = 'madrasa_id') then
+      execute format(
+        'drop trigger if exists trg_block_pending_write on public.%I', t);
+      execute format(
+        'create trigger trg_block_pending_write '
+        || 'before insert or update or delete on public.%I '
+        || 'for each row execute function public.block_pending_write()', t);
+    end if;
+  end loop;
+end $$;
+
+-- ---------- সাবস্ক্রিপশন অবস্থা: activation যোগ ----------
+-- সর্বশেষ admin_subscription_status (step22) হুবহু, শুধু
+-- activation_status / student_count / suggested_package /
+-- payment_pending যোগ; payment_pending হলে status ও
+-- message_bn-ও তাই বলবে।
+create or replace function admin_subscription_status(p_token uuid)
+returns jsonb language plpgsql stable security definer
+set search_path = public, extensions as $$
+declare
+  a admin_users;
+  m madrasas;
+  o pathangon_payment_orders;
+  v_today date := (now() at time zone 'Asia/Dhaka')::date;
+  v_status text;
+begin
+  a := require_admin(p_token, array['muhtamim']);
+  if a.madrasa_id is null then
+    raise exception 'এই কাজের অনুমতি আপনার নেই।';
+  end if;
+  select * into m from madrasas where id = a.madrasa_id;
+  if m.id is null then
+    raise exception 'প্রতিষ্ঠান পাওয়া যায়নি।';
+  end if;
+  v_status := case
+    when coalesce(m.activation_status, 'live') = 'payment_pending'
+    then 'payment_pending'
+    when m.subscription_status = 'expired'
+         or (m.subscription_until is not null
+             and m.subscription_until < v_today)
+    then 'expired' else 'active' end;
+  select * into o from pathangon_payment_orders
+   where institution_id = m.id and status in ('matched', 'approved')
+   order by updated_at desc, created_at desc limit 1;
+  return jsonb_build_object(
+    'institution_name', m.name,
+    'institution_type', m.institution_type,
+    'public_code', m.public_code,
+    'slug', m.slug,
+    'activation_status', coalesce(m.activation_status, 'live'),
+    'payment_pending',
+      coalesce(m.activation_status, 'live') = 'payment_pending',
+    'student_count', m.student_count,
+    'suggested_package', suggested_package(m.student_count),
+    'subscription_expires_at', m.subscription_until,
+    'days_left', case when m.subscription_until is null then null
+                      else m.subscription_until - v_today end,
+    'status', v_status,
+    'is_trial', coalesce(m.is_trial, false),
+    'has_package', o.id is not null,
+    'package', o.package,
+    'billing', o.billing,
+    'product', o.product,
+    'amount', o.amount,
+    'last_payment_at', case when o.id is null then null else o.updated_at end,
+    'message_bn', case
+      when coalesce(m.activation_status, 'live') = 'payment_pending'
+        then 'পেমেন্ট সম্পন্ন হয়নি। প্যাকেজের পেমেন্ট সম্পন্ন করলেই সব চালু হবে।'
+      when coalesce(m.is_trial, false) and o.id is null
+        then 'ফ্রি ট্রায়াল চলছে। এখনো কোনো প্যাকেজ নেওয়া হয়নি।'
+      when o.id is null
+        then 'এখনো কোনো প্যাকেজ নেওয়া হয়নি।'
+      when v_status = 'expired'
+        then 'সাবস্ক্রিপশনের মেয়াদ শেষ। নবায়ন করুন।'
+      else 'সাবস্ক্রিপশন চালু আছে।' end);
+end $$;
+revoke execute on function admin_subscription_status(uuid) from public;
+grant execute on function admin_subscription_status(uuid)
+  to anon, authenticated;
+
+-- ---------- login: activation field + payment_pending আটক ----------
+-- সর্বশেষ app_login (step55) হুবহু, শুধু: match/choice/final
+-- response ও subscription-এ activation_status, student_count,
+-- suggested_package, payment_pending; payment_pending
+-- প্রতিষ্ঠানে মোহতামিম ছাড়া অন্য ভূমিকা code='payment_pending'
+-- দিয়ে আটকাবে। মোহতামিমের username তাঁর নাম হওয়ায় নাম বা
+-- মোবাইল দুটো দিয়েই login হবে; একই নাম একাধিক হলে আগের
+-- মতোই choice list। 2FA gate আগের মতোই।
+create or replace function app_login(
+  p_identifier text, p_pin text, p_choice text default null)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  v_id text := lower(trim(coalesce(p_identifier, '')));
+  v_mobile text := payment_normalize_number(p_identifier);
+  v_keys text[] := array['id:' || coalesce(v_mobile, v_id)];
+  v_acct_keys text[];
+  v_retry int;
+  v_matches jsonb := '[]'::jsonb;
+  v_choice jsonb;
+  r record; g record; v_m madrasas;
+  v_token uuid; v_expires timestamptz; v_2fa jsonb;
+begin
+  if v_id = '' or coalesce(p_pin, '') = '' then
+    return jsonb_build_object('ok', false, 'code', 'invalid_credentials',
+      'error', 'নাম/মোবাইল বা পিন ভুল হয়েছে।');
+  end if;
+  -- step47: অ্যাকাউন্ট-ভিত্তিক key। মোবাইল দিয়ে এলে প্রার্থী
+  -- নির্দিষ্ট (অ্যাডমিন মোবাইল unique, অভিভাবক একই নম্বর);
+  -- username একাধিক প্রতিষ্ঠানে থাকলে শুধু পরিচয় key, যাতে
+  -- এক প্রতিষ্ঠানের আক্রমণে অন্যের অ্যাকাউন্ট আটকে না যায়।
+  select coalesce(array_agg(k), '{}'::text[]) into v_acct_keys
+    from (
+      select 'acct:admin:' || a.id::text as k
+        from admin_users a
+       where a.is_active
+         and (a.username = v_id
+              or (v_mobile is not null and a.mobile = v_mobile))
+      union all
+      select 'acct:guardian:' || m.id::text || ':' || v_mobile
+        from madrasas m
+       where v_mobile is not null
+         and exists (select 1 from students st
+                      where st.madrasa_id = m.id and st.is_active
+                        and right(normalize_mobile(st.guardian_mobile), 11)
+                            = v_mobile
+                        and st.guardian_pin_hash is not null)
+    ) s;
+  if v_mobile is not null or coalesce(array_length(v_acct_keys, 1), 0) <= 1 then
+    v_keys := v_keys || v_acct_keys;
+  end if;
+  v_retry := login_lock_retry_after_keys(v_keys);
+  if v_retry > 0 then return login_locked_json(v_retry); end if;
+
+  -- অ্যাডমিন প্রার্থী: username (প্রতিষ্ঠানভেদে একই হতে পারে)
+  -- অথবা মোবাইল (সারা সিস্টেমে unique)। সুপার অ্যাডমিনসহ।
+  for r in
+    select a.id, a.madrasa_id, a.display_name, a.role, a.pin_hash,
+           m.slug as m_slug, m.name as m_name,
+           m.institution_type as m_type, m.public_code as m_code,
+           m.activation_status as m_activation,
+           m.student_count as m_students
+      from admin_users a
+      left join madrasas m on m.id = a.madrasa_id
+     where a.is_active
+       and (a.username = v_id
+            or (v_mobile is not null and a.mobile = v_mobile))
+  loop
+    if r.pin_hash = crypt(normalize_pin(p_pin), r.pin_hash) then
+      v_matches := v_matches || jsonb_build_object(
+        'kind', 'admin',
+        'admin_user_id', r.id,
+        'role', case when r.role = 'super_admin' then 'super' else r.role end,
+        'display_name', r.display_name,
+        'madrasa_id', r.madrasa_id,
+        'choice_id', 'admin:' || coalesce(r.madrasa_id::text, 'super'),
+        'institution_name', r.m_name,
+        'slug', r.m_slug,
+        'institution_type', r.m_type,
+        'public_code', r.m_code,
+        'activation_status', coalesce(r.m_activation, 'live'),
+        'student_count', r.m_students,
+        'suggested_package', suggested_package(r.m_students),
+        'payment_pending',
+          coalesce(r.m_activation, 'live') = 'payment_pending',
+        'must_change_pin', false);
+    end if;
+  end loop;
+
+  -- অভিভাবক প্রার্থী: শুধু মোবাইল দিয়ে; একই মোবাইল একাধিক
+  -- প্রতিষ্ঠানে থাকতে পারে, প্রতিটায় আলাদা PIN।
+  if v_mobile is not null then
+    for g in
+      select m.id as madrasa_id, m.slug, m.name, m.institution_type,
+             m.public_code, m.activation_status, m.student_count,
+             (select coalesce(st.guardian_name, '')
+                from students st
+               where st.madrasa_id = m.id and st.is_active
+                 and right(normalize_mobile(st.guardian_mobile), 11) = v_mobile
+                 and st.guardian_pin_hash is not null
+                 and st.guardian_pin_hash
+                     = crypt(normalize_pin(p_pin), st.guardian_pin_hash)
+               order by st.created_at limit 1) as guardian_name,
+             (select coalesce(bool_or(st.guardian_must_change_pin),
+                              false)
+                from students st
+               where st.madrasa_id = m.id and st.is_active
+                 and right(normalize_mobile(st.guardian_mobile), 11)
+                     = v_mobile
+                 and st.guardian_pin_hash is not null
+                 and st.guardian_pin_hash
+                     = crypt(normalize_pin(p_pin),
+                             st.guardian_pin_hash))
+               as must_change_pin
+        from madrasas m
+       where exists (select 1 from students st
+                      where st.madrasa_id = m.id and st.is_active
+                        and right(normalize_mobile(st.guardian_mobile), 11) = v_mobile
+                        and st.guardian_pin_hash is not null)
+    loop
+      if g.guardian_name is not null then
+        v_matches := v_matches || jsonb_build_object(
+          'kind', 'guardian',
+          'admin_user_id', null,
+          'role', 'guardian',
+          'display_name', g.guardian_name,
+          'madrasa_id', g.madrasa_id,
+          'choice_id', 'guardian:' || g.madrasa_id::text,
+          'institution_name', g.name,
+          'slug', g.slug,
+          'institution_type', g.institution_type,
+          'public_code', g.public_code,
+          'activation_status', coalesce(g.activation_status, 'live'),
+          'student_count', g.student_count,
+          'suggested_package', suggested_package(g.student_count),
+          'payment_pending',
+            coalesce(g.activation_status, 'live') = 'payment_pending',
+          'must_change_pin',
+            coalesce(g.must_change_pin, false));
+      end if;
+    end loop;
+  end if;
+
+  -- একটাও PIN মেলেনি: সাধারণ বার্তা, ভুল চেষ্টা গোনা হবে
+  if jsonb_array_length(v_matches) = 0 then
+    perform login_record_failure_keys(v_keys);
+    return jsonb_build_object('ok', false, 'code', 'invalid_credentials',
+      'error', 'নাম/মোবাইল বা পিন ভুল হয়েছে।');
+  end if;
+
+  -- কোনটা নেওয়া হবে: choice দেওয়া থাকলে সেটা, একটাই মিললে সেটা
+  if nullif(trim(coalesce(p_choice, '')), '') is not null then
+    select e into v_choice
+      from jsonb_array_elements(v_matches) e
+     where e->>'choice_id' = trim(p_choice)
+     limit 1;
+  elsif jsonb_array_length(v_matches) = 1 then
+    v_choice := v_matches -> 0;
+  end if;
+
+  if v_choice is null then
+    return jsonb_build_object(
+      'ok', false, 'code', 'choose_institution',
+      'error', 'একাধিক প্রতিষ্ঠানে আপনার অ্যাকাউন্ট আছে। প্রতিষ্ঠান বেছে নিন।',
+      'choices', coalesce((
+        select jsonb_agg(jsonb_build_object(
+                 'choice_id', e->>'choice_id',
+                 'institution_name', e->'institution_name',
+                 'institution_type', e->'institution_type',
+                 'slug', e->'slug',
+                 'role', e->'role',
+                 'display_name', e->'display_name',
+                 'activation_status', e->'activation_status',
+                 'student_count', e->'student_count',
+                 'suggested_package', e->'suggested_package',
+                 'payment_pending', e->'payment_pending')
+               order by e->>'institution_name', e->>'role')
+          from jsonb_array_elements(v_matches) e), '[]'::jsonb));
+  end if;
+
+  -- প্রতিষ্ঠান বন্ধ / ট্রায়াল শেষ (PIN মেলার পরেই জানানো হয়)
+  if (v_choice->>'madrasa_id') is not null then
+    select * into v_m from madrasas
+     where id = (v_choice->>'madrasa_id')::uuid;
+    if not v_m.is_active then
+      return jsonb_build_object('ok', false, 'code', 'institution_inactive',
+        'error', 'এই প্রতিষ্ঠানের সাইট এখন বন্ধ আছে।');
+    end if;
+    if institution_trial_expired(v_m) then
+      return jsonb_build_object(
+        'ok', false, 'code', 'trial_expired',
+        'error', 'আপনার ফ্রি ট্রায়ালের মেয়াদ পূর্ণ হয়েছে। আপনি এখনো কোনো প্যাকেজ কেনেননি। প্যাকেজ কিনে আবার চালু করুন।',
+        'payment_url', 'https://pathangon.com/payment',
+        'show_payment_button', (v_choice->>'role' = 'muhtamim'));
+    end if;
+    -- step58: payment_pending হলে শুধু মোহতামিম ঢুকবেন
+    -- (ধূসর panel + payment); অন্য ভূমিকা এখানেই আটকাবে।
+    if coalesce(v_m.activation_status, 'live') = 'payment_pending'
+       and v_choice->>'role' <> 'muhtamim' then
+      return jsonb_build_object(
+        'ok', false, 'code', 'payment_pending',
+        'error', 'প্রতিষ্ঠানের পেমেন্ট সম্পন্ন হয়নি। পেমেন্ট সম্পন্ন হলে আবার login করুন।',
+        'activation_status', 'payment_pending',
+        'payment_pending', true,
+        'student_count', v_m.student_count,
+        'suggested_package', suggested_package(v_m.student_count),
+        'show_payment_button', false);
+    end if;
+  end if;
+
+  perform login_clear_failures_keys(v_keys || array[
+    case when v_choice->>'kind' = 'admin'
+         then 'acct:admin:' || (v_choice->>'admin_user_id')
+         else 'acct:guardian:' || (v_choice->>'madrasa_id')
+              || ':' || coalesce(v_mobile, '') end]);
+
+  -- step44: যেকোনো অ্যাডমিনের ইমেইল কোড (2FA) চালু থাকলে
+  -- সেশন এখনই নয়; আগে ইমেইল + কোড মেলাতে হবে।
+  -- অভিভাবক (kind='guardian') এই গেটের বাইরে।
+  if v_choice->>'kind' = 'admin' then
+    v_2fa := super_2fa_begin((v_choice->>'admin_user_id')::uuid);
+    if v_2fa is not null then return v_2fa; end if;
+  end if;
+
+  if v_choice->>'kind' = 'admin' then
+    insert into sessions (kind, admin_user_id, madrasa_id)
+    values ('admin', (v_choice->>'admin_user_id')::uuid,
+            nullif(v_choice->>'madrasa_id', '')::uuid)
+    returning token, expires_at into v_token, v_expires;
+  else
+    insert into sessions (kind, madrasa_id, guardian_mobile)
+    values ('guardian', (v_choice->>'madrasa_id')::uuid, v_mobile)
+    returning token, expires_at into v_token, v_expires;
+  end if;
+
+  return jsonb_build_object(
+    'ok', true,
+    'token', v_token,
+    'token_expires_at', v_expires,
+    'must_change_pin',
+      coalesce((v_choice->>'must_change_pin')::boolean, false),
+    'role', v_choice->>'role',
+    'display_name', v_choice->>'display_name',
+    'user', jsonb_build_object(
+      'id', v_choice->'admin_user_id',
+      'display_name', v_choice->'display_name',
+      'role', v_choice->'role'),
+    'madrasa_id', v_choice->'madrasa_id',
+    'slug', v_choice->'slug',
+    'institution_type', v_choice->'institution_type',
+    'activation_status', case when v_m.id is null then null
+      else coalesce(v_m.activation_status, 'live') end,
+    'payment_pending', v_m.id is not null
+      and coalesce(v_m.activation_status, 'live')
+          = 'payment_pending',
+    'student_count', case when v_m.id is null then null
+      else v_m.student_count end,
+    'suggested_package', case when v_m.id is null then null
+      else suggested_package(v_m.student_count) end,
+    'institution', case when v_m.id is null then null
+      else jsonb_build_object(
+        'id', v_m.id, 'name', v_m.name, 'slug', v_m.slug,
+        'type', v_m.institution_type,
+        'institution_type', v_m.institution_type,
+        'public_code', v_m.public_code,
+        'activation_status',
+          coalesce(v_m.activation_status, 'live'),
+        'payment_pending',
+          coalesce(v_m.activation_status, 'live')
+            = 'payment_pending',
+        'student_count', v_m.student_count,
+        'suggested_package',
+          suggested_package(v_m.student_count)) end,
+    'modules', case when v_m.id is null then null
+      else institution_modules_json(v_m.id) end,
+    'duties', case when v_choice->>'kind' = 'admin'
+      then user_duties_json((v_choice->>'admin_user_id')::uuid)
+      else '[]'::jsonb end,
+    -- মেয়াদের তথ্য শুধু প্রতিষ্ঠান অ্যাডমিনের জন্য
+    'subscription', case
+      when v_choice->>'role' = 'muhtamim' and v_m.id is not null
+      then jsonb_build_object(
+        'activation_status',
+          coalesce(v_m.activation_status, 'live'),
+        'payment_pending',
+          coalesce(v_m.activation_status, 'live')
+            = 'payment_pending',
+        'student_count', v_m.student_count,
+        'suggested_package',
+          suggested_package(v_m.student_count),
+        'is_trial', coalesce(v_m.is_trial, false),
+        'subscription_until', v_m.subscription_until,
+        'days_left', case when v_m.subscription_until is null then null
+          else v_m.subscription_until
+               - (now() at time zone 'Asia/Dhaka')::date end,
+        'status', case
+          when coalesce(v_m.activation_status, 'live')
+               = 'payment_pending' then 'payment_pending'
+          when v_m.subscription_status = 'expired'
+               or (v_m.subscription_until is not null
+                   and v_m.subscription_until
+                       < (now() at time zone 'Asia/Dhaka')::date)
+          then 'expired' else 'active' end)
+      else null end);
+end $$;
+revoke execute on function public.app_login(text, text, text) from public;
+grant execute on function public.app_login(text, text, text)
+  to anon, authenticated;
+
+-- ---------- 2FA verify: একই activation field ----------
+-- সর্বশেষ super_2fa_verify (step46) হুবহু, শুধু app_login-এর
+-- মতো activation field যোগ ও payment_pending আটক
+-- (মোহতামিম ছাড়া)। approve-এর মোহতামিম 2FA চালু থাকায়
+-- তাঁর login এই পথেই শেষ হবে।
+create or replace function super_2fa_verify(
+  p_challenge_id uuid, p_code text)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  c super_2fa_challenges;
+  a admin_users;
+  m madrasas;
+  v_role text;
+  v_code text := normalize_pin(trim(coalesce(p_code, '')));
+  v_token uuid; v_expires timestamptz;
+begin
+  select * into c from super_2fa_challenges
+   where id = p_challenge_id for update;
+  if c.id is null or c.used_at is not null or c.code_hash is null then
+    return jsonb_build_object('ok', false, 'code', 'expired',
+      'error', 'আগে ইমেইলে কোড পাঠান।');
+  end if;
+  if c.code_expires_at < now() then
+    return jsonb_build_object('ok', false, 'code', 'expired',
+      'error', 'কোডের মেয়াদ শেষ। আবার কোড পাঠান।');
+  end if;
+  if c.attempts >= 5 then
+    update super_2fa_challenges set used_at = now() where id = c.id;
+    return jsonb_build_object('ok', false, 'code', 'too_many',
+      'error', 'অনেকবার ভুল কোড দেওয়া হয়েছে। আবার লগইন করুন।');
+  end if;
+  if c.code_hash <> crypt(v_code, c.code_hash) then
+    -- step46: ৫ম ভুলেই challenge বাতিল (পরের ডাক পর্যন্ত নয়)
+    update super_2fa_challenges
+       set attempts = attempts + 1,
+           used_at = case when attempts + 1 >= 5 then now() else used_at end,
+           code_hash = case when attempts + 1 >= 5 then null else code_hash end
+     where id = c.id;
+    return jsonb_build_object('ok', false, 'code', 'wrong_code',
+      'error', 'কোড ভুল হয়েছে।');
+  end if;
+  select * into a from admin_users
+   where id = c.admin_user_id and is_active;
+  if a.id is null then
+    return jsonb_build_object('ok', false, 'code', 'expired',
+      'error', 'সময় শেষ। আবার লগইন করুন।');
+  end if;
+  -- প্রতিষ্ঠান বন্ধ/ট্রায়াল শেষ হলে কোড মিললেও সেশন নয়
+  -- (কোড খরচ হয় না, app_login-এর একই নিয়ম)
+  if c.purpose = 'login' and a.madrasa_id is not null then
+    select * into m from madrasas where id = a.madrasa_id;
+    if m.id is null or not m.is_active then
+      return jsonb_build_object('ok', false,
+        'code', 'institution_inactive',
+        'error', 'এই প্রতিষ্ঠানের সাইট এখন বন্ধ আছে।');
+    end if;
+    if institution_trial_expired(m) then
+      return jsonb_build_object('ok', false, 'code', 'trial_expired',
+        'error', 'আপনার ফ্রি ট্রায়ালের মেয়াদ পূর্ণ হয়েছে। আপনি এখনো কোনো প্যাকেজ কেনেননি। প্যাকেজ কিনে আবার চালু করুন।',
+        'payment_url', 'https://pathangon.com/payment',
+        'show_payment_button', (a.role = 'muhtamim'));
+    end if;
+    -- step58: payment_pending হলে মোহতামিম ছাড়া সেশন নয়
+    -- (কোড খরচ হয় না, app_login-এর একই নিয়ম)
+    if coalesce(m.activation_status, 'live') = 'payment_pending'
+       and a.role <> 'muhtamim' then
+      return jsonb_build_object(
+        'ok', false, 'code', 'payment_pending',
+        'error', 'প্রতিষ্ঠানের পেমেন্ট সম্পন্ন হয়নি। পেমেন্ট সম্পন্ন হলে আবার login করুন।',
+        'activation_status', 'payment_pending',
+        'payment_pending', true,
+        'student_count', m.student_count,
+        'suggested_package', suggested_package(m.student_count),
+        'show_payment_button', false);
+    end if;
+  end if;
+  update super_2fa_challenges
+     set used_at = now(), code_hash = null where id = c.id;
+  if c.purpose = 'enroll' then
+    update admin_users
+       set email = lower(c.email), two_factor_enabled = true
+     where id = a.id;
+    return jsonb_build_object('ok', true, 'enrolled', true,
+      'masked_email', mask_email(c.email));
+  end if;
+  insert into sessions (kind, admin_user_id, madrasa_id)
+  values ('admin', a.id, a.madrasa_id)
+  returning token, expires_at into v_token, v_expires;
+  -- app_login-এর হুবহু আকার, যাতে ওয়েব ও অ্যাপ দুটোই
+  -- কোড মেলার পর একইভাবে প্যানেল খুলতে পারে
+  v_role := case when a.role = 'super_admin' then 'super' else a.role end;
+  return jsonb_build_object(
+    'ok', true, 'token', v_token, 'token_expires_at', v_expires,
+    'role', v_role, 'display_name', a.display_name,
+    'user', jsonb_build_object('id', a.id,
+      'display_name', a.display_name, 'role', v_role),
+    'madrasa_id', a.madrasa_id,
+    'slug', case when m.id is null then null else m.slug end,
+    'institution_type',
+      case when m.id is null then null else m.institution_type end,
+    'activation_status', case when m.id is null then null
+      else coalesce(m.activation_status, 'live') end,
+    'payment_pending', m.id is not null
+      and coalesce(m.activation_status, 'live')
+          = 'payment_pending',
+    'student_count', case when m.id is null then null
+      else m.student_count end,
+    'suggested_package', case when m.id is null then null
+      else suggested_package(m.student_count) end,
+    'must_change_pin', false,
+    'institution', case when m.id is null then null
+      else jsonb_build_object(
+        'id', m.id, 'name', m.name, 'slug', m.slug,
+        'type', m.institution_type,
+        'institution_type', m.institution_type,
+        'public_code', m.public_code,
+        'activation_status',
+          coalesce(m.activation_status, 'live'),
+        'payment_pending',
+          coalesce(m.activation_status, 'live')
+            = 'payment_pending',
+        'student_count', m.student_count,
+        'suggested_package',
+          suggested_package(m.student_count)) end,
+    'modules', case when m.id is null then null
+      else institution_modules_json(m.id) end,
+    'duties', user_duties_json(a.id),
+    'subscription', case
+      when a.role = 'muhtamim' and m.id is not null
+      then jsonb_build_object(
+        'activation_status',
+          coalesce(m.activation_status, 'live'),
+        'payment_pending',
+          coalesce(m.activation_status, 'live')
+            = 'payment_pending',
+        'student_count', m.student_count,
+        'suggested_package', suggested_package(m.student_count),
+        'is_trial', coalesce(m.is_trial, false),
+        'subscription_until', m.subscription_until,
+        'days_left', case when m.subscription_until is null then null
+          else m.subscription_until
+               - (now() at time zone 'Asia/Dhaka')::date end,
+        'status', case
+          when coalesce(m.activation_status, 'live')
+               = 'payment_pending' then 'payment_pending'
+          when m.subscription_status = 'expired'
+               or (m.subscription_until is not null
+                   and m.subscription_until
+                       < (now() at time zone 'Asia/Dhaka')::date)
+          then 'expired' else 'active' end)
+      else null end);
+end $$;
+revoke execute on function public.super_2fa_verify(uuid, text) from public;
+grant execute on function public.super_2fa_verify(uuid, text)
+  to anon, authenticated;
+
+-- ---------- অভিভাবক login (slug): payment_pending আটক ----------
+-- সর্বশেষ login_guardian (step55) হুবহু, শুধু উপরের আটক যোগ।
+create or replace function login_guardian(p_slug text, p_mobile text, p_pin text)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  m madrasas; v_mobile text; v_token uuid; v_ok boolean;
+  v_must_change boolean := false;
+  v_keys text[]; v_retry int; v_exists boolean;
+begin
+  m := madrasa_by_slug(p_slug);
+  if m.id is null or not m.is_active then
+    return jsonb_build_object('ok', false, 'code', 'not_found',
+      'error', 'মাদ্রাসা পাওয়া যায়নি।');
+  end if;
+  v_mobile := normalize_mobile(p_mobile);
+  if right(v_mobile, 11) <> v_mobile then v_mobile := right(v_mobile, 11); end if;
+  -- step47: অ্যাপের সঙ্গে একই key (id:মোবাইল + অ্যাকাউন্ট)।
+  -- এই প্রতিষ্ঠানে অভিভাবক না থাকলে slug-ঘেরা unknown key।
+  select exists (select 1 from students
+                  where madrasa_id = m.id and is_active
+                    and right(normalize_mobile(guardian_mobile), 11)
+                        = v_mobile
+                    and guardian_pin_hash is not null)
+    into v_exists;
+  v_keys := case when v_exists
+    then array['id:' || v_mobile,
+               'acct:guardian:' || m.id::text || ':' || v_mobile]
+    else array['id:unknown:' || m.slug || ':' || v_mobile] end;
+  v_retry := login_lock_retry_after_keys(v_keys);
+  if v_retry > 0 then return login_locked_json(v_retry); end if;
+  select exists (
+    select 1 from students
+     where madrasa_id = m.id and is_active
+       and right(normalize_mobile(guardian_mobile), 11) = v_mobile
+       and guardian_pin_hash is not null
+       and guardian_pin_hash = crypt(normalize_pin(p_pin), guardian_pin_hash)
+  ) into v_ok;
+  if not v_ok then
+    perform login_record_failure_keys(v_keys);
+    return jsonb_build_object('ok', false, 'code', 'invalid_credentials',
+      'error', 'মোবাইল নম্বর বা পিন ভুল হয়েছে।');
+  end if;
+  select coalesce(bool_or(guardian_must_change_pin), false)
+    into v_must_change
+    from students
+   where madrasa_id = m.id and is_active
+     and right(normalize_mobile(guardian_mobile), 11) = v_mobile
+     and guardian_pin_hash is not null
+     and guardian_pin_hash = crypt(normalize_pin(p_pin),
+                                   guardian_pin_hash);
+  if coalesce(m.activation_status, 'live') = 'payment_pending' then
+    return jsonb_build_object('ok', false,
+      'code', 'payment_pending',
+      'error', 'প্রতিষ্ঠানের পেমেন্ট সম্পন্ন হয়নি। পেমেন্ট সম্পন্ন হলে আবার login করুন।',
+      'activation_status', 'payment_pending',
+      'payment_pending', true, 'show_payment_button', false);
+  end if;
+  if institution_trial_expired(m) then
+    return jsonb_build_object('ok', false, 'code', 'trial_expired',
+      'error', 'আপনার ফ্রি ট্রায়ালের মেয়াদ পূর্ণ হয়েছে। আপনি এখনো কোনো প্যাকেজ কেনেননি। প্যাকেজ কিনে আবার চালু করুন।');
+  end if;
+  perform login_clear_failures_keys(v_keys);
+  insert into sessions (kind, madrasa_id, guardian_mobile)
+  values ('guardian', m.id, v_mobile)
+  returning token into v_token;
+  return jsonb_build_object('ok', true, 'token', v_token,
+    'must_change_pin', coalesce(v_must_change, false));
+end $$;
+revoke execute on function public.login_guardian(text, text, text) from public;
+grant execute on function public.login_guardian(text, text, text)
+  to anon, authenticated;
+
+notify pgrst, 'reload schema';
+
+-- ---------- যাচাই: সব true হতে হবে ----------
+select
+  'step58' as step,
+  exists (select 1 from information_schema.columns
+           where table_schema = 'public' and table_name = 'madrasas'
+             and column_name = 'activation_status'
+             and is_nullable = 'NO'
+             and column_default = '''live''::text')
+    as activation_column,
+  exists (select 1 from information_schema.columns
+           where table_schema = 'public' and table_name = 'madrasas'
+             and column_name = 'student_count')
+    as student_count_column,
+  exists (select 1 from information_schema.columns
+           where table_schema = 'public' and table_name = 'madrasas'
+             and column_name = 'registration_id')
+    as registration_id_column,
+  (select count(*) = 4 from information_schema.columns
+    where table_schema = 'public'
+      and table_name = 'institution_registrations'
+      and column_name in ('madrasa_id', 'decided_by',
+                          'decided_at', 'reject_reason'))
+    as registration_decision_columns,
+  to_regprocedure('public.super_registration_list(uuid,text)')
+    is not null as list_fn,
+  to_regprocedure('public.super_registration_detail(uuid,uuid)')
+    is not null as detail_fn,
+  to_regprocedure('public.super_registration_approve(uuid,uuid)')
+    is not null as approve_fn,
+  to_regprocedure('public.super_registration_reject(uuid,uuid,text)')
+    is not null as reject_fn,
+  to_regprocedure('public.app_login(text,text,text)')
+    is not null as app_login_fn,
+  to_regprocedure('public.super_2fa_verify(uuid,text)')
+    is not null as twofa_verify_fn,
+  to_regprocedure('public.admin_subscription_status(uuid)')
+    is not null as subscription_fn,
+  to_regprocedure('public.block_pending_write()')
+    is not null as block_fn,
+  (select count(*) from pg_trigger
+    where tgname = 'trg_block_pending_write'
+      and not tgisinternal) = 28 as block_triggers_28,
+  not has_function_privilege('anon',
+    'public.registration_json(public.institution_registrations)',
+    'execute') as registration_json_blocked,
+  not has_function_privilege('anon',
+    'public.suggested_package(int)', 'execute')
+    as suggested_package_blocked,
+  has_function_privilege('anon',
+    'public.super_registration_approve(uuid,uuid)', 'execute')
+    as approve_anon_ok,
+  -- rejected আবেদন unique index-এ নেই: আবার আবেদন করা যাবে
+  exists (select 1 from pg_indexes
+           where schemaname = 'public'
+             and indexname = 'institution_registrations_mobile_live'
+             and indexdef like '%code_pending%'
+             and indexdef not like '%rejected%')
+    as reapply_after_reject_mobile,
+  exists (select 1 from pg_indexes
+           where schemaname = 'public'
+             and indexname = 'institution_registrations_email_live'
+             and indexdef like '%code_pending%'
+             and indexdef not like '%rejected%')
+    as reapply_after_reject_email;
+
+-- ============================================================
+-- step59 (ধাপ ৪) — নিচে step59.sql হুবহু
+-- ============================================================
+
+-- step59: registration ধাপ ৪ — পেমেন্ট মিললে প্রতিষ্ঠান live,
+-- ওয়েবসাইট চালু/বন্ধ ও টেমপ্লেট বাছাই
+-- (local তৈরি; live চালানো হয়নি)
+-- নিয়ম: payment_pending প্রতিষ্ঠানের মোহতামিম নিজের token দিয়ে
+-- renewal অর্ডার করবেন (admin_payment_create_order আগের মতোই
+-- প্রতিষ্ঠান-বাঁধা)। অফিসিয়াল SMS-এর সঙ্গে পাঠানো নম্বর + TrxID
+-- + পরিমাণ তিনটাই মিললে (matched) অথবা সুপার অ্যাডমিন হাতে
+-- অনুমোদন করলে (approved) একবারই সাবস্ক্রিপশনের মেয়াদ বাড়বে,
+-- activation_status='live' হবে, আর পণ্য অনুযায়ী ওয়েবসাইট
+-- চালু/বন্ধ বসবে (website/both = চালু, app = বন্ধ)।
+-- পরিমাণ/নম্বর না মিললে বা একই TrxID অন্য অর্ডারে থাকলে আগের
+-- আটকই থাকবে, প্রতিষ্ঠান payment_pending-ই থাকবে।
+-- Idempotent: বারবার চালালেও একই ফল, ডাটা মুছবে না।
+
+-- ---------- নতুন column: ওয়েবসাইট চালু কিনা ----------
+alter table public.madrasas
+  add column if not exists website_enabled boolean
+    not null default true;
+
+-- ---------- পেমেন্ট মিললে: মেয়াদ + live + ওয়েবসাইট ----------
+-- আগের payment_apply_subscription হুবহু, শুধু activation
+-- live করা, is_trial তোলা ও পণ্য অনুযায়ী website_enabled
+-- বসানো যোগ। subscription_applied_at পতাকা দুইবার মেয়াদ
+-- বাড়া আটকায় (matched-এর পর approve হলেও নয়)।
+create or replace function payment_apply_subscription(p_order_id uuid)
+returns void language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  o pathangon_payment_orders;
+  v_today date := (now() at time zone 'Asia/Dhaka')::date;
+  v_until date;
+begin
+  select * into o from pathangon_payment_orders
+   where id = p_order_id for update;
+  if o.id is null or o.order_type <> 'renewal'
+     or o.institution_id is null
+     or o.subscription_applied_at is not null
+     or o.status not in ('matched', 'approved') then
+    return;
+  end if;
+  update madrasas
+     set subscription_until =
+           (greatest(v_today, coalesce(subscription_until, v_today))
+            + case when o.billing = 'yearly'
+                   then interval '1 year' else interval '1 month' end)::date,
+         subscription_status = 'active',
+         is_trial = false,
+         activation_status = 'live',
+         website_enabled = o.product in ('website', 'both')
+   where id = o.institution_id
+   returning subscription_until into v_until;
+  if v_until is null then
+    return;
+  end if;
+  update pathangon_payment_orders
+     set subscription_applied_at = now(),
+         subscription_extended_until = v_until,
+         updated_at = now()
+   where id = o.id;
+end $$;
+revoke execute on function payment_apply_subscription(uuid)
+  from public, anon, authenticated;
+
+-- ---------- অর্ডারের বার্তা: সফল হলে live + মেয়াদ ----------
+-- আগের payment_order_message হুবহু (amount_mismatch-এর হিসাব
+-- সহ), শুধু matched/approved হলে সফল বার্তায় প্রতিষ্ঠান চালু
+-- (live) ও মেয়াদের তারিখ যোগ। প্রতিষ্ঠান বাঁধা না থাকলে
+-- (পুরনো public অর্ডার) আগের বার্তাই।
+create or replace function payment_order_message(p_order_id uuid)
+returns text language plpgsql stable security definer
+set search_path = public, extensions as $$
+declare
+  o pathangon_payment_orders;
+  m madrasas;
+  v_sent int;
+  v_until date;
+begin
+  select * into o from pathangon_payment_orders where id = p_order_id;
+  if o.id is null then
+    return payment_status_message(null);
+  end if;
+  if o.status in ('matched', 'approved')
+     and o.institution_id is not null then
+    select * into m from madrasas where id = o.institution_id;
+    v_until := coalesce(o.subscription_extended_until,
+                        m.subscription_until);
+    return 'পেমেন্ট সফল হয়েছে। আপনার প্রতিষ্ঠান চালু হয়ে গেছে।'
+      || case when v_until is not null
+              then ' সাবস্ক্রিপশনের মেয়াদ '
+                   || translate(to_char(v_until, 'DD-MM-YYYY'),
+                                '0123456789', '০১২৩৪৫৬৭৮৯')
+                   || ' পর্যন্ত।'
+              else '' end
+      || case when coalesce(m.website_enabled, true)
+              then ' ওয়েবসাইটও চালু আছে।'
+              else ' ওয়েবসাইট বন্ধ আছে — শুধু অ্যাপ চালু।'
+                   || ' ওয়েবসাইট চালু করতে চাইলে সাবস্ক্রিপশন'
+                   || ' পেজের ওয়েবসাইট অংশ থেকে চালু করুন।' end;
+  end if;
+  if o.status <> 'amount_mismatch' then
+    return payment_status_message(o.status);
+  end if;
+  -- পাঠানো পরিমাণ: বাঁধা SMS থেকে; না থাকলে TrxID + নম্বর মিলিয়ে
+  select s.parsed_amount into v_sent
+    from pathangon_payment_sms s
+   where s.id = o.matched_sms_id;
+  if v_sent is null and o.trx_id is not null then
+    select s.parsed_amount into v_sent
+      from pathangon_payment_sms s
+     where s.is_official and s.parsed_trx_id = o.trx_id
+       and s.parsed_sender_number = o.sender_number;
+  end if;
+  if v_sent is null then
+    return 'পাঠানো টাকার পরিমাণ অর্ডারের পরিমাণের সঙ্গে মেলেনি। '
+      || 'অর্ডারের পরিমাণ ৳' || o.amount || '। আমাদের সঙ্গে যোগাযোগ করুন।';
+  end if;
+  if v_sent < o.amount then
+    return 'পাঠানো টাকার পরিমাণ মেলেনি। অর্ডারের পরিমাণ ৳' || o.amount
+      || ', আপনি পাঠিয়েছেন ৳' || v_sent
+      || ' — ৳' || (o.amount - v_sent) || ' কম পাঠানো হয়েছে। '
+      || 'বাকি টাকা পাঠিয়ে নতুন TrxID জমা দিন, অথবা আমাদের সঙ্গে যোগাযোগ করুন।';
+  elsif v_sent > o.amount then
+    return 'পাঠানো টাকার পরিমাণ মেলেনি। অর্ডারের পরিমাণ ৳' || o.amount
+      || ', আপনি পাঠিয়েছেন ৳' || v_sent
+      || ' — ৳' || (v_sent - o.amount) || ' বেশি পাঠানো হয়েছে। '
+      || 'আমাদের সঙ্গে যোগাযোগ করুন, আমরা চালু করে দেব।';
+  else
+    return payment_status_message(o.status);
+  end if;
+end $$;
+revoke execute on function payment_order_message(uuid)
+  from public, anon, authenticated;
+
+-- ---------- মোহতামিম: ওয়েবসাইট চালু/বন্ধ + টেমপ্লেট ----------
+-- শুধু মোহতামিম। payment_pending ও live — দুই অবস্থাতেই
+-- চলবে (পেমেন্টের আগে বেছে রাখা যাবে, শুধু অ্যাপ কিনলে পরে
+-- এখান থেকে চালু করা যাবে)। টেমপ্লেট প্রতিষ্ঠানের ধরন
+-- অনুযায়ী valid_site_template দিয়ে যাচাই; না দিলে আগেরটাই।
+create or replace function admin_set_website(
+  p_token uuid, p_enabled boolean, p_template text default null)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  a admin_users;
+  m madrasas;
+  v_tpl text := nullif(lower(trim(coalesce(p_template, ''))), '');
+  v_current text;
+begin
+  a := require_admin(p_token, array['muhtamim']);
+  if a.madrasa_id is null then
+    raise exception 'এই কাজের অনুমতি আপনার নেই।';
+  end if;
+  select * into m from madrasas where id = a.madrasa_id for update;
+  if m.id is null then
+    raise exception 'প্রতিষ্ঠান পাওয়া যায়নি।';
+  end if;
+  if v_tpl is not null
+     and not valid_site_template(m.institution_type, v_tpl) then
+    raise exception 'ওয়েবসাইটের টেমপ্লেট ঠিক বেছে নিন।';
+  end if;
+  select site_template into v_current
+    from institution_settings where madrasa_id = m.id;
+  v_tpl := coalesce(v_tpl, v_current,
+                    case when m.institution_type = 'school'
+                         then 'school-1' else 'madrasa-1' end);
+  insert into institution_settings (madrasa_id, name, site_template)
+  values (m.id, m.name, v_tpl)
+  on conflict (madrasa_id) do update
+    set site_template = excluded.site_template,
+        updated_at = now();
+  update madrasas
+     set website_enabled = coalesce(p_enabled, website_enabled)
+   where id = m.id
+   returning * into m;
+  return jsonb_build_object(
+    'ok', true,
+    'website_enabled', coalesce(m.website_enabled, true),
+    'template', v_tpl,
+    'site_template', v_tpl,
+    'slug', m.slug,
+    'website_url', 'https://pathangon.com/' || m.slug,
+    'activation_status', coalesce(m.activation_status, 'live'),
+    'payment_pending',
+      coalesce(m.activation_status, 'live') = 'payment_pending',
+    'message_bn', case when coalesce(m.website_enabled, true)
+      then 'ওয়েবসাইট চালু করা হয়েছে।'
+      else 'ওয়েবসাইট বন্ধ করা হয়েছে। অ্যাপ আগের মতোই চলবে।' end);
+end $$;
+revoke execute on function admin_set_website(uuid, boolean, text)
+  from public;
+grant execute on function admin_set_website(uuid, boolean, text)
+  to anon, authenticated;
+
+-- ---------- সাবস্ক্রিপশন অবস্থা: ওয়েবসাইটের তথ্য যোগ ----------
+-- step58-এর admin_subscription_status হুবহু, শুধু
+-- website_enabled / site_template / website_url /
+-- subscription_until যোগ।
+create or replace function admin_subscription_status(p_token uuid)
+returns jsonb language plpgsql stable security definer
+set search_path = public, extensions as $$
+declare
+  a admin_users;
+  m madrasas;
+  o pathangon_payment_orders;
+  v_today date := (now() at time zone 'Asia/Dhaka')::date;
+  v_status text;
+  v_tpl text;
+begin
+  a := require_admin(p_token, array['muhtamim']);
+  if a.madrasa_id is null then
+    raise exception 'এই কাজের অনুমতি আপনার নেই।';
+  end if;
+  select * into m from madrasas where id = a.madrasa_id;
+  if m.id is null then
+    raise exception 'প্রতিষ্ঠান পাওয়া যায়নি।';
+  end if;
+  v_status := case
+    when coalesce(m.activation_status, 'live') = 'payment_pending'
+    then 'payment_pending'
+    when m.subscription_status = 'expired'
+         or (m.subscription_until is not null
+             and m.subscription_until < v_today)
+    then 'expired' else 'active' end;
+  select * into o from pathangon_payment_orders
+   where institution_id = m.id and status in ('matched', 'approved')
+   order by updated_at desc, created_at desc limit 1;
+  select site_template into v_tpl
+    from institution_settings where madrasa_id = m.id;
+  v_tpl := coalesce(v_tpl,
+                    case when m.institution_type = 'school'
+                         then 'school-1' else 'madrasa-1' end);
+  return jsonb_build_object(
+    'institution_name', m.name,
+    'institution_type', m.institution_type,
+    'public_code', m.public_code,
+    'slug', m.slug,
+    'website_url', 'https://pathangon.com/' || m.slug,
+    'website_enabled', coalesce(m.website_enabled, true),
+    'site_template', v_tpl,
+    'template', v_tpl,
+    'activation_status', coalesce(m.activation_status, 'live'),
+    'payment_pending',
+      coalesce(m.activation_status, 'live') = 'payment_pending',
+    'student_count', m.student_count,
+    'suggested_package', suggested_package(m.student_count),
+    'subscription_expires_at', m.subscription_until,
+    'subscription_until', m.subscription_until,
+    'days_left', case when m.subscription_until is null then null
+                      else m.subscription_until - v_today end,
+    'status', v_status,
+    'is_trial', coalesce(m.is_trial, false),
+    'has_package', o.id is not null,
+    'package', o.package,
+    'billing', o.billing,
+    'product', o.product,
+    'amount', o.amount,
+    'last_payment_at', case when o.id is null then null else o.updated_at end,
+    'message_bn', case
+      when coalesce(m.activation_status, 'live') = 'payment_pending'
+        then 'পেমেন্ট সম্পন্ন হয়নি। প্যাকেজের পেমেন্ট সম্পন্ন করলেই সব চালু হবে।'
+      when coalesce(m.is_trial, false) and o.id is null
+        then 'ফ্রি ট্রায়াল চলছে। এখনো কোনো প্যাকেজ নেওয়া হয়নি।'
+      when o.id is null
+        then 'এখনো কোনো প্যাকেজ নেওয়া হয়নি।'
+      when v_status = 'expired'
+        then 'সাবস্ক্রিপশনের মেয়াদ শেষ। নবায়ন করুন।'
+      else 'সাবস্ক্রিপশন চালু আছে।' end);
+end $$;
+revoke execute on function admin_subscription_status(uuid) from public;
+grant execute on function admin_subscription_status(uuid)
+  to anon, authenticated;
+
+-- ---------- পাবলিক RPC: অর্ডারের অবস্থা (activation সহ) ----------
+-- আগের payment_order_status হুবহু, শুধু activation_status /
+-- payment_pending / subscription_until / website_enabled যোগ।
+create or replace function payment_order_status(p_order_id uuid)
+returns jsonb language plpgsql stable security definer
+set search_path = public, extensions as $$
+declare o pathangon_payment_orders; m madrasas;
+begin
+  select * into o from pathangon_payment_orders where id = p_order_id;
+  if o.id is null then
+    raise exception 'অর্ডার পাওয়া যায়নি।';
+  end if;
+  if o.institution_id is not null then
+    select * into m from madrasas where id = o.institution_id;
+  end if;
+  return jsonb_build_object(
+    'order_id', o.id,
+    'order_code', o.order_code,
+    'status', o.status,
+    'amount', o.amount,
+    'package', o.package,
+    'billing', o.billing,
+    'product', o.product,
+    'order_type', o.order_type,
+    'payment_method', o.payment_method,
+    'activation_status', case when m.id is null then null
+      else coalesce(m.activation_status, 'live') end,
+    'payment_pending', m.id is not null
+      and coalesce(m.activation_status, 'live')
+          = 'payment_pending',
+    'website_enabled', case when m.id is null then null
+      else coalesce(m.website_enabled, true) end,
+    'subscription_until', case when m.id is null then null
+      else m.subscription_until end,
+    'subscription_extended_until', o.subscription_extended_until,
+    'message_bn', payment_order_message(o.id));
+end $$;
+revoke execute on function payment_order_status(uuid) from public;
+grant execute on function payment_order_status(uuid)
+  to anon, authenticated;
+
+-- ---------- পাবলিক RPC: TrxID জমা (মাধ্যমসহ, activation সহ) ----------
+-- সর্বশেষ ৪-আর্গুমেন্ট payment_submit_trx (step46) হুবহু,
+-- শুধু ফেরতে activation_status / payment_pending /
+-- subscription_until / website_enabled যোগ। একই TrxID অন্য
+-- অর্ডারে, পরিমাণ/নম্বর অমিল — আগের আটক সব বজায়।
+create or replace function payment_submit_trx(
+  p_order_id uuid, p_trx_id text, p_sender_number text, p_method text)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  o pathangon_payment_orders;
+  m madrasas;
+  v_trx text := upper(regexp_replace(coalesce(p_trx_id, ''),
+                                     '[^A-Za-z0-9]', '', 'g'));
+  v_sender text := payment_normalize_number(p_sender_number);
+  v_method text := nullif(lower(trim(coalesce(p_method, ''))), '');
+  v_status text;
+begin
+  if v_trx !~ '^[A-Z0-9]{6,20}$' then
+    raise exception 'সঠিক TrxID দিন।';
+  end if;
+  if v_method is not null and v_method not in ('bkash', 'nagad') then
+    raise exception 'পরিশোধের মাধ্যম ঠিক বেছে নিন (বিকাশ/নগদ)।';
+  end if;
+  if v_sender is null then
+    raise exception
+      'যে নম্বর থেকে টাকা পাঠিয়েছেন সেই সঠিক মোবাইল নম্বর দিন (01 দিয়ে শুরু, ১১ সংখ্যা)।';
+  end if;
+  select * into o from pathangon_payment_orders
+   where id = p_order_id for update;
+  if o.id is null then
+    raise exception 'অর্ডার পাওয়া যায়নি।';
+  end if;
+
+  -- একই নম্বর + একই TrxID আবার দিলে আগের অবস্থাই ফেরত
+  -- (নতুন করে কিছু হয় না); নম্বর বদলে আবার জমা দেওয়া যায়
+  if o.trx_id = v_trx and o.sender_number = v_sender
+     and o.payment_method is not distinct from v_method
+     and o.status in ('matched', 'approved',
+                      'amount_mismatch', 'sender_mismatch') then
+    if o.institution_id is not null then
+      select * into m from madrasas where id = o.institution_id;
+    end if;
+    return jsonb_build_object(
+      'order_id', o.id, 'status', o.status, 'amount', o.amount,
+      'sender_number', o.sender_number,
+      'payment_method', o.payment_method,
+      'activation_status', case when m.id is null then null
+        else coalesce(m.activation_status, 'live') end,
+      'payment_pending', m.id is not null
+        and coalesce(m.activation_status, 'live')
+            = 'payment_pending',
+      'website_enabled', case when m.id is null then null
+        else coalesce(m.website_enabled, true) end,
+      'subscription_until', case when m.id is null then null
+        else m.subscription_until end,
+      'subscription_extended_until', o.subscription_extended_until,
+      'message_bn', payment_order_message(o.id));
+  end if;
+  if o.status in ('matched', 'approved') then
+    raise exception 'এই অর্ডারের পেমেন্ট ইতিমধ্যে যাচাই হয়ে গেছে।';
+  end if;
+  if o.status = 'rejected' then
+    raise exception 'এই অর্ডারটি বাতিল করা হয়েছে। নতুন অর্ডার করুন।';
+  end if;
+
+  -- একই TrxID অন্য অর্ডারে চলমান/মিলে যাওয়া/অনুমোদিত থাকলে নয়।
+  if exists (select 1 from pathangon_payment_orders
+              where trx_id = v_trx and id <> o.id
+                and status in ('submitted', 'matched',
+                               'amount_mismatch', 'approved')) then
+    raise exception 'এই TrxID ইতিমধ্যে অন্য অর্ডারে ব্যবহৃত হয়েছে।';
+  end if;
+  -- অফিসিয়াল SMS-টা অন্য অর্ডারে বাঁধা থাকলেও নয়
+  if exists (select 1 from pathangon_payment_sms
+              where is_official and parsed_trx_id = v_trx
+                and matched_order_id is not null
+                and matched_order_id <> o.id) then
+    raise exception 'এই TrxID ইতিমধ্যে অন্য অর্ডারে ব্যবহৃত হয়েছে।';
+  end if;
+
+  -- আগের ভুল TrxID বদলে নতুনটা বসানো যায়; আগের SMS-এর
+  -- বাঁধন ছাড়িয়ে দেওয়া হয়
+  if o.matched_sms_id is not null then
+    update pathangon_payment_sms set matched_order_id = null
+     where id = o.matched_sms_id and matched_order_id = o.id;
+  end if;
+  update pathangon_payment_orders
+     set trx_id = v_trx, sender_number = v_sender,
+         payment_method = v_method,
+         status = 'submitted', matched_sms_id = null,
+         updated_at = now()
+   where id = o.id;
+
+  v_status := payment_try_match(o.id);
+  select * into o from pathangon_payment_orders where id = o.id;
+  if o.institution_id is not null then
+    select * into m from madrasas where id = o.institution_id;
+  end if;
+  return jsonb_build_object(
+    'order_id', o.id, 'status', v_status, 'amount', o.amount,
+    'sender_number', v_sender,
+    'payment_method', v_method,
+    'activation_status', case when m.id is null then null
+      else coalesce(m.activation_status, 'live') end,
+    'payment_pending', m.id is not null
+      and coalesce(m.activation_status, 'live')
+          = 'payment_pending',
+    'website_enabled', case when m.id is null then null
+      else coalesce(m.website_enabled, true) end,
+    'subscription_until', case when m.id is null then null
+      else m.subscription_until end,
+    'subscription_extended_until', o.subscription_extended_until,
+    'message_bn', payment_order_message(o.id));
+end $$;
+
+-- পুরনো ৩-আর্গুমেন্ট ডাক আগের মতোই ৪-আর্গুমেন্টে যাবে
+create or replace function payment_submit_trx(
+  p_order_id uuid, p_trx_id text, p_sender_number text default null)
+returns jsonb language sql security definer
+set search_path = public, extensions as $$
+  select payment_submit_trx(p_order_id, p_trx_id, p_sender_number, null::text)
+$$;
+revoke execute on function payment_submit_trx(uuid, text, text) from public;
+revoke execute on function payment_submit_trx(uuid, text, text, text) from public;
+grant execute on function payment_submit_trx(uuid, text, text)
+  to anon, authenticated;
+grant execute on function payment_submit_trx(uuid, text, text, text)
+  to anon, authenticated;
+
+-- ---------- পাবলিক ওয়েবসাইট: বন্ধ থাকলে বন্ধ বার্তা ----------
+-- সর্বশেষ public_site (step22) হুবহু, শুধু website_enabled
+-- false হলে আগের আকারেই (found/active/name/slug/type +
+-- settings/modules/classes/teachers/notices/files/gallery)
+-- খালি তথ্য ও বন্ধ বার্তা ফেরত; চালু থাকলে আগের মতোই পুরো
+-- তথ্য, সঙ্গে website_enabled/activation_status যোগ।
+create or replace function public_site(p_slug text) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare m madrasas; s institution_settings;
+begin
+  m := madrasa_by_slug(lower(trim(coalesce(p_slug, ''))));
+  if m.id is null then return jsonb_build_object('found', false); end if;
+  if not m.is_active then
+    return jsonb_build_object('found', true, 'active', false, 'name', m.name,
+                              'slug', m.slug, 'institution_type', m.institution_type,
+                              'website_enabled',
+                                coalesce(m.website_enabled, true),
+                              'activation_status',
+                                coalesce(m.activation_status, 'live'));
+  end if;
+  select * into s from institution_settings where madrasa_id = m.id;
+  if not coalesce(m.website_enabled, true) then
+    return jsonb_build_object(
+      'found', true, 'active', false,
+      'website_enabled', false, 'website_closed', true,
+      'message_bn', 'এই প্রতিষ্ঠানের ওয়েবসাইট এখন বন্ধ আছে।',
+      'name', m.name,
+      'slug', m.slug, 'institution_type', m.institution_type,
+      'activation_status', coalesce(m.activation_status, 'live'),
+      'settings', jsonb_build_object(
+        'name', coalesce(s.name, m.name),
+        'site_template', coalesce(s.site_template,
+          case when m.institution_type = 'school'
+               then 'school-1' else 'madrasa-1' end)),
+      'modules', '{}'::jsonb,
+      'classes', '[]'::jsonb, 'teachers', '[]'::jsonb,
+      'notices', '[]'::jsonb, 'files', '[]'::jsonb,
+      'gallery', '[]'::jsonb);
+  end if;
+  return jsonb_build_object(
+    'found', true, 'active', true,
+    'website_enabled', true, 'website_closed', false,
+    'activation_status', coalesce(m.activation_status, 'live'),
+    'slug', m.slug, 'institution_type', m.institution_type,
+    'settings', to_jsonb(s) - 'madrasa_id'
+                - 'opening_balance' - 'opening_zakat_balance',
+    'modules', coalesce((select jsonb_object_agg(module_key, is_enabled)
+                          from madrasa_modules where madrasa_id = m.id), '{}'::jsonb),
+    'classes', coalesce((select jsonb_agg(jsonb_build_object('id', id, 'name', name, 'section', section)
+                                           order by sort_order, created_at)
+                          from classes where madrasa_id = m.id), '[]'::jsonb),
+    'teachers', case when module_enabled(m.id, 'teachers') then coalesce((
+      select jsonb_agg(jsonb_build_object('name', name, 'designation', designation,
+                                          'photo_data', photo_data)
+                       order by sort_order, created_at)
+        from teachers where madrasa_id = m.id and is_active), '[]'::jsonb)
+      else '[]'::jsonb end,
+    'notices', case when module_enabled(m.id, 'notices') then coalesce((
+      select jsonb_agg(jsonb_build_object('title', title, 'body', body,
+                                          'notice_date', notice_date, 'created_at', created_at)
+                       order by notice_date desc, created_at desc)
+        from (select * from notices where madrasa_id = m.id and is_public
+              order by notice_date desc, created_at desc limit 20) n), '[]'::jsonb)
+      else '[]'::jsonb end,
+    'files', case when module_enabled(m.id, 'files') then coalesce((
+      select jsonb_agg(jsonb_build_object('title', title, 'file_url', file_url,
+                                          'file_name', file_name,
+                                          'category_name', coalesce(c.name,''))
+                       order by f.sort_order, f.created_at)
+        from files f left join categories c on c.id = f.category_id
+       where f.madrasa_id = m.id and f.is_public), '[]'::jsonb)
+      else '[]'::jsonb end,
+    'gallery', case when module_enabled(m.id, 'gallery') then coalesce((
+      select jsonb_agg(jsonb_build_object('photo_data', photo_data, 'caption', caption)
+                       order by sort_order, created_at)
+        from (select * from gallery_photos where madrasa_id = m.id
+              order by sort_order, created_at limit 60) g), '[]'::jsonb)
+      else '[]'::jsonb end
+  );
+end $$;
+
+-- ---------- হালকা সাইট তথ্য: ওয়েবসাইট বন্ধ থাকলেও প্যানেল চলবে ----------
+-- সর্বশেষ site_core (step22) হুবহু, শুধু website_enabled /
+-- activation_status যোগ। ওয়েবসাইট বন্ধ হলেও অ্যাডমিন/লগইন
+-- পেজের সেটিংস আগের মতোই আসবে (প্যানেল বন্ধ হবে না)।
+create or replace function site_core(p_slug text) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare m madrasas; s institution_settings;
+begin
+  m := madrasa_by_slug(lower(trim(coalesce(p_slug, ''))));
+  if m.id is null then return jsonb_build_object('found', false); end if;
+  if not m.is_active then
+    return jsonb_build_object('found', true, 'active', false, 'name', m.name,
+                              'slug', m.slug, 'institution_type', m.institution_type,
+                              'website_enabled',
+                                coalesce(m.website_enabled, true),
+                              'activation_status',
+                                coalesce(m.activation_status, 'live'));
+  end if;
+  select * into s from institution_settings where madrasa_id = m.id;
+  return jsonb_build_object(
+    'found', true, 'active', true, 'core', true,
+    'website_enabled', coalesce(m.website_enabled, true),
+    'activation_status', coalesce(m.activation_status, 'live'),
+    'slug', m.slug, 'institution_type', m.institution_type,
+    'settings', to_jsonb(s) - 'madrasa_id'
+                - 'opening_balance' - 'opening_zakat_balance',
+    'modules', coalesce((select jsonb_object_agg(module_key, is_enabled)
+                          from madrasa_modules where madrasa_id = m.id), '{}'::jsonb),
+    'classes', '[]'::jsonb, 'teachers', '[]'::jsonb,
+    'notices', '[]'::jsonb, 'files', '[]'::jsonb, 'gallery', '[]'::jsonb);
+end $$;
+
+-- ---------- সুপার অ্যাডমিন: পেমেন্ট তালিকায় activation ----------
+-- সর্বশেষ super_payment_list (step11) হুবহু, শুধু প্রতিটি
+-- অর্ডারে activation_status / payment_pending /
+-- website_enabled / institution_slug যোগ।
+create or replace function super_payment_list(p_token uuid)
+returns jsonb language plpgsql stable security definer
+set search_path = public, extensions as $$
+declare a admin_users;
+begin
+  a := require_admin(p_token, array['super_admin']);
+  return jsonb_build_object(
+    'orders', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', x.id, 'order_code', x.order_code,
+        'institution_name', x.institution_name,
+        'contact_name', x.contact_name, 'phone', x.phone,
+        'package', x.package, 'billing', x.billing,
+        'product', x.product, 'order_type', x.order_type,
+        'institution_id', x.institution_id,
+        'institution_public_code', pm.public_code,
+        'institution_slug', pm.slug,
+        'activation_status', case when pm.id is null then null
+          else coalesce(pm.activation_status, 'live') end,
+        'payment_pending', pm.id is not null
+          and coalesce(pm.activation_status, 'live')
+              = 'payment_pending',
+        'website_enabled', case when pm.id is null then null
+          else coalesce(pm.website_enabled, true) end,
+        'subscription_until', pm.subscription_until,
+        'amount', x.amount, 'trx_id', x.trx_id,
+        'sender_number', x.sender_number, 'status', x.status,
+        'payment_method', x.payment_method,
+        'is_test', x.is_test,
+        'subscription_applied_at', x.subscription_applied_at,
+        'subscription_extended_until', x.subscription_extended_until,
+        'matched_sms_id', x.matched_sms_id,
+        'matched_sms_amount', s.parsed_amount,
+        'matched_sms_sender_number', s.parsed_sender_number,
+        'matched_sms_is_test', s.is_test,
+        'created_at', x.created_at, 'updated_at', x.updated_at,
+        'decided_by', x.decided_by,
+        'decided_by_username', au.username,
+        'decided_at', x.decided_at, 'note', x.note)
+        order by x.created_at desc)
+      from (select * from pathangon_payment_orders
+             order by created_at desc limit 200) x
+      left join pathangon_payment_sms s on s.id = x.matched_sms_id
+      left join madrasas pm on pm.id = x.institution_id
+      left join admin_users au on au.id = x.decided_by),
+      '[]'::jsonb),
+    'sms', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', x.id, 'sender', x.sender, 'body', x.body,
+        'parsed_amount', x.parsed_amount,
+        'parsed_trx_id', x.parsed_trx_id,
+        'parsed_sender_number', x.parsed_sender_number,
+        'is_official', x.is_official, 'is_test', x.is_test,
+        'received_at', x.received_at, 'created_at', x.created_at,
+        'matched_order_id', x.matched_order_id)
+        order by x.received_at desc)
+      from (select * from pathangon_payment_sms
+             order by received_at desc limit 200) x),
+      '[]'::jsonb),
+    'devices', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', x.id, 'name', x.name, 'active', x.active,
+        'created_at', x.created_at, 'last_seen_at', x.last_seen_at)
+        order by x.created_at desc)
+      from pathangon_payment_devices x),
+      '[]'::jsonb));
+end $$;
+revoke execute on function super_payment_list(uuid) from public;
+grant execute on function super_payment_list(uuid)
+  to anon, authenticated;
+
+-- ---------- সুপার অ্যাডমিন: হাতে অনুমোদনে activation ফেরত ----------
+-- আগের super_payment_decide হুবহু, শুধু ফেরতে
+-- activation_status / payment_pending / website_enabled /
+-- subscription_until যোগ, বার্তা অর্ডার অনুযায়ী।
+create or replace function super_payment_decide(
+  p_token uuid, p_order_id uuid, p_decision text,
+  p_note text default null)
+returns jsonb language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  a admin_users;
+  o pathangon_payment_orders;
+  m madrasas;
+  v_decision text := lower(trim(coalesce(p_decision, '')));
+  v_status text;
+begin
+  a := require_admin(p_token, array['super_admin']);
+  if v_decision not in ('approve', 'reject') then
+    raise exception 'সিদ্ধান্ত ঠিক বেছে নিন (approve/reject)।';
+  end if;
+  select * into o from pathangon_payment_orders
+   where id = p_order_id for update;
+  if o.id is null then
+    raise exception 'অর্ডার পাওয়া যায়নি।';
+  end if;
+
+  v_status := case when v_decision = 'approve'
+                   then 'approved' else 'rejected' end;
+
+  if v_decision = 'reject' then
+    if o.matched_sms_id is not null then
+      update pathangon_payment_sms set matched_order_id = null
+       where id = o.matched_sms_id and matched_order_id = o.id;
+    end if;
+    update pathangon_payment_orders
+       set status = v_status, matched_sms_id = null,
+           decided_by = a.id, decided_at = now(),
+           note = coalesce(nullif(trim(coalesce(p_note, '')), ''), note),
+           updated_at = now()
+     where id = o.id;
+  else
+    update pathangon_payment_orders
+       set status = v_status,
+           decided_by = a.id, decided_at = now(),
+           note = coalesce(nullif(trim(coalesce(p_note, '')), ''), note),
+           updated_at = now()
+     where id = o.id;
+    if o.trx_id is not null and o.matched_sms_id is null then
+      update pathangon_payment_sms s
+         set matched_order_id = o.id
+       where s.is_official and s.parsed_trx_id = o.trx_id
+         and s.matched_order_id is null;
+      update pathangon_payment_orders x
+         set matched_sms_id = s.id
+        from pathangon_payment_sms s
+       where x.id = o.id and s.is_official
+         and s.parsed_trx_id = o.trx_id and s.matched_order_id = o.id;
+    end if;
+    -- renewal হলে মেয়াদ + live (আগে matched-এ হয়ে থাকলে আর নয়)
+    perform payment_apply_subscription(o.id);
+  end if;
+
+  perform payment_audit(a,
+    case when v_decision = 'approve'
+         then 'payment_approve' else 'payment_reject' end,
+    jsonb_build_object(
+      'order_id', o.id, 'order_code', o.order_code,
+      'institution_name', o.institution_name, 'phone', o.phone,
+      'package', o.package, 'billing', o.billing,
+      'product', o.product, 'order_type', o.order_type,
+      'institution_id', o.institution_id,
+      'amount', o.amount, 'trx_id', o.trx_id,
+      'sender_number', o.sender_number,
+      'from_status', o.status, 'to_status', v_status,
+      'matched_sms_id', o.matched_sms_id,
+      'note', nullif(trim(coalesce(p_note, '')), '')));
+
+  select * into o from pathangon_payment_orders where id = o.id;
+  if o.institution_id is not null then
+    select * into m from madrasas where id = o.institution_id;
+  end if;
+  return jsonb_build_object(
+    'ok', true, 'order_id', o.id, 'status', v_status,
+    'activation_status', case when m.id is null then null
+      else coalesce(m.activation_status, 'live') end,
+    'payment_pending', m.id is not null
+      and coalesce(m.activation_status, 'live')
+          = 'payment_pending',
+    'website_enabled', case when m.id is null then null
+      else coalesce(m.website_enabled, true) end,
+    'subscription_until', case when m.id is null then null
+      else m.subscription_until end,
+    'subscription_extended_until', o.subscription_extended_until,
+    'message_bn', payment_order_message(o.id));
+end $$;
+revoke execute on function
+  super_payment_decide(uuid, uuid, text, text) from public;
+grant execute on function
+  super_payment_decide(uuid, uuid, text, text)
+  to anon, authenticated;
+
+-- ---------- আবেদনের আকারে পেমেন্ট অবস্থা ----------
+-- step58-এর registration_json হুবহু, শুধু payment_pending /
+-- website_enabled / subscription_until যোগ (super-admin
+-- আবেদন তালিকা ও বিস্তারিতে badge দেখানোর জন্য)।
+create or replace function public.registration_json(
+  r public.institution_registrations)
+returns jsonb language sql stable security definer
+set search_path = public, extensions as $$
+  select jsonb_build_object(
+    'id', r.id,
+    'institution_name', r.institution_name,
+    'institution_type', r.institution_type,
+    'district', r.district,
+    'upazila', r.upazila,
+    'address', r.address,
+    'student_count', r.student_count,
+    'suggested_package', suggested_package(r.student_count),
+    'head_name', r.head_name,
+    'mobile', r.mobile,
+    'email', r.email,
+    'template_choice', r.template_choice,
+    'template', r.institution_type || '-' || r.template_choice,
+    'status', r.status,
+    'email_verified_at', r.email_verified_at,
+    'submitted_at', r.submitted_at,
+    'madrasa_id', r.madrasa_id,
+    'institution_id', r.madrasa_id,
+    'slug', (select m.slug from madrasas m
+              where m.id = r.madrasa_id),
+    'activation_status', (select m.activation_status
+                            from madrasas m
+                           where m.id = r.madrasa_id),
+    'payment_pending', coalesce(
+      (select m.activation_status = 'payment_pending'
+         from madrasas m where m.id = r.madrasa_id), false),
+    'website_enabled', (select m.website_enabled
+                          from madrasas m
+                         where m.id = r.madrasa_id),
+    'subscription_until', (select m.subscription_until
+                             from madrasas m
+                            where m.id = r.madrasa_id),
+    'decided_by', r.decided_by,
+    'decided_at', r.decided_at,
+    'reject_reason', r.reject_reason,
+    'created_at', r.created_at,
+    'updated_at', r.updated_at)
+$$;
+revoke execute on function
+  public.registration_json(public.institution_registrations)
+  from public, anon, authenticated;
+
+notify pgrst, 'reload schema';
+
+-- ---------- যাচাই: সব true হতে হবে ----------
+select
+  'step59' as step,
+  exists (select 1 from information_schema.columns
+           where table_schema = 'public' and table_name = 'madrasas'
+             and column_name = 'website_enabled'
+             and is_nullable = 'NO'
+             and column_default = 'true')
+    as website_enabled_column,
+  to_regprocedure('public.payment_apply_subscription(uuid)')
+    is not null as apply_fn,
+  to_regprocedure('public.admin_set_website(uuid,boolean,text)')
+    is not null as set_website_fn,
+  to_regprocedure('public.admin_subscription_status(uuid)')
+    is not null as subscription_fn,
+  to_regprocedure('public.payment_order_status(uuid)')
+    is not null as order_status_fn,
+  to_regprocedure('public.payment_submit_trx(uuid,text,text,text)')
+    is not null as submit_trx_4arg_fn,
+  to_regprocedure('public.payment_submit_trx(uuid,text,text)')
+    is not null as submit_trx_3arg_fn,
+  to_regprocedure('public.public_site(text)')
+    is not null as public_site_fn,
+  to_regprocedure('public.site_core(text)')
+    is not null as site_core_fn,
+  to_regprocedure('public.super_payment_list(uuid)')
+    is not null as super_payment_list_fn,
+  to_regprocedure('public.super_payment_decide(uuid,uuid,text,text)')
+    is not null as super_payment_decide_fn,
+  has_function_privilege('anon',
+    'public.admin_set_website(uuid,boolean,text)', 'execute')
+    as set_website_anon_ok,
+  has_function_privilege('anon',
+    'public.payment_order_status(uuid)', 'execute')
+    as order_status_anon_ok,
+  has_function_privilege('anon',
+    'public.payment_submit_trx(uuid,text,text,text)', 'execute')
+    as submit_trx_anon_ok,
+  not has_function_privilege('anon',
+    'public.payment_apply_subscription(uuid)', 'execute')
+    as apply_blocked,
+  not has_function_privilege('anon',
+    'public.payment_order_message(uuid)', 'execute')
+    as order_message_blocked,
+  not has_function_privilege('anon',
+    'public.registration_json(public.institution_registrations)',
+    'execute') as registration_json_blocked;
