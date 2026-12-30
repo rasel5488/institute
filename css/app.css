@@ -6190,3 +6190,72 @@ main.panel-main.panel-wide {
   html.ai-print-pin #ai-pin-print{position:absolute;inset:0 auto auto 0;width:100%;box-shadow:none;border:0}
   html.ai-print-pin .no-print{display:none!important}
 }
+
+/* ===== ধাপ৩: রেজিস্ট্রেশন আবেদন (super) + payment pending প্যানেল ===== */
+.reg-seg { max-width: 560px; }
+.reg-seg button.on { background: var(--pa-green, #04543f); color: #fff; font-weight: 700; }
+.reg-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.reg-detail-box { margin: 14px 0; }
+.reg-detail-box textarea { width: 100%; }
+#registrations-card table.list td { vertical-align: top; }
+
+/* payment pending: banner সবসময়, tab bar নিচে শুধু 'পেমেন্ট করুন' */
+.pay-pending-banner {
+  display: flex; justify-content: space-between; align-items: center;
+  flex-wrap: wrap; gap: 12px;
+  background: linear-gradient(120deg, #fff3d6, #ffe7bd);
+  border: 1px solid #f0c36d; border-radius: 18px;
+  padding: 16px 20px; margin-bottom: 22px; color: #6b4a00;
+  box-shadow: 0 10px 26px rgba(180, 120, 20, .14);
+}
+.pay-pending-banner strong { font-size: 1.18rem; display: block; }
+.pay-pending-banner small { display: block; margin-top: 2px; color: #8a6a25; }
+.pay-pending-banner .btn { flex: none; }
+.pa-panel.pa-pay-pending .pa-main { padding-bottom: 118px; }
+.pay-tabbar {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: 18px; z-index: 90;
+  background: #fff; border: 1px solid #eee3cb; border-radius: 999px;
+  padding: 8px; box-shadow: 0 18px 44px rgba(30, 50, 35, .28);
+}
+.pay-tabbar a {
+  display: inline-flex; align-items: center; gap: 12px;
+  background: var(--pa-orange, #f5820b); color: #fff; font-weight: 700;
+  font-size: 1.08rem; text-decoration: none;
+  padding: 10px 30px 10px 12px; border-radius: 999px;
+}
+.pay-tabbar a:hover { background: #dd7206; }
+.pay-tabbar a.active { background: var(--pa-green, #04543f); }
+
+/* ধূসর/blur lock: subscription পেজ ছাড়া সব অংশ — দেখা ও scroll
+   হবে, কিন্তু pointer-events বন্ধ (plus/search-সহ কিছুই চলবে না) */
+.pa-panel.pa-pay-locked .pa-sidebar,
+.pa-panel.pa-pay-locked .pa-topbar,
+.pa-panel.pa-pay-locked .pa-body {
+  filter: grayscale(.88) blur(.7px);
+  opacity: .52;
+  pointer-events: none;
+  user-select: none;
+}
+.renew-opt.is-suggested { border-color: #d4a017; background: #fffaf0; }
+.renew-opt.is-suggested.on { border-color: var(--green); background: #e7f4ec; }
+@media (max-width: 640px) {
+  .pay-tabbar { left: 12px; right: 12px; transform: none; }
+  .pay-tabbar a { display: flex; justify-content: center; }
+  .pay-pending-banner .btn { width: 100%; text-align: center; }
+}
+.pa-body .reg-actions .btn { padding: 8px 18px; }
+
+/* ধাপ৪: পেমেন্ট সফল popup + ওয়েবসাইট পছন্দ */
+.pay-success-back { align-items: center; z-index: 1200; }
+.pay-success { max-width: 480px; text-align: center; padding: 30px 26px; }
+.pay-success-tick {
+  width: 72px; height: 72px; margin: 0 auto 14px; border-radius: 50%;
+  background: linear-gradient(145deg, #22c55e, #15803d); color: #fff;
+  font-size: 2.4rem; line-height: 72px; font-weight: 800;
+  box-shadow: 0 14px 30px rgba(21, 128, 61, .35);
+}
+.pay-success h2 { margin: 0 0 8px; }
+.pay-success-until { font-size: 1.08rem; }
+.pay-success-btns { justify-content: center; flex-wrap: wrap; }
+#website-box .renew-options { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
