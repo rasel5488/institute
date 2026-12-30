@@ -5526,6 +5526,7 @@
     [session.signalInt, session.statusInt, session.timerInt,
       session.ringTimer]
       .forEach((t) => { if (t) clearInterval(t); });
+    if (session.feedbackRaf) cancelAnimationFrame(session.feedbackRaf);
     session.signalInt = session.statusInt = session.timerInt =
       session.ringTimer = null;
     if (session.pc) {
@@ -5622,9 +5623,9 @@
     try {
       return await navigator.mediaDevices.getUserMedia({
         audio: {
-          echoCancellation: { ideal: true },
-          noiseSuppression: { ideal: true },
-          autoGainControl: { ideal: true },
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: false,
           channelCount: { ideal: 1 },
           sampleRate: { ideal: 48000 },
           sampleSize: { ideal: 16 },
@@ -5661,7 +5662,11 @@
       seen.add(t.id);
       pc.addTrack(t, session.stream);
     });
+    document.querySelectorAll("audio.pa-remote-audio")
+      .forEach((el) => { try { el.pause(); } catch (_) {}
+        el.srcObject = null; el.remove(); });
     const audio = document.createElement("audio");
+    audio.className = "pa-remote-audio";
     audio.autoplay = true;
     audio.playsInline = true;
     audio.setAttribute("playsinline", "");
@@ -5687,6 +5692,7 @@
       if (!stream.getTracks().some((t) => t.id === ev.track.id))
         stream.addTrack(ev.track);
       if (audio.srcObject !== stream) audio.srcObject = stream;
+      paCallFeedbackGuard(session, stream);
       audio.muted = false;
       audio.play().catch(() => {
         // autoplay আটকালে প্রথম ছোঁয়াতেই শব্দ চালু হবে।
@@ -5735,11 +5741,51 @@
     };
     return pc;
   }
+
+  // Feedback loop রোধ: দূরের শব্দ জোরে এলে নিজের মাইক সাময়িক
+  // নামিয়ে দেওয়া হয়, যাতে speaker-এর শব্দ mic ধরে আবার
+  // ফিরে না যায় (২ সেকেন্ড পরপর repeat + noise-এর মূল কারণ)।
+  function paCallFeedbackGuard(session, stream) {
+    if (session.feedbackGuardOn) return;
+    session.feedbackGuardOn = true;
+    try {
+      const ctx = paCallToneCtx();
+      if (!ctx) return;
+      const src = ctx.createMediaStreamSource(stream);
+      const an = ctx.createAnalyser();
+      an.fftSize = 512;
+      src.connect(an);
+      const buf = new Uint8Array(an.frequencyBinCount);
+      let ducked = false, quietSince = 0;
+      const tick = () => {
+        if (session.done) return;
+        an.getByteTimeDomainData(buf);
+        let peak = 0;
+        for (const v of buf) peak = Math.max(peak, Math.abs(v - 128));
+        const loud = peak > 42;
+        if (loud && !ducked && !session.muted && session.stream) {
+          ducked = true;
+          session.stream.getAudioTracks()
+            .forEach((t) => { t.enabled = false; });
+        } else if (!loud && ducked) {
+          if (!quietSince) quietSince = Date.now();
+          if (Date.now() - quietSince > 350) {
+            ducked = false; quietSince = 0;
+            if (!session.muted && session.stream)
+              session.stream.getAudioTracks()
+                .forEach((t) => { t.enabled = true; });
+          }
+        } else if (loud) quietSince = 0;
+        session.feedbackRaf = requestAnimationFrame(tick);
+      };
+      tick();
+    } catch (_) {}
+  }
   // ICE আটকালে caller একবার ICE restart offer পাঠায়; guardian
   // নতুন offer পেয়ে আবার answer দেয় (নিচে renegotiation)।
   function paCallMaybeRestart(session, delay) {
     if (session.done || session.kind !== "caller" ||
-        session.restarted || !session.pc) return false;
+        session.restarted || session.connectedOnce || !session.pc) return false;
     session.restarted = true;
     const go = async () => {
       if (session.done || !session.pc) return;
@@ -5785,6 +5831,11 @@
   }
   async function paCallApplySignal(session, sig) {
     if (!sig || session.done) return;
+    const sigId = Number(sig.id);
+    if (Number.isFinite(sigId)) {
+      if (session.processedSignals.has(sigId)) return;
+      session.processedSignals.add(sigId);
+    }
     const kind = String(sig.kind || "").toLowerCase();
     // অবস্থার signal: payload লাগে না ({} বা খালি আসতে পারে)।
     // নিজের পাঠানো ফিরে এলেও ক্ষতি নেই — নিজে কাটলে done আগেই
@@ -5822,7 +5873,8 @@
     try {
       if (kind === "offer" && session.kind === "guardian") {
         const desc = paCallSdpOf(payload, "offer");
-        if (!desc) return;
+        if (!desc || session.seenSdp.has(desc.sdp)) return;
+        session.seenSdp.add(desc.sdp);
         await session.pc.setRemoteDescription(desc);
         session.remoteSet = true;
         await paCallFlushIce(session);
@@ -5833,7 +5885,8 @@
           { type: answer.type, sdp: paCallTuneSdp(answer.sdp) });
       } else if (kind === "answer" && session.kind === "caller") {
         const desc = paCallSdpOf(payload, "answer");
-        if (!desc) return;
+        if (!desc || session.seenSdp.has(desc.sdp)) return;
+        session.seenSdp.add(desc.sdp);
         await session.pc.setRemoteDescription(desc);
         session.remoteSet = true;
         session.ringing = false;
@@ -5919,6 +5972,7 @@
       remoteAudio: null, back: null, ringing: true, answered: false,
       incoming: false, done: false, muted: false, remoteSet: false,
       iceQueue: [], sentIce: new Set(), lastSignalId: 0,
+      processedSignals: new Set(), seenSdp: new Set(),
       signalInt: null, statusInt: null, timerInt: null,
       signalPolling: false, statusPolling: false, connectedAt: 0,
       ringTimer: null, answering: false, ringInt: null,
