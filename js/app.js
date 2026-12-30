@@ -7706,36 +7706,42 @@
 
 
   // ---------- অ্যাডমিন: সাবস্ক্রিপশন ও রিনিউ (শুধু প্রতিষ্ঠান অ্যাডমিন) ----------
+  // Rasel-এর নির্দেশ (2026-12-30): homepage-এর payment page
+  // (pathangon.com/payment) হুবহু এখানে — package, মাসিক/বার্ষিক,
+  // website/app/both, দাম, অর্ডার তৈরি, payment modal (বিকাশ/নগদ/
+  // রকেট), নম্বর, TrxID, polling, success সব same same।
+  // পার্থক্য শুধু: প্রতিষ্ঠান ID/নাম/যোগাযোগের নম্বর চাওয়া হয় না —
+  // login করা প্রতিষ্ঠান token থেকেই চেনা হয়।
   async function pageAdminSubscription() {
     if (!adminGuard()) return;
-    // শিক্ষক/হিসাবরক্ষক সরাসরি ঠিকানা লিখলেও কার্ড/RPC কিছুই নয় —
-    // নীরবে ছাত্র পেজে ফেরত (প্যানেলে এই অংশের কোনো চিহ্ন থাকবে না)
     if (!isInstitutionAdmin()) { location.hash = "#/admin/students"; return; }
     adminShell("subscription", `<div class="spinner">লোড হচ্ছে…</div>`);
     let status = null, statusErr = null;
     try { status = await fetchSubscriptionStatus(true); }
     catch (e) { statusErr = e; }
-    if (!isInstitutionAdmin()) return; // লোডের মধ্যে লগআউট/ভূমিকা বদল
+    if (!isInstitutionAdmin()) return;
     const bk = paymentBkash();
-    // ধাপ৪: payment pending হলেও অর্ডার চালু — উপযুক্ত প্যাকেজটা
-    // badge-সহ আগে বেছে থাকবে, যেকোনোটা বেছে পেমেন্ট করা যাবে।
-    // পেমেন্ট মিললেই প্রতিষ্ঠান live, ধূসর প্যানেল খুলে যাবে।
     const payPendingSub = activationPendingOf(status) || isPaymentPending();
     const suggestedPkg = suggestedPackageOf(status) ||
       suggestedPackageOf(store.admin);
+    const hasPkg = !!(status && (status.has_package || SUB_PACKAGES[status.package]));
+    const instName = (status && status.institution_name) || settings().name || "";
+    const instCode = (status && status.public_code) || "";
     const pkgBtns = Object.entries(SUB_PACKAGES).map(([k, p]) => `
-      <button type="button" class="renew-opt${k === suggestedPkg ? " is-suggested" : ""}" data-sub-package="${k}" aria-pressed="false">
+      <button type="button" class="pay-pkg-btn${k === suggestedPkg && payPendingSub ? " is-suggested" : ""}" data-sub-package="${k}" aria-pressed="false">
         <strong>${p.name} প্যাকেজ${k === suggestedPkg && payPendingSub
           ? ` <span class="badge warn">আপনার জন্য উপযুক্ত</span>` : ""}</strong>
         <span>${p.limit}</span>
-        <span>মাসিক ${taka(p.monthly)} · বার্ষিক ${taka(p.yearly)}</span>
+        <span class="pay-pkg-price">মাসে ${taka(p.monthly)} · বছরে ${taka(p.yearly)}</span>
       </button>`).join("");
-    const prodBtns = Object.entries(SUB_PRODUCTS).map(([k, t]) => `
-      <button type="button" class="renew-opt" data-sub-product="${k}" aria-pressed="false">
-        <strong>${t}</strong>
+    const prodBtns = [
+      ["website", "শুধু ওয়েবসাইট", "প্রতিষ্ঠানের ওয়েবসাইট"],
+      ["app", "শুধু অ্যাপ", "ম্যানেজমেন্ট অ্যাপ"],
+      ["both", "দুটোই", "ওয়েবসাইট ও অ্যাপ"],
+    ].map(([k, t, s]) => `
+      <button type="button" class="pay-pkg-btn" data-sub-product="${k}" aria-pressed="false">
+        <strong>${t}</strong><span>${s}</span>
       </button>`).join("");
-    // ধাপ৪: ওয়েবসাইট পছন্দ — চালু/বন্ধ + টেমপ্লেট ১-৫।
-    // payment pending অবস্থাতেও বেছে রাখা যাবে।
     const instType = (status && status.institution_type) ||
       settings().institution_type || (isSchool() ? "school" : "madrasa");
     const tplPrefix = instType === "school" ? "school" : "madrasa";
@@ -7756,6 +7762,12 @@
     const tplBtns = [1, 2, 3, 4, 5].map((n) => `
       <button type="button" class="renew-opt" data-website-template="${tplPrefix}-${n}"
         aria-pressed="false"><strong>টেমপ্লেট ${bnDigits(n)}</strong></button>`).join("");
+    const methodBtn = (key, label, logo) => `
+      <button type="button" class="pay-method-btn method-${key}" data-pay-method="${key}" aria-pressed="false">
+        <span class="pay-method-logo"><img src="/images/${logo}" alt="${label}" loading="lazy"></span>
+        <span class="pay-method-name">${label}${key === "rocket" ? " (শীঘ্রই আসছে)" : ""}</span>
+        <span class="pay-method-check"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span>
+      </button>`;
     adminShell("subscription", `
       <div id="sub-card-slot">${status
         ? subscriptionCardHtml(status, true)
@@ -7765,79 +7777,114 @@
              "। কিছুক্ষণ পরে আবার চেষ্টা করুন।")}
            <div class="btn-row"><button class="btn plain" id="sub-retry">আবার চেষ্টা করুন</button></div>
            </section>`}</div>
-      <section class="card" id="renew-box">
-        <h2>${status && (status.has_package || SUB_PACKAGES[status.package])
-          ? "সাবস্ক্রিপশন রিনিউ" : "প্যাকেজ নিন"}</h2>
-        <p class="muted">${payPendingSub
-          ? "আপনার ছাত্রসংখ্যা অনুযায়ী উপযুক্ত প্যাকেজটি আগে বেছে রাখা হয়েছে — চাইলে যেকোনো প্যাকেজ বেছে নিতে পারবেন। প্যাকেজ, মেয়াদ ও পণ্য বেছে অর্ডার তৈরি করুন, তারপর বিকাশ বা নগদে টাকা পাঠিয়ে ট্রানজেকশন আইডি জমা দিন। পেমেন্ট মিললেই সব চালু হবে।"
-          : `প্যাকেজ, মেয়াদ ও পণ্য বেছে অর্ডার তৈরি করুন, তারপর বিকাশ বা
-          নগদে টাকা পাঠিয়ে ট্রানজেকশন আইডি জমা দিন। লগইন থাকায় আপনার
-          প্রতিষ্ঠান নিজে থেকেই চেনা হবে — আলাদা আইডি বসাতে হবে না।`}</p>
-        ${bk.ready ? "" : alertBox("info",
-          "পেমেন্ট নম্বর শীঘ্রই জানানো হবে — নম্বর বসানো হলেই এখান থেকে পেমেন্ট করা যাবে।")}
-        <div id="renew-msg"></div>
-        <h3>১. প্যাকেজ বেছে নিন</h3>
-        <div class="renew-options">${pkgBtns}</div>
-        <h3>২. মেয়াদ</h3>
-        <div class="seg sub-seg" role="group" aria-label="মেয়াদ">
-          <button type="button" data-sub-billing="monthly">মাসিক</button>
-          <button type="button" data-sub-billing="yearly">বার্ষিক</button>
+      <div class="pa-paypage" id="renew-box">
+      ${bk.ready ? "" : `<p class="pay-notice"><strong>বিকাশ নম্বর শীঘ্রই জানানো হবে।</strong> অনলাইন পেমেন্ট এখনো চালু হয়নি, তাই এখন অর্ডার নেওয়া হচ্ছে না।</p>`}
+      <div class="pay-card">
+        <h2 class="pay-card-title">প্যাকেজ বেছে নিন</h2>
+        ${payPendingSub ? `<p>আপনার ছাত্রসংখ্যা অনুযায়ী উপযুক্ত প্যাকেজটি আগে বেছে রাখা হয়েছে — চাইলে যেকোনো প্যাকেজ বেছে নিতে পারবেন। পেমেন্ট মিললেই সব চালু হবে।</p>` : ""}
+        <div class="pay-pkg-grid" role="group" aria-label="প্যাকেজ বেছে নিন">${pkgBtns}</div>
+        <div class="billing-switch pay-billing" role="group" aria-label="মাসিক বা বার্ষিক বেছে নিন">
+          <button type="button" class="billing-opt" data-sub-billing="monthly" aria-pressed="false">মাসিক</button>
+          <button type="button" class="billing-opt" data-sub-billing="yearly" aria-pressed="false">বার্ষিক<span class="billing-badge">৩৫% পর্যন্ত ছাড়</span></button>
         </div>
-        <h3>৩. পণ্য</h3>
-        <div class="renew-options">${prodBtns}</div>
+        <h3 class="pay-subtitle">কী নিতে চান?</h3>
+        <div class="pay-pkg-grid pay-product-grid" role="group" aria-label="ওয়েবসাইট, অ্যাপ বা দুটোই বেছে নিন">${prodBtns}</div>
+        <p class="pay-product-note">যেটাই বেছে নিন, প্যাকেজের দাম একই থাকবে।</p>
         <div id="renew-product-note"></div>
-        <div class="sub-summary" id="renew-summary"></div>
-        <div class="btn-row">
-          <button class="btn" id="renew-create" ${bk.ready ? "" : "disabled"}>অর্ডার তৈরি করুন</button>
-          <span class="muted" id="renew-lock-note" hidden>অর্ডার তৈরি হয়ে গেছে — বাছাই বদলাতে নিচে "নতুন অর্ডার শুরু করুন" চাপুন।</span>
+        <div class="pay-summary"><div><span>আপনার পছন্দ</span>
+          <strong id="sum-package">—</strong><span id="sum-billing">—</span><span id="sum-product">—</span></div>
+          <div class="pay-summary-amount"><span>মোট দিতে হবে</span><strong id="sum-amount">—</strong></div></div>
+        ${bk.ready ? `<p class="pay-number-preview">টাকা পাঠাতে পারবেন বিকাশ, নগদ-এ। অর্ডার তৈরি হলে পেমেন্ট উইন্ডোতে নম্বর দেখাবে।</p>` : ""}
+        <p class="pay-lock-note" id="renew-lock-note" hidden>অর্ডার তৈরি হয়ে গেছে, তাই প্যাকেজ এখন বদলানো যাবে না। বদলাতে চাইলে নিচে “নতুন অর্ডার শুরু করুন” চাপুন।</p>
+      </div>
+      <div class="pay-card">
+        <div class="pay-step-head"><span class="step-no num">১</span>
+          <h2>${hasPkg ? "রিনিউ অর্ডার তৈরি করুন" : "অর্ডার তৈরি করুন"}</h2></div>
+        <div class="pay-renew-done" style="margin-top:0">পেমেন্ট হবে এই প্রতিষ্ঠানের জন্য:
+          <strong>${esc(instName || "আপনার প্রতিষ্ঠান")}</strong>${instCode
+            ? ` (আইডি: <span dir="ltr">${esc(instCode)}</span>)` : ""}।
+          লগইন থাকায় প্রতিষ্ঠান নিজে থেকেই চেনা হবে — আইডি, নাম বা
+          যোগাযোগের নম্বর দিতে হবে না।</div>
+        <div id="renew-msg"></div>
+        <p style="margin-top:16px"><button type="button" id="renew-create"
+          class="btn btn-teal btn-block" ${bk.ready ? "" : "disabled"}>অর্ডার তৈরি করুন</button></p>
+      </div>
+      <div class="pay-card" id="pay-order-card" hidden>
+        <div class="pay-step-head"><span class="step-no num">২</span><h2>অর্ডার তৈরি হয়েছে</h2></div>
+        <p class="pay-order-line">আপনার অর্ডার নম্বর: <strong id="renew-order-code" dir="ltr">—</strong>
+          <span>(নিজের কাছে রেখে দিন)</span></p>
+        <p>এবার পেমেন্ট উইন্ডোতে বিকাশ বা নগদ বেছে টাকা পাঠিয়ে (রকেট শীঘ্রই আসছে) ট্রানজেকশন আইডি জমা দিন।</p>
+        <button type="button" id="pay-open-btn" class="btn btn-primary btn-block">পেমেন্ট করুন</button>
+        <p class="pay-alt"><button type="button" id="renew-reset" class="pay-reset-btn">নতুন অর্ডার শুরু করুন</button></p>
+      </div>
+      <div class="pay-card pay-help-card">
+        <h2 class="pay-card-title">পেমেন্টে সমস্যা বা দেরি হলে যোগাযোগ করুন</h2>
+        <p>টাকা পাঠানোর পর যাচাই হতে দেরি হলে বা কোনো সমস্যা হলে এখান থেকেই সরাসরি যোগাযোগ করুন। অর্ডার নম্বর ও ট্রানজেকশন আইডি (TrxID) জানালে আমরা যাচাই করে চালু করে দেব।</p>
+        <div class="pay-help-actions">
+          <a class="btn btn-teal pay-help-btn" href="https://wa.me/8801606446847" target="_blank" rel="noopener">WhatsApp-এ মেসেজ করুন: <span dir="ltr">01606446847</span></a>
+          <a class="btn btn-ghost pay-help-btn" href="mailto:pathangon26@gmail.com">ইমেইল করুন: <span dir="ltr">pathangon26@gmail.com</span></a>
         </div>
-        <div id="renew-step2" hidden>
-          <h3>৪. বিকাশ বা নগদে টাকা পাঠান</h3>
-          <p>অর্ডার কোড: <strong dir="ltr" id="renew-order-code">—</strong>
-            <span class="muted">(নিজের কাছে রেখে দিন)</span></p>
-          <div class="sub-grid">
-            <div class="sub-stat"><span>বিকাশ নম্বর</span>
-              <strong dir="ltr" id="renew-bkash-number">${esc(bk.number)}</strong>
-              <button type="button" class="btn plain small" id="renew-copy-number">নম্বর কপি করুন</button></div>
-            <div class="sub-stat"><span>নগদ নম্বর (একই নম্বর)</span>
-              <strong dir="ltr" id="renew-nagad-number">${esc(bk.number)}</strong>
-              <button type="button" class="btn plain small" id="renew-copy-number-nagad">নম্বর কপি করুন</button></div>
-            <div class="sub-stat"><span>পরিমাণ</span>
-              <strong id="renew-amount">—</strong>
-              <button type="button" class="btn plain small" id="renew-copy-amount">পরিমাণ কপি করুন</button></div>
+      </div>
+      <div id="pay-modal" class="pay-modal" hidden>
+        <div class="pay-modal-overlay" id="pay-modal-overlay"></div>
+        <div class="pay-modal-box" role="dialog" aria-modal="true" aria-labelledby="pay-modal-title">
+          <button type="button" id="pay-modal-close" class="pay-modal-close" aria-label="পেমেন্ট উইন্ডো বন্ধ করুন"><svg class="ic" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+          <h2 id="pay-modal-title" class="pay-modal-title">পেমেন্ট করুন</h2>
+          <div class="pay-steps" aria-label="পেমেন্টের ধাপ">
+            <span class="pay-step done"><span class="pay-step-dot"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span>অর্ডার</span>
+            <span class="pay-step-line"></span>
+            <span class="pay-step now" id="pay-step-pay"><span class="pay-step-dot num">২</span>পেমেন্ট</span>
+            <span class="pay-step-line"></span>
+            <span class="pay-step" id="pay-step-confirm"><span class="pay-step-dot num">৩</span>কনফার্ম</span>
           </div>
-          <p class="muted">বিকাশ বা নগদ — যেকোনো একটিতে উপরের একই নম্বরে
-            ঠিক <strong id="renew-amount-inline">—</strong>
-            টাকা পাঠান। কম বা বেশি পাঠালে পেমেন্ট মেলাতে দেরি হতে পারে।</p>
-          <h3>৫. পাঠানো নম্বর ও ট্রানজেকশন আইডি জমা দিন</h3>
-          <p class="muted">যে নম্বর থেকে টাকা পাঠিয়েছেন সেই নম্বর, TrxID ও
-            পরিমাণ — তিনটাই SMS-এর সঙ্গে মিললেই পেমেন্ট যাচাই হবে।</p>
-          <div id="renew-trx-msg"></div>
-          <form id="renew-trx-form">
-            <label>কোন মাধ্যমে টাকা পাঠিয়েছেন</label>
-            <div class="seg sub-seg" role="group" aria-label="পেমেন্টের মাধ্যম">
-              <button type="button" data-pay-method="bkash" class="on"
-                aria-pressed="true">বিকাশ</button>
-              <button type="button" data-pay-method="nagad"
-                aria-pressed="false">নগদ</button>
+          <div class="pay-renew-confirm pay-step2-renew">
+            <span class="pay-renew-label">পেমেন্ট হচ্ছে এই প্রতিষ্ঠানের জন্য</span>
+            <strong class="pay-renew-name">${esc(instName || "আপনার প্রতিষ্ঠান")}</strong>
+            ${instCode ? `<span class="pay-renew-meta">আইডি: <span dir="ltr">${esc(instCode)}</span></span>` : ""}
+            <p class="pay-renew-question">টাকা পাঠানোর আগে নামটি আরেকবার মিলিয়ে নিন — এই প্রতিষ্ঠানের জন্যই টাকা পাঠাচ্ছেন তো?</p>
+          </div>
+          <p class="pay-order-line pay-modal-order">অর্ডার নম্বর: <strong id="pay-order-code" dir="ltr">—</strong></p>
+          <div class="pay-methods" role="group" aria-label="পেমেন্ট মাধ্যম বেছে নিন">
+            ${methodBtn("bkash", "বিকাশ", "bkash-logo.svg")}
+            ${methodBtn("nagad", "নগদ", "nagad-logo.svg")}
+            ${methodBtn("rocket", "রকেট", "rocket-logo.svg")}
+          </div>
+          <div class="pay-boxes">
+            <div class="pay-big-box pay-method-box">
+              <span id="pay-method-label">এই বিকাশ নম্বরে পাঠান</span>
+              <div class="pay-big-row"><strong id="pay-method-number" class="pay-big-number" dir="ltr">${esc(bk.number || "—")}</strong>
+              <button type="button" id="pay-copy-number" class="btn btn-ghost pay-copy-btn">নম্বর কপি করুন</button></div>
+              <p id="pay-method-note" class="pay-method-note" hidden></p>
             </div>
-            <label>যে নম্বর থেকে টাকা পাঠিয়েছেন</label>
-            <input id="renew-sender" type="tel" inputmode="numeric" dir="ltr"
-              autocomplete="tel" placeholder="01XXXXXXXXX" required>
-            <label>ট্রানজেকশন আইডি (TrxID)</label>
-            <input id="renew-trx" dir="ltr" autocomplete="off"
-              placeholder="যেমন: ABC123XYZ" required>
-            <div class="btn-row">
-              <button class="btn" type="submit" id="renew-trx-btn">নম্বর ও ট্রানজেকশন আইডি জমা দিন</button>
-              <button class="btn plain" type="button" id="renew-reset">নতুন অর্ডার শুরু করুন</button>
+            <div class="pay-big-box pay-amount-box"><span>পাঠাতে হবে ঠিক</span>
+              <div class="pay-big-row"><strong id="pay-amount" class="pay-big-amount">—</strong>
+              <button type="button" id="pay-copy-amount" class="btn btn-ghost pay-copy-btn">পরিমাণ কপি করুন</button></div>
+              <p class="pay-method-note">কম বা বেশি পাঠালে যাচাই মিলবে না — ঠিক এই পরিমাণটাই পাঠান।</p>
             </div>
+          </div>
+          <form id="pay-trx-form" class="pay-form" novalidate>
+            <label>আপনার মোবাইল নম্বর <span class="pay-label-note">(যে নম্বর থেকে টাকা পাঠিয়েছেন)</span>
+              <input id="renew-sender" type="tel" inputmode="numeric" required autocomplete="tel" dir="ltr" placeholder="01XXXXXXXXX"></label>
+            <label>ট্রানজেকশন আইডি (TrxID)
+              <input id="renew-trx" required autocomplete="off" autocapitalize="characters" dir="ltr" placeholder="যেমন: 9HX7K2LMNP"></label>
+            <button type="submit" id="renew-trx-btn" class="btn btn-primary btn-block pay-submit-btn">পেমেন্ট জমা দিন</button>
+            <p id="renew-trx-msg" class="lead-msg" role="status"></p>
           </form>
-          <div id="renew-status" hidden></div>
-          <div class="btn-row">
-            <button class="btn plain" type="button" id="renew-recheck" hidden>অবস্থা আবার চেক করুন</button>
+          <div id="renew-status" class="pay-status" hidden role="status">
+            <div id="pay-status-icon" class="pay-status-icon" hidden></div>
+            <h3 id="pay-status-title"></h3>
+            <p id="pay-status-text"></p>
+            <div id="pay-support" class="pay-support" hidden>
+              <p class="pay-support-title">পেমেন্টে সমস্যা বা দেরি হলে যোগাযোগ করুন</p>
+              <p><a href="https://wa.me/8801606446847" target="_blank" rel="noopener">WhatsApp-এ মেসেজ করুন: <span dir="ltr">01606446847</span></a></p>
+              <p><a href="mailto:pathangon26@gmail.com">ইমেইল করুন: <span dir="ltr">pathangon26@gmail.com</span></a></p>
+            </div>
+            <button type="button" id="renew-recheck" class="btn btn-teal" hidden>আবার চেক করুন</button>
           </div>
+          <p class="pay-modal-safe">নম্বর, TrxID ও পরিমাণ — তিনটাই মিললেই পেমেন্ট যাচাই হবে।</p>
         </div>
-      </section>
+      </div>
+      </div>
       <section class="card" id="website-box">
         <h2>ওয়েবসাইট</h2>
         <p class="muted">ওয়েবসাইট চালু বা বন্ধ রাখুন, আর পছন্দের টেমপ্লেট
@@ -7863,14 +7910,16 @@
     const retry = document.getElementById("sub-retry");
     if (retry) retry.onclick = () => pageAdminSubscription();
 
-    // ----- রিনিউ ফ্লোর অবস্থা -----
+    // ----- পেমেন্ট ফ্লোর অবস্থা (homepage payment.js-এর মতোই) -----
     const selected = { package: (payPendingSub && suggestedPkg) || "medium",
       billing: "yearly", product: "both" };
-    let order = null; // { order_id, order_code, amount }
-    let trxSubmitted = false;
+    let order = null, trxSubmitted = false;
     let pollTimer = null, pollCount = 0;
+    let payMethod = "bkash";
     const $ = (id) => document.getElementById(id);
     const expectedAmount = () => SUB_PACKAGES[selected.package][selected.billing];
+    const PROD_LABEL = { website: "শুধু ওয়েবসাইট", app: "শুধু অ্যাপ",
+      both: "ওয়েবসাইট ও অ্যাপ দুটোই" };
     function renderSelection() {
       document.querySelectorAll("[data-sub-package]").forEach((b) => {
         const on = b.dataset.subPackage === selected.package;
@@ -7884,6 +7933,11 @@
         const on = b.dataset.subBilling === selected.billing;
         b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on));
       });
+      const p = SUB_PACKAGES[selected.package];
+      $("sum-package").textContent = p.name + " প্যাকেজ (" + p.limit + ")";
+      $("sum-billing").textContent = selected.billing === "yearly" ? "বার্ষিক" : "মাসিক";
+      $("sum-product").textContent = PROD_LABEL[selected.product];
+      $("sum-amount").textContent = taka(expectedAmount());
       const pNote = $("renew-product-note");
       if (pNote) pNote.innerHTML = selected.product === "app"
         ? alertBox("info", "শুধু অ্যাপ নিলে পেমেন্টের পর ওয়েবসাইট বন্ধ " +
@@ -7891,11 +7945,6 @@
         : selected.product === "website"
         ? alertBox("info", "শুধু ওয়েবসাইট নিলে ওয়েবসাইট চালু থাকবে।")
         : "";
-      $("renew-summary").innerHTML =
-        `<span>${esc(SUB_PACKAGES[selected.package].name)} প্যাকেজ</span>` +
-        `<span>${selected.billing === "yearly" ? "বার্ষিক" : "মাসিক"}</span>` +
-        `<span>${esc(SUB_PRODUCTS[selected.product])}</span>` +
-        `<strong>মোট ${taka(expectedAmount())}</strong>`;
     }
     document.querySelectorAll("[data-sub-package]").forEach((b) => b.onclick = () => {
       if (order) return; selected.package = b.dataset.subPackage; renderSelection();
@@ -7914,15 +7963,9 @@
     }
     function saveOrder() {
       try { sessionStorage.setItem("pa_admin_renew_order", JSON.stringify({
-        order, selected, trxSubmitted,
-        public_code: (status && status.public_code) || "",
+        order, selected, trxSubmitted, method: payMethod,
+        public_code: instCode,
       })); } catch (_) {}
-    }
-    function showOrderSteps() {
-      $("renew-step2").hidden = false;
-      $("renew-order-code").textContent = order.order_code || "—";
-      $("renew-amount").textContent = taka(order.amount);
-      $("renew-amount-inline").textContent = taka(order.amount);
     }
     function copyText(text, btn) {
       const done = () => { const old = btn.textContent;
@@ -7938,23 +7981,59 @@
         ta.remove();
       }
     }
-    $("renew-copy-number").onclick = (e) => copyText(bk.number, e.currentTarget);
-    $("renew-copy-number-nagad").onclick = (e) => copyText(bk.number, e.currentTarget);
-    $("renew-copy-amount").onclick = (e) => { if (order) copyText(String(order.amount), e.currentTarget); };
+    $("pay-copy-number").onclick = (e) => { if (bk.number) copyText(bk.number, e.currentTarget); };
+    $("pay-copy-amount").onclick = (e) => { if (order) copyText(String(order.amount), e.currentTarget); };
 
-    // পেমেন্টের মাধ্যম: বিকাশ / নগদ (দুটোতেই একই নম্বর)
-    let payMethod = "bkash";
-    document.querySelectorAll("[data-pay-method]").forEach((b) =>
-      b.onclick = () => {
-        payMethod = b.dataset.payMethod;
-        document.querySelectorAll("[data-pay-method]").forEach((x) => {
-          const on = x.dataset.payMethod === payMethod;
-          x.classList.toggle("on", on);
-          x.setAttribute("aria-pressed", String(on));
-        });
+    // মাধ্যম: বিকাশ/নগদ একই নম্বর; রকেট শীঘ্রই আসছে (homepage-এর মতো)
+    const METHOD_NAME = { bkash: "বিকাশ", nagad: "নগদ", rocket: "রকেট" };
+    function renderMethod() {
+      document.querySelectorAll("[data-pay-method]").forEach((b) => {
+        const on = b.dataset.payMethod === payMethod;
+        b.classList.toggle("on", on);
+        b.setAttribute("aria-pressed", String(on));
       });
+      $("pay-method-label").textContent = "এই " + METHOD_NAME[payMethod] + " নম্বরে পাঠান";
+      const note = $("pay-method-note");
+      if (payMethod === "rocket") {
+        $("pay-method-number").textContent = "শীঘ্রই আসছে";
+        $("pay-copy-number").disabled = true;
+        note.textContent = "রকেট মাধ্যমে পেমেন্ট শীঘ্রই আসছে। এখন অন্য মাধ্যম বেছে নিন।";
+        note.hidden = false;
+        $("renew-trx-btn").disabled = true;
+      } else {
+        $("pay-method-number").textContent = bk.number || "—";
+        $("pay-copy-number").disabled = !bk.number;
+        note.hidden = true;
+        if (!$("renew-status").classList.contains("ok"))
+          $("renew-trx-btn").disabled = false;
+      }
+    }
+    document.querySelectorAll("[data-pay-method]").forEach((b) =>
+      b.onclick = () => { payMethod = b.dataset.payMethod; renderMethod(); saveOrder(); });
 
-    // ধাপ: অর্ডার তৈরি (লগইন টোকেনেই প্রতিষ্ঠান চেনা)
+    function openModal() {
+      if (!order) return;
+      renderMethod();
+      $("pay-modal").hidden = false;
+      document.body.classList.add("pay-modal-open");
+    }
+    function closeModal() {
+      const m = $("pay-modal"); if (m) m.hidden = true;
+      document.body.classList.remove("pay-modal-open");
+    }
+    $("pay-open-btn").onclick = openModal;
+    $("pay-modal-close").onclick = closeModal;
+    $("pay-modal-overlay").onclick = closeModal;
+    function showOrderSteps(openNow) {
+      $("pay-order-card").hidden = false;
+      $("renew-order-code").textContent = order.order_code || "—";
+      $("pay-order-code").textContent = order.order_code || "—";
+      $("pay-amount").textContent = taka(order.amount);
+      renderMethod();
+      if (openNow) openModal();
+    }
+
+    // ধাপ ১: অর্ডার তৈরি (token-এই প্রতিষ্ঠান — ID/নাম/নম্বর নয়)
     $("renew-create").onclick = async (e) => {
       if (!bk.ready || order || !isInstitutionAdmin()) return;
       const btn = e.currentTarget, msg = $("renew-msg");
@@ -7973,41 +8052,55 @@
         order = { order_id: oid, order_code: (r && r.order_code) || "",
           amount: (r && r.amount != null) ? Number(r.amount) : expectedAmount() };
         trxSubmitted = false;
-        saveOrder(); lockSelection(true); showOrderSteps();
+        saveOrder(); lockSelection(true);
         btn.textContent = "অর্ডার তৈরি হয়েছে";
-        $("renew-step2").scrollIntoView({ behavior: "smooth", block: "start" });
+        showOrderSteps(true);
       } catch (err) {
         msg.innerHTML = alertBox("error", err.message);
         btn.disabled = false; btn.textContent = "অর্ডার তৈরি করুন";
       }
     };
 
-    // অবস্থা: সফল দাবি শুধু সার্ভার মিল/অনুমোদন বললেই
-    const PAY_OK = ["approved", "matched", "paid", "success", "successful",
-      "verified", "confirmed", "completed"];
-    const PAY_BAD = ["amount_mismatch", "sender_mismatch", "mismatch",
-      "rejected", "failed",
-      "invalid", "expired", "cancelled", "canceled", "duplicate"];
+    // অবস্থা (homepage payment.js-এর status ব্যবস্থা হুবহু)
+    const PAY_OK = ["matched", "approved"];
+    const PAY_BAD = ["amount_mismatch", "sender_mismatch", "rejected", "expired"];
+    const FAIL_TITLES = {
+      sender_mismatch: "পাঠানো নম্বর মেলেনি",
+      amount_mismatch: "পরিমাণ মেলেনি",
+      rejected: "অর্ডার বাতিল হয়েছে",
+      expired: "অর্ডারের মেয়াদ শেষ",
+    };
+    const ICON_TICK = '<svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+    const ICON_CROSS = '<svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
     function stopPoll() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
     function startPoll() {
-      if (pollTimer) return; // চলমান polling-এর হিসাব আবার শুরু নয় (নইলে কখনো থামে না)
+      stopPoll();
+      if (pollCount >= 15) { pollTimedOut(); return; }
       pollTimer = setInterval(() => {
         pollCount++;
-        if (pollCount > 15 || !order || !$("renew-status")) { stopPoll(); return; }
+        if (pollCount > 15 || !order || !$("renew-status")) {
+          stopPoll(); if (order && $("renew-status")) pollTimedOut(); return;
+        }
         checkStatus(true);
       }, 20000);
     }
-    window.addEventListener("hashchange", stopPoll, { once: true });
+    window.addEventListener("hashchange", () => { stopPoll(); closeModal(); }, { once: true });
+    function setStepDone() {
+      ["pay-step-pay", "pay-step-confirm"].forEach((id) => {
+        const el = $(id); if (!el) return;
+        el.className = "pay-step done";
+        el.querySelector(".pay-step-dot").innerHTML =
+          '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+      });
+    }
     async function refreshCard() {
       try {
         const d = await fetchSubscriptionStatus(true);
         const slot = $("sub-card-slot");
         if (d && slot) slot.innerHTML = subscriptionCardHtml(d, true);
-      } catch (_) { /* কার্ড আগেরটাই থাকবে */ }
+      } catch (_) {}
     }
     let paySuccessShown = false;
-    // ধাপ৪: পেমেন্ট মিললে সফল popup — মেয়াদসহ; store-এ live
-    // sync করে ধূসর খোলা, প্যানেলের হোমে যাওয়ার বোতাম।
     function showPaySuccess(message, extra) {
       extra = extra || {};
       const until = extra.subscription_until ||
@@ -8034,14 +8127,40 @@
         </div></div>`;
       document.body.appendChild(back);
       back.querySelector("#pay-success-home").onclick = () => {
-        back.remove();
+        back.remove(); closeModal();
         if ((location.hash || "") === "#/admin/home") pageAdminHome();
         else location.hash = "#/admin/home";
       };
       back.querySelector("#pay-success-stay").onclick = () => {
-        back.remove();
-        pageAdminSubscription(); // ধূসর/ব্যানার ছাড়া নতুন করে আঁকা
+        back.remove(); closeModal();
+        pageAdminSubscription();
       };
+    }
+    function pollTimedOut() {
+      const box = $("renew-status");
+      box.hidden = false;
+      box.className = "pay-status wait";
+      $("pay-status-icon").hidden = true;
+      $("pay-status-title").textContent = "যাচাইয়ে সময় লাগছে";
+      $("pay-status-text").textContent =
+        "অনেকক্ষণ ধরে পেমেন্টের SMS-এর সঙ্গে মেলেনি, তাই নিজে থেকে চেক করা বন্ধ করা হয়েছে। " +
+        "কিছুক্ষণ পরে নিচের বোতামে আবার চেক করুন, অথবা সাপোর্টে যোগাযোগ করুন। " +
+        "টাকা পাঠিয়ে থাকলে অর্ডার নম্বর ও ট্রানজেকশন আইডি নিজের কাছে রাখুন।";
+      $("renew-recheck").hidden = false;
+      $("pay-support").hidden = false;
+    }
+    function showProcessing() {
+      const box = $("renew-status");
+      box.hidden = false;
+      box.className = "pay-status wait processing";
+      const icon = $("pay-status-icon");
+      icon.hidden = false;
+      icon.innerHTML = '<span class="pay-spinner" aria-hidden="true"></span>';
+      $("pay-status-title").textContent = "পেমেন্ট যাচাই হচ্ছে";
+      $("pay-status-text").textContent =
+        "একটু অপেক্ষা করুন — নম্বর, TrxID ও পরিমাণ মিলিয়ে দেখা হচ্ছে।";
+      $("renew-recheck").hidden = true;
+      $("pay-support").hidden = true;
     }
     function showStatus(rawStatus, message, extra) {
       const s = String(rawStatus || "").toLowerCase();
@@ -8049,22 +8168,26 @@
       if (!box) return;
       box.hidden = false;
       $("renew-recheck").hidden = true;
+      $("pay-support").hidden = true;
+      const icon = $("pay-status-icon");
       if (PAY_OK.includes(s)) {
         stopPoll();
-        // সার্ভার matched/approved বললেই live sync (ধূসর খুলবে)
         syncActivationFromStatus(Object.assign({}, extra || {}, {
           activation_status: (extra && extra.activation_status) || "live",
           payment_pending: false,
         }));
         try { sessionStorage.removeItem("pa_admin_renew_order"); } catch (_) {}
-        // ধূসর/ব্যানার/tabbar সঙ্গে সঙ্গে সরানো (shell আবার না এঁকেই)
         document.querySelectorAll(".pay-tabbar,.pay-pending-banner")
           .forEach((el) => el.remove());
         document.querySelectorAll(".pa-pay-pending,.pa-pay-locked")
           .forEach((el) => el.classList.remove(
             "pa-pay-pending", "pa-pay-locked"));
-        box.innerHTML = alertBox("ok", message ||
-          "পেমেন্ট সফল হয়েছে। আপনার প্রতিষ্ঠান চালু হয়ে গেছে। অর্ডার কোডটি নিজের কাছে রেখে দিন।");
+        box.className = "pay-status ok";
+        icon.hidden = false; icon.innerHTML = ICON_TICK;
+        setStepDone();
+        $("pay-status-title").textContent = "পেমেন্ট সফল হয়েছে";
+        $("pay-status-text").textContent = message ||
+          "পেমেন্ট সফল হয়েছে। আপনার প্রতিষ্ঠান চালু হয়ে গেছে। অর্ডার কোডটি নিজের কাছে রেখে দিন।";
         $("renew-trx").disabled = true;
         $("renew-sender").disabled = true;
         $("renew-trx-btn").disabled = true;
@@ -8077,15 +8200,29 @@
         }
       } else if (PAY_BAD.includes(s)) {
         stopPoll();
-        box.innerHTML = alertBox("error", message ||
-          "পেমেন্ট মেলানো যায়নি — পাঠানো নম্বর, পরিমাণ বা ট্রানজেকশন আইডিতে ভুল থাকতে পারে। ঠিক করে আবার জমা দিন। টাকা পাঠিয়ে থাকলে অর্ডার কোড, পাঠানো নম্বর ও ট্রানজেকশন আইডি জানালে যাচাই করে দেওয়া হবে।");
-        $("renew-trx").disabled = false;
-        $("renew-sender").disabled = false;
-        $("renew-trx-btn").disabled = false;
+        box.className = "pay-status err";
+        icon.hidden = false; icon.innerHTML = ICON_CROSS;
+        $("pay-status-title").textContent = FAIL_TITLES[s] || "পেমেন্ট মেলেনি";
+        $("pay-status-text").textContent = message ||
+          "দুঃখিত, পেমেন্ট মেলানো যায়নি। ঠিক করে আবার জমা দিন, অথবা সাপোর্টে যোগাযোগ করুন।";
+        $("pay-support").hidden = false;
+        if (s === "sender_mismatch" || s === "amount_mismatch") {
+          $("renew-trx").disabled = false;
+          $("renew-sender").disabled = false;
+          $("renew-trx-btn").disabled = payMethod === "rocket";
+          $("renew-trx-btn").textContent = "ঠিক করে আবার জমা দিন";
+        }
       } else {
-        box.innerHTML = alertBox("info", message ||
-          "ট্রানজেকশন আইডি পেয়েছি, যাচাই চলছে। কিছুক্ষণ অপেক্ষা করুন — সাধারণত অল্প সময়েই মিলে যায়। তারপর আবার চেক করুন।");
+        box.className = "pay-status wait processing";
+        icon.hidden = false;
+        icon.innerHTML = '<span class="pay-spinner" aria-hidden="true"></span>';
+        $("pay-status-title").textContent = "পেমেন্ট যাচাই হচ্ছে";
+        $("pay-status-text").textContent = message ||
+          "আপনার নম্বর ও ট্রানজেকশন আইডি পেয়েছি, কিন্তু পেমেন্টের SMS-এর সঙ্গে এখনো মেলেনি। কিছুক্ষণ অপেক্ষা করুন — সাধারণত অল্প সময়েই মিলে যায়। নম্বর বা TrxID ভুল থাকলে ঠিক করে আবার জমা দিতে পারবেন।";
         $("renew-recheck").hidden = false;
+        $("pay-support").hidden = false;
+        $("renew-trx-btn").disabled = payMethod === "rocket";
+        $("renew-trx-btn").textContent = "আবার জমা দিন";
         startPoll();
       }
     }
@@ -8100,21 +8237,27 @@
       } catch (_) {
         if (!silent) {
           const box = $("renew-status");
-          if (box) { box.hidden = false;
-            box.innerHTML = alertBox("info",
-              "এই মুহূর্তে অর্ডারের অবস্থা জানা যাচ্ছে না। কিছুক্ষণ পরে আবার চেক করুন। টাকা পাঠিয়ে থাকলে অর্ডার কোড ও ট্রানজেকশন আইডি নিজের কাছে রাখুন।"); }
-          if (btn) btn.hidden = false;
+          if (box) {
+            box.hidden = false;
+            box.className = "pay-status wait";
+            $("pay-status-icon").hidden = true;
+            $("pay-status-title").textContent = "অবস্থা জানা যায়নি";
+            $("pay-status-text").textContent =
+              "এই মুহূর্তে অর্ডারের অবস্থা জানা যাচ্ছে না। কিছুক্ষণ পরে আবার চেক করুন। টাকা পাঠিয়ে থাকলে চিন্তা নেই — অর্ডার নম্বর ও ট্রানজেকশন আইডি নিজের কাছে রাখুন।";
+            $("renew-recheck").hidden = false;
+            $("pay-support").hidden = false;
+          }
         }
       } finally {
-        if (!silent && btn) { btn.disabled = false; btn.textContent = "অবস্থা আবার চেক করুন"; }
+        if (!silent && btn) { btn.disabled = false; btn.textContent = "আবার চেক করুন"; }
       }
     }
-    $("renew-recheck").onclick = () => checkStatus(false);
+    $("renew-recheck").onclick = () => { pollCount = 0; checkStatus(false); };
 
-    // ধাপ: ট্রানজেকশন আইডি জমা
-    $("renew-trx-form").onsubmit = async (ev) => {
+    // ধাপ ৩: TrxID জমা (homepage-এর মতো মাধ্যমসহ)
+    $("pay-trx-form").onsubmit = async (ev) => {
       ev.preventDefault();
-      if (!order) return;
+      if (!order || payMethod === "rocket") return;
       let sender = $("renew-sender").value
         .replace(/[০-৯]/g, (d) => "০১২৩৪৫৬৭৮৯".indexOf(d))
         .replace(/[\s-]/g, "");
@@ -8123,32 +8266,35 @@
         sender = "0" + sender.slice(3);
       const trx = $("renew-trx").value.replace(/\s/g, "").toUpperCase();
       const msg = $("renew-trx-msg");
-      if (!/^01[0-9]{9}$/.test(sender)) {
-        msg.innerHTML = alertBox("error",
-          "যে নম্বর থেকে টাকা পাঠিয়েছেন সেই সঠিক মোবাইল নম্বর দিন — 01 দিয়ে শুরু, ১১ সংখ্যা।");
+      if (!/^01[3-9][0-9]{8}$/.test(sender)) {
+        msg.textContent = "যে নম্বর থেকে টাকা পাঠিয়েছেন সেই সঠিক মোবাইল নম্বর দিন — 01 দিয়ে শুরু, ১১ সংখ্যা।";
+        msg.className = "lead-msg err";
         return;
       }
       if (!/^[A-Z0-9]{6,20}$/.test(trx)) {
-        msg.innerHTML = alertBox("error",
-          "ট্রানজেকশন আইডি ঠিকমতো লিখুন — বিকাশ/নগদের SMS-এ থাকা আইডিটি হুবহু বসান।");
+        msg.textContent = "ট্রানজেকশন আইডি ঠিকমতো লিখুন — বিকাশের SMS-এ থাকা আইডিটি হুবহু বসান।";
+        msg.className = "lead-msg err";
         return;
       }
+      msg.textContent = ""; msg.className = "lead-msg";
       const btn = $("renew-trx-btn");
-      pollCount = 0; // নতুন জমায় polling আবার গোনা শুরু
-      btn.disabled = true; btn.textContent = "জমা দেওয়া হচ্ছে…"; msg.innerHTML = "";
+      pollCount = 0;
+      btn.disabled = true; btn.textContent = "যাচাই হচ্ছে…";
+      showProcessing();
       try {
         const r = await API.rpc("payment_submit_trx",
           { p_order_id: order.order_id, p_trx_id: trx,
             p_sender_number: sender, p_method: payMethod });
         trxSubmitted = true; saveOrder();
-        btn.textContent = "নম্বর ও ট্রানজেকশন আইডি জমা দিন";
+        btn.disabled = false; btn.textContent = "পেমেন্ট জমা দিন";
         const st = typeof r === "string" ? r : (r && r.status);
         if (st) showStatus(st, r && (r.message_bn || r.message), r);
         else checkStatus(true);
       } catch (err) {
-        msg.innerHTML = alertBox("error", err.message);
-        btn.disabled = false;
-        btn.textContent = "নম্বর ও ট্রানজেকশন আইডি জমা দিন";
+        $("renew-status").hidden = true;
+        msg.textContent = err.message;
+        msg.className = "lead-msg err";
+        btn.disabled = false; btn.textContent = "পেমেন্ট জমা দিন";
       }
     };
 
@@ -8159,13 +8305,13 @@
         .forEach((b) => { b.disabled = false; });
       try { sessionStorage.removeItem("pa_admin_renew_order"); } catch (_) {}
       lockSelection(false);
-      $("renew-step2").hidden = true;
+      closeModal();
+      $("pay-order-card").hidden = true;
       $("renew-status").hidden = true;
-      $("renew-trx").value = "";
-      $("renew-trx").disabled = false;
-      $("renew-sender").value = "";
-      $("renew-sender").disabled = false;
+      $("renew-trx").value = ""; $("renew-trx").disabled = false;
+      $("renew-sender").value = ""; $("renew-sender").disabled = false;
       $("renew-trx-btn").disabled = false;
+      $("renew-trx-btn").textContent = "পেমেন্ট জমা দিন";
       $("renew-create").textContent = "অর্ডার তৈরি করুন";
       renderSelection();
       $("renew-box").scrollIntoView({ behavior: "smooth", block: "start" });
@@ -8223,28 +8369,27 @@
       }
     };
     renderWebsite();
-
     renderSelection();
+    renderMethod();
     // পেজ রিফ্রেশ হলেও একই প্রতিষ্ঠানের আগের অর্ডার ফিরিয়ে আনা
     try {
       const saved = JSON.parse(sessionStorage.getItem("pa_admin_renew_order") || "null");
       if (saved && saved.order && saved.order.order_id != null && bk.ready &&
-          (!saved.public_code || !status || !status.public_code ||
-           saved.public_code === status.public_code)) {
+          (!saved.public_code || !instCode || saved.public_code === instCode)) {
         if (SUB_PACKAGES[saved.selected.package]) selected.package = saved.selected.package;
         if (["monthly", "yearly"].includes(saved.selected.billing))
           selected.billing = saved.selected.billing;
-        if (SUB_PRODUCTS[saved.selected.product]) selected.product = saved.selected.product;
+        if (PROD_LABEL[saved.selected.product]) selected.product = saved.selected.product;
+        if (METHOD_NAME[saved.method]) payMethod = saved.method;
         order = saved.order;
         trxSubmitted = !!saved.trxSubmitted;
         renderSelection(); lockSelection(true);
         $("renew-create").textContent = "অর্ডার তৈরি হয়েছে";
-        showOrderSteps();
+        showOrderSteps(false);
         if (trxSubmitted) { showStatus("submitted", ""); checkStatus(true); }
       }
     } catch (_) {}
   }
-
   // ---------- অ্যাডমিন: হোম (ড্যাশবোর্ড) ----------
   // ---------- শিক্ষক প্যানেলের হোম ----------
   async function pageTeacherHome() {
