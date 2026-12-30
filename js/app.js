@@ -2011,7 +2011,7 @@
   }
   function tplAlerts() {
     return `${!API.configured() ? `<div class="wrap">${alertBox("info", "ব্যাকএন্ড এখনো সংযোগ করা হয়নি। README দেখে Supabase সেটআপ করে config.js-এ তথ্য বসান।")}</div>` : ""}
-      ${site && site.active === false ? `<div class="wrap">${alertBox("error", "এই মাদ্রাসার সাইট এখন বন্ধ আছে।")}</div>` : ""}`;
+      ${site && site.active === false ? `<div class="wrap">${alertBox("error", (site && site.message_bn) || "এই মাদ্রাসার সাইট এখন বন্ধ আছে।")}</div>` : ""}`;
   }
   function tplDonateText(s) {
     return s.bkash_number
@@ -2474,7 +2474,7 @@
   }
   function schAlerts() {
     return `${!API.configured() ? `<div class="wrap">${alertBox("info", "ব্যাকএন্ড এখনো সংযোগ করা হয়নি। README দেখে Supabase সেটআপ করে config.js-এ তথ্য বসান।")}</div>` : ""}
-      ${site && site.active === false ? `<div class="wrap">${alertBox("error", "এই প্রতিষ্ঠানের সাইট এখন বন্ধ আছে।")}</div>` : ""}`;
+      ${site && site.active === false ? `<div class="wrap">${alertBox("error", (site && site.message_bn) || "এই প্রতিষ্ঠানের সাইট এখন বন্ধ আছে।")}</div>` : ""}`;
   }
   function schNoticeRow(n, p) {
     const dt = new Date(n.notice_date || n.created_at || Date.now());
@@ -4166,7 +4166,7 @@
     };
     shell(`
       ${!API.configured() ? `<div class="wrap">${alertBox("info", "ব্যাকএন্ড এখনো সংযোগ করা হয়নি। README দেখে Supabase সেটআপ করে config.js-এ তথ্য বসান।")}</div>` : ""}
-      ${site && site.active === false ? `<div class="wrap">${alertBox("error", school ? "এই প্রতিষ্ঠানের সাইট এখন বন্ধ আছে।" : "এই মাদ্রাসার সাইট এখন বন্ধ আছে।")}</div>` : ""}
+      ${site && site.active === false ? `<div class="wrap">${alertBox("error", (site && site.message_bn) || (school ? "এই প্রতিষ্ঠানের সাইট এখন বন্ধ আছে।" : "এই মাদ্রাসার সাইট এখন বন্ধ আছে।"))}</div>` : ""}
       <section class="hero3">
         <div class="wrap hero3-in">
           <div class="hero3-text">
@@ -4766,9 +4766,18 @@
         must_change_pin: r.must_change_pin === true };
       hash = "#/guardian";
     } else {
+      // ধাপ৩: activation অবস্থা (payment pending কিনা) প্যানেলের
+      // ধূসর/খোলা ঠিক করে — login response থেকেই store-এ রাখা।
+      const actSrc = (r.activation_status !== undefined ||
+        r.payment_pending !== undefined) ? r : (r.institution || {});
       store.admin = { token: r.token, role,
         display_name: r.display_name || (r.user && r.user.display_name) || "",
-        duties: Array.isArray(r.duties) ? r.duties : [] };
+        duties: Array.isArray(r.duties) ? r.duties : [],
+        activation_status: actSrc.activation_status || "",
+        payment_pending: actSrc.payment_pending === true,
+        student_count: (actSrc.student_count === undefined ||
+          actSrc.student_count === null) ? null : Number(actSrc.student_count),
+        suggested_package: actSrc.suggested_package || "" };
       hash = role === "super_admin" ? "#/super" : "#/admin";
     }
     if (slug && slug !== API.slug) {
@@ -6620,7 +6629,59 @@
   function isInstitutionAdmin() {
     return !!(store.admin && store.admin.role === "muhtamim");
   }
-  // বিকাশ নম্বর: config.js-এর paymentBkashNumber এক জায়গা থেকে আসে।
+  // ---------- ধাপ৩: payment pending (অনুমোদনের পর পেমেন্ট বাকি) ----------
+  // login ও admin_subscription_status — দুই জায়গা থেকেই আসতে পারে।
+  function activationPendingOf(d) {
+    if (!d) return false;
+    if (d.payment_pending === true) return true;
+    const st = String(d.activation_status || "").toLowerCase();
+    return st === "payment_pending" || st === "pending_payment" ||
+      st === "awaiting_payment";
+  }
+  function isPaymentPending() {
+    return isInstitutionAdmin() && activationPendingOf(store.admin);
+  }
+  // ছাত্রসংখ্যা থেকে উপযুক্ত প্যাকেজ (backend suggested না দিলে)
+  function suggestedPackageOf(d) {
+    d = d || {};
+    const raw = String((typeof d.suggested_package === "string"
+      ? d.suggested_package
+      : (d.suggested_package && (d.suggested_package.key ||
+          d.suggested_package.package))) || "").toLowerCase();
+    if (SUB_PACKAGES[raw]) return raw;
+    const byName = { "ছোট": "small", "মাঝারি": "medium", "বড়": "large" };
+    if (byName[raw]) return byName[raw];
+    const n = Number(d.student_count);
+    if (Number.isFinite(n) && n > 0)
+      return n <= 200 ? "small" : n <= 700 ? "medium" : "large";
+    return "";
+  }
+  // subscription status এলে activation অবস্থা store-এ মিলিয়ে রাখা —
+  // পেমেন্ট হয়ে গেলে ধূসর প্যানেল নিজে থেকেই খুলে যাবে।
+  function syncActivationFromStatus(d) {
+    if (!d || !isInstitutionAdmin()) return;
+    if (d.activation_status === undefined && d.payment_pending === undefined &&
+        d.student_count === undefined && d.suggested_package === undefined &&
+        d.website_enabled === undefined && d.site_template === undefined)
+      return;
+    const a = Object.assign({}, store.admin);
+    if (d.activation_status !== undefined)
+      a.activation_status = d.activation_status || "";
+    if (d.payment_pending !== undefined)
+      a.payment_pending = d.payment_pending === true;
+    if (d.student_count !== undefined && d.student_count !== null)
+      a.student_count = Number(d.student_count);
+    if (d.suggested_package !== undefined)
+      a.suggested_package = d.suggested_package || "";
+    if (d.website_enabled !== undefined)
+      a.website_enabled = d.website_enabled === true;
+    if (d.site_template !== undefined)
+      a.site_template = d.site_template || "";
+    if (d.slug) a.slug = d.slug;
+    store.admin = a;
+  }
+  // পেমেন্ট নম্বর: config.js-এর paymentBkashNumber এক জায়গা থেকে
+  // আসে; বিকাশ ও নগদ — দুটোতেই একই নম্বর।
   // খালি/ভুল থাকলে ভুয়া নম্বর নয় — সৎ বার্তা, অর্ডার বন্ধ।
   function paymentBkash() {
     let n = String(((window.APP_CONFIG || {}).paymentBkashNumber) || "")
@@ -6636,6 +6697,7 @@
     if (!force && subStatusCache && subStatusCache.token === tok &&
         now - subStatusCache.at < 60000) return subStatusCache.promise;
     const promise = API.rpc("admin_subscription_status", { p_token: tok })
+      .then((d) => { syncActivationFromStatus(d); return d; })
       .catch((e) => { if (subStatusCache && subStatusCache.promise === promise)
         subStatusCache = null; throw e; });
     subStatusCache = { token: tok, at: now, promise };
@@ -6672,13 +6734,19 @@
     const cls = st.expired ? " is-expired" : st.warn ? " is-warn" : "";
     const pkg = SUB_PACKAGES[d.package];
     const hasPackage = d.has_package === true || !!pkg;
-    const badge = d.is_trial && !hasPackage
+    const payPending = activationPendingOf(d);
+    const badge = payPending
+      ? `<span class="badge warn">পেমেন্ট বাকি</span>`
+      : d.is_trial && !hasPackage
       ? `<span class="badge warn">ফ্রি ট্রায়াল</span>`
       : !hasPackage ? `<span class="badge off">প্যাকেজ নেওয়া হয়নি</span>`
       : st.expired ? `<span class="badge off">মেয়াদ শেষ</span>`
       : st.warn ? `<span class="badge warn">মেয়াদ শেষের কাছাকাছি</span>`
       : `<span class="badge">সাবস্ক্রিপশন চালু</span>`;
-    const alert = st.expired
+    const alert = payPending
+      ? alertBox("info", "পেমেন্ট সম্পন্ন হলে সব চালু হবে। " +
+          "নিচ থেকে প্যাকেজ বেছে নিন।")
+      : st.expired
       ? alertBox("error", "আপনার প্রতিষ্ঠানের সাবস্ক্রিপশনের মেয়াদ শেষ হয়ে গেছে। " +
           "সেবা চালু রাখতে এখনই রিনিউ করুন।")
       : st.warn
@@ -6708,6 +6776,12 @@
           <strong>${hasPackage && d.amount != null
             ? taka(d.amount) + (d.billing === "yearly" ? " / বছর" : d.billing === "monthly" ? " / মাস" : "")
             : "—"}</strong></div>
+        <div class="sub-stat"><span>ওয়েবসাইট</span>
+          <strong>${d.website_enabled === false ? "বন্ধ আছে" : "চালু আছে"}</strong>
+          ${d.website_url || d.slug ? `<a href="${esc(safeUrl(d.website_url ||
+            ("https://pathangon.com/" + d.slug)))}" target="_blank"
+            rel="noopener" dir="ltr">${esc(String(d.website_url ||
+            ("https://pathangon.com/" + d.slug)).replace(/^https?:\/\//, ""))}</a>` : ""}</div>
       </div>
       ${!hasPackage ? alertBox("info",
         "এখনো কোনো প্যাকেজ নেওয়া হয়নি। নিচ থেকে প্যাকেজ বেছে এখান থেকেই নিতে পারবেন।") : ""}
@@ -6720,7 +6794,7 @@
   }
   // অন্য অ্যাডমিন পেজের উপরে শুধু সতর্ক ব্যানার (৭ দিন বা কম / মেয়াদ শেষ)
   async function loadSubscriptionBanner() {
-    if (!isInstitutionAdmin()) return;
+    if (!isInstitutionAdmin() || isPaymentPending()) return;
     const slot = document.getElementById("sub-banner-slot");
     if (!slot) return;
     try {
@@ -6742,6 +6816,23 @@
 
   function adminShell(active, body) {
     const a = store.admin;
+    // ধাপ৩: payment pending মোহতামিম — প্যানেল সব দেখা যাবে ও
+    // scroll হবে, কিন্তু subscription/payment পেজ ছাড়া সব ধূসর
+    // ও pointer-events বন্ধ। নিচে tab bar-এ শুধু 'পেমেন্ট করুন'।
+    const payPending = isPaymentPending();
+    const payLocked = payPending && active !== "subscription";
+    const payBanner = payPending ? `<div class="pay-pending-banner" role="alert">
+        <span><strong>পেমেন্ট সম্পন্ন হলে সব চালু হবে</strong>
+          <small>আপনার প্রতিষ্ঠান অনুমোদিত হয়েছে। পেমেন্ট বাকি থাকায়
+            প্যানেল এখন শুধু দেখা যাবে, কাজ করা যাবে না।</small></span>
+        ${active === "subscription" ? "" :
+          `<a class="btn" href="#/admin/subscription">পেমেন্ট করুন</a>`}
+      </div>` : "";
+    const payTabBar = payPending ? `<nav class="pay-tabbar"
+        aria-label="পেমেন্ট">
+        <a href="#/admin/subscription" class="${active === "subscription" ? "active" : ""}">
+          ${paIcon("payment", "pa-nav-ic")}<span>পেমেন্ট করুন</span></a>
+      </nav>` : "";
     const isTeacher = a.role === "teacher";
     const roleName = { muhtamim: isSchool() ? "প্রধান শিক্ষক" : "মুহতামিম", accountant: "হিসাবরক্ষক", teacher: "শিক্ষক" }[a.role] || a.role;
     // হিসাবরক্ষকের মৃত মেনু: ছুটি/ডায়েরি/SMS/ব্যাকআপ/সেটিংস পেজে
@@ -6784,7 +6875,7 @@
               : `<a href="#/admin/${k}">${paIcon(k,"pa-nav-ic")}${t}</a>`).join("")}
           </span>
         </span>`;
-    shell(`<div class="pa-panel ${isTeacher ? "pa-teacher" : "pa-admin"}">
+    shell(`<div class="pa-panel ${isTeacher ? "pa-teacher" : "pa-admin"}${payPending ? " pa-pay-pending" : ""}${payLocked ? " pa-pay-locked" : ""}">
       <aside class="pa-sidebar">
         ${paBrand(isTeacher ? "শিক্ষক প্যানেল" : "অ্যাডমিন প্যানেল",
           isTeacher ? "শিক্ষকের নিজের প্যানেল" : roleName + "র প্যানেল")}
@@ -6807,21 +6898,42 @@
       </aside>
       <div class="pa-main">
         ${paTopbar(String(a.display_name || roleName).trim().charAt(0), action)}
-        ${active !== "subscription" && isInstitutionAdmin()
+        ${payBanner}
+        ${active !== "subscription" && isInstitutionAdmin() && !payPending
           ? `<div id="sub-banner-slot"></div>` : ""}
         <div class="pa-body">${body}</div>
       </div>
+      ${payTabBar}
     </div>`, null, true);
+    if (payLocked) {
+      // ধূসর অংশে ক্লিক/কীবোর্ড — কোনোটাই কাজ করবে না
+      // (plus ও search-সহ); scroll শুধু পেজের।
+      document.querySelectorAll(
+        ".pa-pay-locked .pa-sidebar a, .pa-pay-locked .pa-sidebar button," +
+        ".pa-pay-locked .pa-topbar a, .pa-pay-locked .pa-topbar button," +
+        ".pa-pay-locked .pa-topbar input, .pa-pay-locked .pa-body a," +
+        ".pa-pay-locked .pa-body button, .pa-pay-locked .pa-body input," +
+        ".pa-pay-locked .pa-body select, .pa-pay-locked .pa-body textarea")
+        .forEach((el) => {
+          el.setAttribute("tabindex", "-1");
+          el.setAttribute("aria-disabled", "true");
+          if ("disabled" in el) el.disabled = true;
+        });
+      const searchIn = document.getElementById("pa-search");
+      if (searchIn) { searchIn.disabled = true;
+        searchIn.placeholder = "পেমেন্টের পর চালু হবে"; }
+    }
     window.scrollTo(0, 0);
     document.getElementById("a-logout").onclick = (e) => { e.preventDefault(); logout("admin"); };
-    bindPanelSearch([
+    if (!payLocked) bindPanelSearch([
       ...menu.filter((x) => x[2]).map(([k, t]) => ({
         k, t: k === "group" ? groupLabel() : t, href: "#/admin/" + k })),
       ...(isTeacher ? [] : plusLinks.map(([k, t]) => ({ k, t, href: "#/admin/" + k }))),
     ]);
     const plusBtn = document.getElementById("a-plus");
     const plusMenu = document.getElementById("a-plus-menu");
-    if (plusBtn && plusMenu) {
+    if (plusBtn && payLocked) plusBtn.disabled = true;
+    if (plusBtn && plusMenu && !payLocked) {
       plusBtn.onclick = (e) => {
         e.stopPropagation();
         const open = plusMenu.hidden;
@@ -6842,7 +6954,8 @@
         else location.hash = "#/admin/students";
       };
     }
-    if (active !== "subscription" && isInstitutionAdmin()) loadSubscriptionBanner();
+    if (active !== "subscription" && isInstitutionAdmin() && !payPending)
+      loadSubscriptionBanner();
     bindGroupBadge(a.token);
   }
   function adminGuard() {
@@ -6868,9 +6981,16 @@
     catch (e) { statusErr = e; }
     if (!isInstitutionAdmin()) return; // লোডের মধ্যে লগআউট/ভূমিকা বদল
     const bk = paymentBkash();
+    // ধাপ৪: payment pending হলেও অর্ডার চালু — উপযুক্ত প্যাকেজটা
+    // badge-সহ আগে বেছে থাকবে, যেকোনোটা বেছে পেমেন্ট করা যাবে।
+    // পেমেন্ট মিললেই প্রতিষ্ঠান live, ধূসর প্যানেল খুলে যাবে।
+    const payPendingSub = activationPendingOf(status) || isPaymentPending();
+    const suggestedPkg = suggestedPackageOf(status) ||
+      suggestedPackageOf(store.admin);
     const pkgBtns = Object.entries(SUB_PACKAGES).map(([k, p]) => `
-      <button type="button" class="renew-opt" data-sub-package="${k}" aria-pressed="false">
-        <strong>${p.name} প্যাকেজ</strong>
+      <button type="button" class="renew-opt${k === suggestedPkg ? " is-suggested" : ""}" data-sub-package="${k}" aria-pressed="false">
+        <strong>${p.name} প্যাকেজ${k === suggestedPkg && payPendingSub
+          ? ` <span class="badge warn">আপনার জন্য উপযুক্ত</span>` : ""}</strong>
         <span>${p.limit}</span>
         <span>মাসিক ${taka(p.monthly)} · বার্ষিক ${taka(p.yearly)}</span>
       </button>`).join("");
@@ -6878,6 +6998,28 @@
       <button type="button" class="renew-opt" data-sub-product="${k}" aria-pressed="false">
         <strong>${t}</strong>
       </button>`).join("");
+    // ধাপ৪: ওয়েবসাইট পছন্দ — চালু/বন্ধ + টেমপ্লেট ১-৫।
+    // payment pending অবস্থাতেও বেছে রাখা যাবে।
+    const instType = (status && status.institution_type) ||
+      settings().institution_type || (isSchool() ? "school" : "madrasa");
+    const tplPrefix = instType === "school" ? "school" : "madrasa";
+    const websiteState = {
+      enabled: !(status && status.website_enabled === false) &&
+        !(store.admin && store.admin.website_enabled === false &&
+          (!status || status.website_enabled === undefined)),
+      template: (status && (status.site_template || status.template)) ||
+        (store.admin && store.admin.site_template) ||
+        settings().site_template || (tplPrefix + "-1"),
+    };
+    if (!new RegExp("^" + tplPrefix + "-[1-5]$").test(websiteState.template))
+      websiteState.template = tplPrefix + "-1";
+    const websiteUrl = (status && status.website_url) ||
+      ((status && status.slug) || (store.admin && store.admin.slug)
+        ? "https://pathangon.com/" +
+          ((status && status.slug) || store.admin.slug) : "");
+    const tplBtns = [1, 2, 3, 4, 5].map((n) => `
+      <button type="button" class="renew-opt" data-website-template="${tplPrefix}-${n}"
+        aria-pressed="false"><strong>টেমপ্লেট ${bnDigits(n)}</strong></button>`).join("");
     adminShell("subscription", `
       <div id="sub-card-slot">${status
         ? subscriptionCardHtml(status, true)
@@ -6890,11 +7032,13 @@
       <section class="card" id="renew-box">
         <h2>${status && (status.has_package || SUB_PACKAGES[status.package])
           ? "সাবস্ক্রিপশন রিনিউ" : "প্যাকেজ নিন"}</h2>
-        <p class="muted">প্যাকেজ, মেয়াদ ও পণ্য বেছে অর্ডার তৈরি করুন, তারপর বিকাশে
-          টাকা পাঠিয়ে ট্রানজেকশন আইডি জমা দিন। লগইন থাকায় আপনার প্রতিষ্ঠান
-          নিজে থেকেই চেনা হবে — আলাদা আইডি বসাতে হবে না।</p>
+        <p class="muted">${payPendingSub
+          ? "আপনার ছাত্রসংখ্যা অনুযায়ী উপযুক্ত প্যাকেজটি আগে বেছে রাখা হয়েছে — চাইলে যেকোনো প্যাকেজ বেছে নিতে পারবেন। প্যাকেজ, মেয়াদ ও পণ্য বেছে অর্ডার তৈরি করুন, তারপর বিকাশ বা নগদে টাকা পাঠিয়ে ট্রানজেকশন আইডি জমা দিন। পেমেন্ট মিললেই সব চালু হবে।"
+          : `প্যাকেজ, মেয়াদ ও পণ্য বেছে অর্ডার তৈরি করুন, তারপর বিকাশ বা
+          নগদে টাকা পাঠিয়ে ট্রানজেকশন আইডি জমা দিন। লগইন থাকায় আপনার
+          প্রতিষ্ঠান নিজে থেকেই চেনা হবে — আলাদা আইডি বসাতে হবে না।`}</p>
         ${bk.ready ? "" : alertBox("info",
-          "বিকাশ নম্বর শীঘ্রই জানানো হবে — নম্বর বসানো হলেই এখান থেকে রিনিউ করা যাবে।")}
+          "পেমেন্ট নম্বর শীঘ্রই জানানো হবে — নম্বর বসানো হলেই এখান থেকে পেমেন্ট করা যাবে।")}
         <div id="renew-msg"></div>
         <h3>১. প্যাকেজ বেছে নিন</h3>
         <div class="renew-options">${pkgBtns}</div>
@@ -6905,34 +7049,46 @@
         </div>
         <h3>৩. পণ্য</h3>
         <div class="renew-options">${prodBtns}</div>
+        <div id="renew-product-note"></div>
         <div class="sub-summary" id="renew-summary"></div>
         <div class="btn-row">
           <button class="btn" id="renew-create" ${bk.ready ? "" : "disabled"}>অর্ডার তৈরি করুন</button>
           <span class="muted" id="renew-lock-note" hidden>অর্ডার তৈরি হয়ে গেছে — বাছাই বদলাতে নিচে "নতুন অর্ডার শুরু করুন" চাপুন।</span>
         </div>
         <div id="renew-step2" hidden>
-          <h3>৪. বিকাশে টাকা পাঠান</h3>
+          <h3>৪. বিকাশ বা নগদে টাকা পাঠান</h3>
           <p>অর্ডার কোড: <strong dir="ltr" id="renew-order-code">—</strong>
             <span class="muted">(নিজের কাছে রেখে দিন)</span></p>
           <div class="sub-grid">
             <div class="sub-stat"><span>বিকাশ নম্বর</span>
               <strong dir="ltr" id="renew-bkash-number">${esc(bk.number)}</strong>
               <button type="button" class="btn plain small" id="renew-copy-number">নম্বর কপি করুন</button></div>
+            <div class="sub-stat"><span>নগদ নম্বর (একই নম্বর)</span>
+              <strong dir="ltr" id="renew-nagad-number">${esc(bk.number)}</strong>
+              <button type="button" class="btn plain small" id="renew-copy-number-nagad">নম্বর কপি করুন</button></div>
             <div class="sub-stat"><span>পরিমাণ</span>
               <strong id="renew-amount">—</strong>
               <button type="button" class="btn plain small" id="renew-copy-amount">পরিমাণ কপি করুন</button></div>
           </div>
-          <p class="muted">উপরের নম্বরে ঠিক <strong id="renew-amount-inline">—</strong>
+          <p class="muted">বিকাশ বা নগদ — যেকোনো একটিতে উপরের একই নম্বরে
+            ঠিক <strong id="renew-amount-inline">—</strong>
             টাকা পাঠান। কম বা বেশি পাঠালে পেমেন্ট মেলাতে দেরি হতে পারে।</p>
           <h3>৫. পাঠানো নম্বর ও ট্রানজেকশন আইডি জমা দিন</h3>
           <p class="muted">যে নম্বর থেকে টাকা পাঠিয়েছেন সেই নম্বর, TrxID ও
             পরিমাণ — তিনটাই SMS-এর সঙ্গে মিললেই পেমেন্ট যাচাই হবে।</p>
           <div id="renew-trx-msg"></div>
           <form id="renew-trx-form">
+            <label>কোন মাধ্যমে টাকা পাঠিয়েছেন</label>
+            <div class="seg sub-seg" role="group" aria-label="পেমেন্টের মাধ্যম">
+              <button type="button" data-pay-method="bkash" class="on"
+                aria-pressed="true">বিকাশ</button>
+              <button type="button" data-pay-method="nagad"
+                aria-pressed="false">নগদ</button>
+            </div>
             <label>যে নম্বর থেকে টাকা পাঠিয়েছেন</label>
             <input id="renew-sender" type="tel" inputmode="numeric" dir="ltr"
               autocomplete="tel" placeholder="01XXXXXXXXX" required>
-            <label>বিকাশের ট্রানজেকশন আইডি (TrxID)</label>
+            <label>ট্রানজেকশন আইডি (TrxID)</label>
             <input id="renew-trx" dir="ltr" autocomplete="off"
               placeholder="যেমন: ABC123XYZ" required>
             <div class="btn-row">
@@ -6945,12 +7101,35 @@
             <button class="btn plain" type="button" id="renew-recheck" hidden>অবস্থা আবার চেক করুন</button>
           </div>
         </div>
+      </section>
+      <section class="card" id="website-box">
+        <h2>ওয়েবসাইট</h2>
+        <p class="muted">ওয়েবসাইট চালু বা বন্ধ রাখুন, আর পছন্দের টেমপ্লেট
+          বেছে নিন। পেমেন্টের আগেও এখানে বেছে রাখা যাবে। মনে রাখবেন —
+          পণ্য হিসেবে <strong>শুধু অ্যাপ</strong> বেছে পেমেন্ট করলে
+          ওয়েবসাইট বন্ধ হয়ে যাবে; পরে এখান থেকে আবার চালু করা যাবে।</p>
+        <div id="website-msg"></div>
+        <h3>ওয়েবসাইট চালু / বন্ধ</h3>
+        <div class="seg sub-seg" role="group" aria-label="ওয়েবসাইট চালু বা বন্ধ">
+          <button type="button" data-website-enabled="1">ওয়েবসাইট চালু</button>
+          <button type="button" data-website-enabled="0">ওয়েবসাইট বন্ধ</button>
+        </div>
+        <h3>টেমপ্লেট বেছে নিন</h3>
+        <div class="renew-options">${tplBtns}</div>
+        ${websiteUrl ? `<p>আপনার ওয়েবসাইটের ঠিকানা:
+          <a href="${esc(safeUrl(websiteUrl))}" target="_blank" rel="noopener"
+            dir="ltr">${esc(websiteUrl.replace(/^https?:\/\//, ""))}</a>
+          <span class="muted" id="website-link-note"></span></p>` : ""}
+        <div class="btn-row">
+          <button class="btn" type="button" id="website-save">ওয়েবসাইটের পছন্দ সেভ করুন</button>
+        </div>
       </section>`);
     const retry = document.getElementById("sub-retry");
     if (retry) retry.onclick = () => pageAdminSubscription();
 
     // ----- রিনিউ ফ্লোর অবস্থা -----
-    const selected = { package: "medium", billing: "yearly", product: "both" };
+    const selected = { package: (payPendingSub && suggestedPkg) || "medium",
+      billing: "yearly", product: "both" };
     let order = null; // { order_id, order_code, amount }
     let trxSubmitted = false;
     let pollTimer = null, pollCount = 0;
@@ -6969,6 +7148,13 @@
         const on = b.dataset.subBilling === selected.billing;
         b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on));
       });
+      const pNote = $("renew-product-note");
+      if (pNote) pNote.innerHTML = selected.product === "app"
+        ? alertBox("info", "শুধু অ্যাপ নিলে পেমেন্টের পর ওয়েবসাইট বন্ধ " +
+            "থাকবে। পরে নিচের ওয়েবসাইট অংশ থেকে চালু করা যাবে।")
+        : selected.product === "website"
+        ? alertBox("info", "শুধু ওয়েবসাইট নিলে ওয়েবসাইট চালু থাকবে।")
+        : "";
       $("renew-summary").innerHTML =
         `<span>${esc(SUB_PACKAGES[selected.package].name)} প্যাকেজ</span>` +
         `<span>${selected.billing === "yearly" ? "বার্ষিক" : "মাসিক"}</span>` +
@@ -7017,7 +7203,20 @@
       }
     }
     $("renew-copy-number").onclick = (e) => copyText(bk.number, e.currentTarget);
+    $("renew-copy-number-nagad").onclick = (e) => copyText(bk.number, e.currentTarget);
     $("renew-copy-amount").onclick = (e) => { if (order) copyText(String(order.amount), e.currentTarget); };
+
+    // পেমেন্টের মাধ্যম: বিকাশ / নগদ (দুটোতেই একই নম্বর)
+    let payMethod = "bkash";
+    document.querySelectorAll("[data-pay-method]").forEach((b) =>
+      b.onclick = () => {
+        payMethod = b.dataset.payMethod;
+        document.querySelectorAll("[data-pay-method]").forEach((x) => {
+          const on = x.dataset.payMethod === payMethod;
+          x.classList.toggle("on", on);
+          x.setAttribute("aria-pressed", String(on));
+        });
+      });
 
     // ধাপ: অর্ডার তৈরি (লগইন টোকেনেই প্রতিষ্ঠান চেনা)
     $("renew-create").onclick = async (e) => {
@@ -7070,7 +7269,45 @@
         if (d && slot) slot.innerHTML = subscriptionCardHtml(d, true);
       } catch (_) { /* কার্ড আগেরটাই থাকবে */ }
     }
-    function showStatus(rawStatus, message) {
+    let paySuccessShown = false;
+    // ধাপ৪: পেমেন্ট মিললে সফল popup — মেয়াদসহ; store-এ live
+    // sync করে ধূসর খোলা, প্যানেলের হোমে যাওয়ার বোতাম।
+    function showPaySuccess(message, extra) {
+      extra = extra || {};
+      const until = extra.subscription_until ||
+        extra.subscription_extended_until || "";
+      const webOff = extra.website_enabled === false;
+      const old = document.getElementById("pay-success-modal");
+      if (old) old.remove();
+      const back = document.createElement("div");
+      back.className = "modal-back pay-success-back";
+      back.id = "pay-success-modal";
+      back.innerHTML = `<div class="modal pay-success" role="dialog"
+          aria-modal="true" aria-label="পেমেন্ট সফল">
+        <div class="pay-success-tick" aria-hidden="true">✓</div>
+        <h2>পেমেন্ট সফল হয়েছে</h2>
+        <p>${esc(message || "আপনার প্রতিষ্ঠান চালু হয়ে গেছে।")}</p>
+        ${until ? `<p class="pay-success-until">সাবস্ক্রিপশনের মেয়াদ:
+          <strong>${esc(bnDate(until))}</strong> পর্যন্ত</p>` : ""}
+        ${webOff ? `<p class="muted">ওয়েবসাইট বন্ধ আছে — শুধু অ্যাপ চালু।
+          ওয়েবসাইট চালু করতে সাবস্ক্রিপশন পেজের ওয়েবসাইট অংশ থেকে
+          চালু করুন।</p>` : ""}
+        <div class="btn-row pay-success-btns">
+          <button class="btn" type="button" id="pay-success-home">প্যানেলে যান</button>
+          <button class="btn plain" type="button" id="pay-success-stay">এখানেই থাকুন</button>
+        </div></div>`;
+      document.body.appendChild(back);
+      back.querySelector("#pay-success-home").onclick = () => {
+        back.remove();
+        if ((location.hash || "") === "#/admin/home") pageAdminHome();
+        else location.hash = "#/admin/home";
+      };
+      back.querySelector("#pay-success-stay").onclick = () => {
+        back.remove();
+        pageAdminSubscription(); // ধূসর/ব্যানার ছাড়া নতুন করে আঁকা
+      };
+    }
+    function showStatus(rawStatus, message, extra) {
       const s = String(rawStatus || "").toLowerCase();
       const box = $("renew-status");
       if (!box) return;
@@ -7078,12 +7315,30 @@
       $("renew-recheck").hidden = true;
       if (PAY_OK.includes(s)) {
         stopPoll();
+        // সার্ভার matched/approved বললেই live sync (ধূসর খুলবে)
+        syncActivationFromStatus(Object.assign({}, extra || {}, {
+          activation_status: (extra && extra.activation_status) || "live",
+          payment_pending: false,
+        }));
+        try { sessionStorage.removeItem("pa_admin_renew_order"); } catch (_) {}
+        // ধূসর/ব্যানার/tabbar সঙ্গে সঙ্গে সরানো (shell আবার না এঁকেই)
+        document.querySelectorAll(".pay-tabbar,.pay-pending-banner")
+          .forEach((el) => el.remove());
+        document.querySelectorAll(".pa-pay-pending,.pa-pay-locked")
+          .forEach((el) => el.classList.remove(
+            "pa-pay-pending", "pa-pay-locked"));
         box.innerHTML = alertBox("ok", message ||
-          "পেমেন্ট মিলে গেছে। মেয়াদ বাড়ানো হলে উপরের সাবস্ক্রিপশন কার্ডে নতুন তারিখ দেখা যাবে। অর্ডার কোডটি নিজের কাছে রেখে দিন।");
+          "পেমেন্ট সফল হয়েছে। আপনার প্রতিষ্ঠান চালু হয়ে গেছে। অর্ডার কোডটি নিজের কাছে রেখে দিন।");
         $("renew-trx").disabled = true;
         $("renew-sender").disabled = true;
         $("renew-trx-btn").disabled = true;
+        document.querySelectorAll("[data-pay-method]")
+          .forEach((b) => { b.disabled = true; });
         refreshCard();
+        if (!paySuccessShown) {
+          paySuccessShown = true;
+          showPaySuccess(message, extra);
+        }
       } else if (PAY_BAD.includes(s)) {
         stopPoll();
         box.innerHTML = alertBox("error", message ||
@@ -7105,7 +7360,7 @@
       try {
         const r = await API.rpc("payment_order_status", { p_order_id: order.order_id });
         showStatus(typeof r === "string" ? r : (r && r.status),
-          r && (r.message_bn || r.message));
+          r && (r.message_bn || r.message), r);
       } catch (_) {
         if (!silent) {
           const box = $("renew-status");
@@ -7139,7 +7394,7 @@
       }
       if (!/^[A-Z0-9]{6,20}$/.test(trx)) {
         msg.innerHTML = alertBox("error",
-          "ট্রানজেকশন আইডি ঠিকমতো লিখুন — বিকাশের SMS-এ থাকা আইডিটি হুবহু বসান।");
+          "ট্রানজেকশন আইডি ঠিকমতো লিখুন — বিকাশ/নগদের SMS-এ থাকা আইডিটি হুবহু বসান।");
         return;
       }
       const btn = $("renew-trx-btn");
@@ -7148,11 +7403,11 @@
       try {
         const r = await API.rpc("payment_submit_trx",
           { p_order_id: order.order_id, p_trx_id: trx,
-            p_sender_number: sender });
+            p_sender_number: sender, p_method: payMethod });
         trxSubmitted = true; saveOrder();
         btn.textContent = "নম্বর ও ট্রানজেকশন আইডি জমা দিন";
         const st = typeof r === "string" ? r : (r && r.status);
-        if (st) showStatus(st, r && (r.message_bn || r.message));
+        if (st) showStatus(st, r && (r.message_bn || r.message), r);
         else checkStatus(true);
       } catch (err) {
         msg.innerHTML = alertBox("error", err.message);
@@ -7163,6 +7418,9 @@
 
     $("renew-reset").onclick = () => {
       stopPoll(); order = null; trxSubmitted = false; pollCount = 0;
+      paySuccessShown = false;
+      document.querySelectorAll("[data-pay-method]")
+        .forEach((b) => { b.disabled = false; });
       try { sessionStorage.removeItem("pa_admin_renew_order"); } catch (_) {}
       lockSelection(false);
       $("renew-step2").hidden = true;
@@ -7176,6 +7434,59 @@
       renderSelection();
       $("renew-box").scrollIntoView({ behavior: "smooth", block: "start" });
     };
+
+    // ----- ওয়েবসাইট পছন্দ সেভ (admin_set_website) -----
+    function renderWebsite() {
+      document.querySelectorAll("[data-website-enabled]").forEach((b) => {
+        const on = (b.dataset.websiteEnabled === "1") === websiteState.enabled;
+        b.classList.toggle("on", on);
+        b.setAttribute("aria-pressed", String(on));
+      });
+      document.querySelectorAll("[data-website-template]").forEach((b) => {
+        const on = b.dataset.websiteTemplate === websiteState.template;
+        b.classList.toggle("on", on);
+        b.setAttribute("aria-pressed", String(on));
+      });
+      const note = $("website-link-note");
+      if (note) note.textContent = websiteState.enabled
+        ? "" : "(ওয়েবসাইট বন্ধ থাকলে এই ঠিকানায় বন্ধ বার্তা দেখাবে)";
+    }
+    document.querySelectorAll("[data-website-enabled]").forEach((b) =>
+      b.onclick = () => {
+        websiteState.enabled = b.dataset.websiteEnabled === "1";
+        renderWebsite();
+      });
+    document.querySelectorAll("[data-website-template]").forEach((b) =>
+      b.onclick = () => {
+        websiteState.template = b.dataset.websiteTemplate;
+        renderWebsite();
+      });
+    $("website-save").onclick = async (e) => {
+      const btn = e.currentTarget, msg = $("website-msg");
+      btn.disabled = true; btn.textContent = "সেভ হচ্ছে…"; msg.innerHTML = "";
+      try {
+        const r = await API.rpc("admin_set_website", {
+          p_token: store.admin.token,
+          p_enabled: websiteState.enabled,
+          p_template: websiteState.template,
+        });
+        if (r && r.website_enabled !== undefined)
+          websiteState.enabled = r.website_enabled === true;
+        if (r && (r.site_template || r.template))
+          websiteState.template = r.site_template || r.template;
+        syncActivationFromStatus(r || {});
+        renderWebsite();
+        msg.innerHTML = alertBox("ok", (r && r.message_bn) ||
+          "ওয়েবসাইটের পছন্দ সেভ হয়েছে।");
+        refreshCard();
+      } catch (err) {
+        msg.innerHTML = alertBox("error", err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "ওয়েবসাইটের পছন্দ সেভ করুন";
+      }
+    };
+    renderWebsite();
 
     renderSelection();
     // পেজ রিফ্রেশ হলেও একই প্রতিষ্ঠানের আগের অর্ডার ফিরিয়ে আনা
@@ -12722,6 +13033,7 @@
         ${paBrandSuper()}
         <nav class="pa-nav" aria-label="সুপার অ্যাডমিন মেনু">
           <span class="soon">${paIcon("institutions","pa-nav-ic")}প্রতিষ্ঠান</span>
+          <span class="soon">${paIcon("applications","pa-nav-ic")}রেজিস্ট্রেশন আবেদন</span>
           <span class="soon">${paIcon("payment","pa-nav-ic")}পেমেন্ট</span>
           <span class="soon">${paIcon("leads","pa-nav-ic")}লিড ও ট্রায়াল</span>
           <span class="soon">${paIcon("sms","pa-nav-ic")}SMS</span>
@@ -12733,13 +13045,15 @@
     const soft = async (fn) => { try { return { ok: true, data: await fn() }; }
       catch (e) { return { ok: false, error: e }; } };
     try {
-      const [list, leadsR, supersR, auditR, payR, smsOutR] = await Promise.all([
+      const [list, leadsR, supersR, auditR, payR, smsOutR, regR] = await Promise.all([
         API.rpc("super_list_madrasas", { p_token: tok }),
         soft(() => API.rpc("super_list_leads", { p_token: tok, p_limit: 100 })),
         soft(() => API.rpc("super_list_admins", { p_token: tok, p_madrasa: null })),
         soft(() => API.rpc("super_list_audit", { p_token: tok, p_limit: 50 })),
         soft(() => API.rpc("super_payment_list", { p_token: tok })),
         soft(() => API.rpc("sms_outbox_status", { p_token: tok })),
+soft(() => API.rpc("super_registration_list",
+          { p_token: tok, p_status: "pending" })),
       ]);
       const leads = leadsR.ok ? (leadsR.data.leads || []) : [];
       const newLeads = leadsR.ok ? (leadsR.data.new_count || 0) : 0;
@@ -12809,6 +13123,114 @@
         </div>
       </section>`;
 
+
+      // ----- রেজিস্ট্রেশন আবেদন (ধাপ৩) -----
+      // RPC: super_registration_list/detail/approve/reject (step58)।
+      // error হলে সৎ বার্তা — ভুয়া সফল বা ভুয়া তালিকা নয়।
+      const regRowsOf = (d) => Array.isArray(d) ? d
+        : (d && (d.registrations || d.applications || d.items ||
+            d.list || d.rows)) || [];
+      const REG_STATUS = { pending: ["অপেক্ষমাণ", "warn"],
+        approved: ["অনুমোদিত", ""], rejected: ["বাতিল", "off"],
+        code_pending: ["কোড অপেক্ষমাণ", "warn"] };
+      const regTypeName = (v) => v === "school" ? "স্কুল"
+        : v === "madrasa" ? "মাদ্রাসা" : (v || "—");
+      const regTemplateName = (v) => {
+        const t = String(v || "").trim();
+        if (!t) return "—";
+        if (/^[1-5]$/.test(t)) return "টেমপ্লেট " + bnDigits(t);
+        const m = t.match(/^(madrasa|school)-([1-5])$/);
+        if (m) return (m[1] === "school" ? "স্কুল" : "মাদ্রাসা") +
+          " টেমপ্লেট " + bnDigits(m[2]);
+        return t;
+      };
+      const regNameOf = (r) => payFirst(r,
+        ["institution_name", "name", "institution"]) || "—";
+      // ধাপ৪: activation অবস্থার badge (payment/registration দুই তালিকায়)
+      const activationBadge = (o) => {
+        if (!o || (o.activation_status === undefined &&
+            o.payment_pending === undefined)) return "";
+        const pend = o.payment_pending === true ||
+          o.activation_status === "payment_pending";
+        let h = pend
+          ? ` <span class="badge warn">পেমেন্ট বাকি — চালু হয়নি</span>`
+          : o.activation_status === "live"
+          ? ` <span class="badge">চালু (live)</span>` : "";
+        if (o.website_enabled === false)
+          h += ` <span class="badge off">ওয়েবসাইট বন্ধ</span>`;
+        return h;
+      };
+      const regRow = (r) => {
+        const st = REG_STATUS[r.status] || [r.status || "—", ""];
+        const district = payFirst(r, ["district"]);
+        const upazila = payFirst(r, ["upazila"]);
+        const mobile = payFirst(r, ["mobile", "phone"]);
+        const email = payFirst(r, ["email"]);
+        const students = payFirst(r, ["student_count", "students"]);
+        return `<tr>
+          <td><strong>${esc(regNameOf(r))}</strong>${r.slug
+            ? `<br><span class="muted" dir="ltr">${esc(r.slug)}</span>` : ""}</td>
+          <td>${esc(regTypeName(payFirst(r, ["institution_type", "type"])))}</td>
+          <td>${esc([district, upazila].filter(Boolean).join(" / ") || "—")}</td>
+          <td>${students === "" ? "—" : bnDigits(students)}</td>
+          <td>${esc(payFirst(r, ["head_name", "muhtamim_name",
+            "contact_name"]) || "—")}</td>
+          <td>${mobile ? `<a href="tel:${esc(mobile)}">${esc(mobile)}</a>` : "—"}</td>
+          <td dir="ltr">${esc(email || "—")}</td>
+          <td>${esc(regTemplateName(payFirst(r,
+            ["template_choice", "template", "site_template"])))}</td>
+          <td>${esc(superDateTime(r.submitted_at || r.created_at))}</td>
+          <td><span class="badge ${st[1]}">${esc(st[0])}</span>${activationBadge(r)}${r.status === "rejected" && r.reject_reason
+            ? `<br><span class="muted">কারণ: ${esc(r.reject_reason)}</span>` : ""}</td>
+          <td><span class="reg-actions">
+            <button class="btn plain small" data-reg-detail="${esc(r.id)}">বিস্তারিত</button>
+            ${r.status === "pending" ? `
+            <button class="btn small" data-reg-approve="${esc(r.id)}"
+              data-reg-name="${esc(regNameOf(r))}">অনুমোদন করুন</button>
+            <button class="btn plain small" data-reg-reject="${esc(r.id)}"
+              data-reg-name="${esc(regNameOf(r))}">বাতিল করুন</button>` : ""}
+          </span></td>
+        </tr>`;
+      };
+      const regListHtml = (rows, filter) => rows.length
+        ? `<div class="table-scroll"><table class="list">
+            <thead><tr><th>প্রতিষ্ঠান</th><th>ধরন</th><th>জেলা / উপজেলা</th>
+            <th>ছাত্রসংখ্যা</th><th>মোহতামিম</th><th>মোবাইল</th><th>Email</th>
+            <th>Template</th><th>তারিখ</th><th>অবস্থা</th><th>কাজ</th></tr></thead>
+            <tbody>${rows.map(regRow).join("")}</tbody></table></div>`
+        : `<p class="muted">${filter === "pending"
+            ? "অপেক্ষমাণ কোনো রেজিস্ট্রেশন আবেদন নেই।"
+            : "এই অবস্থায় কোনো রেজিস্ট্রেশন আবেদন নেই।"}</p>`;
+      const regInitialRows = regR.ok ? regRowsOf(regR.data) : [];
+      let regPendingCount = 0;
+      if (regR.ok) {
+        const pc = regR.data && (regR.data.pending_count ?? regR.data.pending);
+        regPendingCount = (pc !== null && pc !== undefined &&
+          Number.isFinite(Number(pc))) ? Number(pc)
+          : regInitialRows.filter((r) => r.status === "pending").length;
+      }
+      let regFilter = "pending";
+      const registrationsSection = `
+      <section class="card" id="registrations-card">
+        <h2 class="pa-h-icon">${paIcon("applications","pa-h-ic")}রেজিস্ট্রেশন আবেদন <span id="reg-head-badge">${regPendingCount ? `<span class="badge warn">অপেক্ষমাণ ${bnDigits(regPendingCount)}টি</span>` : ""}</span></h2>
+        <p class="muted">নতুন প্রতিষ্ঠানের আবেদন যাচাই করে অনুমোদন বা
+          কারণসহ বাতিল করুন। বাতিল হলে একই মোবাইল ও Email দিয়ে
+          আবার আবেদন করা যাবে।</p>
+        <div class="seg sub-seg reg-seg" role="group" aria-label="আবেদনের অবস্থা">
+          <button type="button" data-reg-filter="pending" class="on">অপেক্ষমাণ</button>
+          <button type="button" data-reg-filter="approved">অনুমোদিত</button>
+          <button type="button" data-reg-filter="rejected">বাতিল</button>
+          <button type="button" data-reg-filter="all">সব</button>
+        </div>
+        <div id="reg-msg"></div>
+        <div id="reg-detail"></div>
+        <div id="reg-list-wrap">${regR.ok
+          ? regListHtml(regInitialRows, "pending")
+          : alertBox("error", "রেজিস্ট্রেশন আবেদনের তালিকা এখন আসছে না — " +
+              ((regR.error && regR.error.message) || "আবার চেষ্টা করুন।")) +
+            `<div class="btn-row"><button class="btn plain" data-reg-retry>আবার চেষ্টা করুন</button></div>`}</div>
+      </section>`;
+
       const leadsSection = `
       <section class="card" id="leads-card">
         <h2 class="pa-h-icon">${paIcon("leads","pa-h-ic")}লিড ${newLeads ? `<span class="badge warn">নতুন ${bnDigits(newLeads)}টি</span>` : ""}</h2>
@@ -12860,7 +13282,7 @@
           <td>${taka(o.amount)}</td>
           <td dir="ltr">${esc(trx || "—")}${senderNo
             ? `<br><span class="muted">${esc(senderNo)}</span>` : ""}</td>
-          <td><span class="badge ${st[1]}">${esc(st[0])}</span>
+          <td><span class="badge ${st[1]}">${esc(st[0])}</span>${activationBadge(o)}
             ${(o.is_test || o.matched_sms_is_test)
               ? ` <span class="badge warn">টেস্ট</span>` : ""}
             ${o.note ? `<br><span class="muted">${esc(o.note)}</span>` : ""}</td>
@@ -13152,6 +13574,7 @@
       // ----- ট্যাব (শেষ খোলা ট্যাব মনে থাকে) -----
       const SUPER_TABS = [
         ["institutions", "institutions", "প্রতিষ্ঠান", 0],
+        ["registrations", "applications", "রেজিস্ট্রেশন আবেদন", regPendingCount],
         ["payment", "payment", "পেমেন্ট", payPending],
         ["leads", "leads", "লিড ও ট্রায়াল", newLeads + trialCallList.length],
         ["sms", "sms", "SMS", smsQueued],
@@ -13194,6 +13617,7 @@
               ? list.map(institutionCard).join("")
               : `<section class="card"><p class="muted">এখনো কোনো প্রতিষ্ঠান নেই।
                   উপরের "+ নতুন প্রতিষ্ঠান" বোতামে প্রথম প্রতিষ্ঠান তৈরি করুন।</p></section>`))}
+            ${panel("registrations", registrationsSection)}
             ${panel("payment", paymentSection)}
             ${panel("leads", leadsSection + (trialSection ||
               `<section class="card"><h2 class="pa-h-icon">${paIcon("trial","pa-h-ic")}ট্রায়াল ফলো-আপ</h2>
@@ -13233,6 +13657,172 @@
             `[data-super-panel="${b.dataset.superGoto}"]`);
           if (panelEl) panelEl.scrollIntoView({ behavior: "smooth", block: "start" });
         });
+
+
+      // ----- রেজিস্ট্রেশন আবেদন: filter / বিস্তারিত / অনুমোদন / বাতিল -----
+      const regMsg = (kind, text) => {
+        const m = document.getElementById("reg-msg");
+        if (m) m.innerHTML = alertBox(kind, text);
+      };
+      const updateRegBadge = (n) => {
+        regPendingCount = n;
+        const head = document.getElementById("reg-head-badge");
+        if (head) head.innerHTML = n
+          ? `<span class="badge warn">অপেক্ষমাণ ${bnDigits(n)}টি</span>` : "";
+        const tab = document.querySelector('[data-super-tab="registrations"]');
+        if (!tab) return;
+        let badge = tab.querySelector(".pa-nav-badge");
+        if (n > 0) {
+          if (!badge) {
+            badge = document.createElement("span");
+            badge.className = "badge warn pa-nav-badge";
+            tab.appendChild(badge);
+          }
+          badge.textContent = bnDigits(n);
+        } else if (badge) badge.remove();
+      };
+      const regCheck = (r) => {
+        if (r && r.ok === false)
+          throw new Error(r.error || "কাজটি হয়নি। আবার চেষ্টা করুন।");
+        return r;
+      };
+      async function loadReg(filter) {
+        regFilter = filter;
+        document.querySelectorAll("[data-reg-filter]").forEach((b) =>
+          b.classList.toggle("on", b.dataset.regFilter === filter));
+        const wrap = document.getElementById("reg-list-wrap");
+        if (!wrap) return;
+        wrap.innerHTML = `<div class="spinner">লোড হচ্ছে…</div>`;
+        try {
+          const r = regCheck(await API.rpc("super_registration_list",
+            { p_token: tok, p_status: filter === "all" ? null : filter }));
+          const rows = regRowsOf(r);
+          wrap.innerHTML = regListHtml(rows, filter);
+          const pc = r && (r.pending_count ?? r.pending);
+          if (pc !== null && pc !== undefined && Number.isFinite(Number(pc)))
+            updateRegBadge(Number(pc));
+          else if (filter === "pending" || filter === "all")
+            updateRegBadge(rows.filter((x) => x.status === "pending").length);
+        } catch (e) {
+          wrap.innerHTML = alertBox("error",
+            "রেজিস্ট্রেশন আবেদনের তালিকা এখন আসছে না — " + e.message) +
+            `<div class="btn-row"><button class="btn plain" data-reg-retry>আবার চেষ্টা করুন</button></div>`;
+        }
+        bindRegActions();
+      }
+      function bindRegActions() {
+        document.querySelectorAll("[data-reg-retry]").forEach((b) =>
+          b.onclick = () => loadReg(regFilter));
+        document.querySelectorAll("[data-reg-detail]").forEach((b) =>
+          b.onclick = async () => {
+            const box = document.getElementById("reg-detail");
+            box.innerHTML = `<div class="spinner">লোড হচ্ছে…</div>`;
+            box.scrollIntoView({ behavior: "smooth", block: "start" });
+            try {
+              const r = regCheck(await API.rpc("super_registration_detail",
+                { p_token: tok, p_id: b.dataset.regDetail }));
+              const d = (r && (r.registration || r.application)) || r || {};
+              const st = REG_STATUS[d.status] || [d.status || "—", ""];
+              const item = (label, value, ltr) => `<div class="sub-stat">
+                <span>${label}</span><strong${ltr ? ` dir="ltr"` : ""}>${esc(value || "—")}</strong></div>`;
+              box.innerHTML = `<div class="sub-box reg-detail-box">
+                <h3>${esc(regNameOf(d))} <span class="badge ${st[1]}">${esc(st[0])}</span></h3>
+                <div class="sub-grid">
+                  ${item("ধরন", regTypeName(payFirst(d, ["institution_type", "type"])))}
+                  ${item("জেলা", d.district)}${item("উপজেলা", d.upazila)}
+                  ${item("ঠিকানা", d.address)}
+                  ${item("ছাত্রসংখ্যা", d.student_count === undefined ||
+                    d.student_count === null ? "" : bnDigits(d.student_count))}
+                  ${item("মোহতামিম", payFirst(d, ["head_name", "muhtamim_name", "contact_name"]))}
+                  ${item("মোবাইল", payFirst(d, ["mobile", "phone"]))}
+                  ${item("Email", d.email, true)}
+                  ${item("Template", regTemplateName(payFirst(d,
+                    ["template_choice", "template", "site_template"])))}
+                  ${item("আবেদনের তারিখ", superDateTime(d.submitted_at || d.created_at))}
+                  ${d.slug ? item("slug", d.slug, true) : ""}
+                  ${d.reject_reason ? item("বাতিলের কারণ", d.reject_reason) : ""}
+                </div>
+                ${d.status === "rejected" ? `<p class="muted">এই আবেদন বাতিল হয়েছে — একই মোবাইল ও Email দিয়ে আবার আবেদন করা যাবে।</p>` : ""}
+                <div class="btn-row"><button class="btn plain small" id="reg-detail-close">বন্ধ করুন</button></div>
+              </div>`;
+              document.getElementById("reg-detail-close").onclick = () => {
+                box.innerHTML = "";
+              };
+            } catch (e) {
+              box.innerHTML = alertBox("error",
+                "বিস্তারিত তথ্য এখন আসছে না — " + e.message);
+            }
+          });
+        document.querySelectorAll("[data-reg-approve]").forEach((b) =>
+          b.onclick = async () => {
+            const name = b.dataset.regName || "প্রতিষ্ঠানটি";
+            if (!confirm(`"${name}" — এই প্রতিষ্ঠানটি অনুমোদন করবেন? অনুমোদনের পর প্রতিষ্ঠান তৈরি হবে এবং পেমেন্ট বাকি থাকবে।`))
+              return;
+            b.disabled = true; const old = b.textContent;
+            b.textContent = "অনুমোদন হচ্ছে…"; regMsg("", "");
+            try {
+              const r = regCheck(await API.rpc("super_registration_approve",
+                { p_token: tok, p_id: b.dataset.regApprove }));
+              const slug = r && (r.slug || r.institution_slug ||
+                (r.institution && r.institution.slug));
+              regMsg("ok", slug
+                ? `আলহামদুলিল্লাহ, "${name}" অনুমোদিত হয়েছে। প্রতিষ্ঠানের slug: ${slug} — ঠিকানা: pathangon.com/${slug}`
+                : `আলহামদুলিল্লাহ, "${name}" অনুমোদিত হয়েছে। তবে slug ফেরত আসেনি — প্রতিষ্ঠান তালিকায় দেখে নিন।`);
+              document.getElementById("reg-detail").innerHTML = "";
+              await loadReg(regFilter);
+            } catch (e) {
+              regMsg("error", "অনুমোদন হয়নি — " + e.message);
+              b.disabled = false; b.textContent = old;
+            }
+          });
+        document.querySelectorAll("[data-reg-reject]").forEach((b) =>
+          b.onclick = () => {
+            const name = b.dataset.regName || "প্রতিষ্ঠানটি";
+            const box = document.getElementById("reg-detail");
+            box.innerHTML = `<div class="sub-box reg-detail-box">
+              <h3>"${esc(name)}" — আবেদন বাতিল</h3>
+              <p class="muted">বাতিলের কারণ লিখুন। বাতিল হলে একই মোবাইল
+                ও Email দিয়ে আবার আবেদন করা যাবে।</p>
+              <label>বাতিলের কারণ *</label>
+              <textarea id="reg-reject-reason" rows="3"
+                placeholder="যেমন: তথ্য অসম্পূর্ণ, ঠিক করে আবার আবেদন করুন"></textarea>
+              <div class="btn-row">
+                <button class="btn" id="reg-reject-confirm">কারণসহ বাতিল করুন</button>
+                <button class="btn plain" id="reg-reject-cancel">ফিরে যান</button>
+              </div></div>`;
+            box.scrollIntoView({ behavior: "smooth", block: "start" });
+            document.getElementById("reg-reject-reason").focus();
+            document.getElementById("reg-reject-cancel").onclick = () => {
+              box.innerHTML = "";
+            };
+            document.getElementById("reg-reject-confirm").onclick = async (ev) => {
+              const reason = document.getElementById("reg-reject-reason")
+                .value.trim();
+              if (!reason) {
+                regMsg("error", "বাতিলের কারণ লিখুন — কারণ ছাড়া বাতিল করা যাবে না।");
+                return;
+              }
+              if (!confirm(`"${name}"-এর আবেদন বাতিল করবেন?`)) return;
+              const btn = ev.currentTarget;
+              btn.disabled = true; btn.textContent = "বাতিল হচ্ছে…";
+              regMsg("", "");
+              try {
+                regCheck(await API.rpc("super_registration_reject",
+                  { p_token: tok, p_id: b.dataset.regReject,
+                    p_reason: reason }));
+                regMsg("ok", `"${name}"-এর আবেদন বাতিল হয়েছে। কারণ: ${reason} — একই মোবাইল ও Email দিয়ে আবার আবেদন করা যাবে।`);
+                box.innerHTML = "";
+                await loadReg(regFilter);
+              } catch (e) {
+                regMsg("error", "বাতিল হয়নি — " + e.message);
+                btn.disabled = false; btn.textContent = "কারণসহ বাতিল করুন";
+              }
+            };
+          });
+      }
+      document.querySelectorAll("[data-reg-filter]").forEach((b) =>
+        b.onclick = () => loadReg(b.dataset.regFilter));
+      bindRegActions();
 
       const showMsg = (kind, text) => {
         const msg = document.getElementById("super-msg");
@@ -13636,7 +14226,8 @@
     const superRoute = isSuperPath() || h === "#superadmin" ||
       h === "#/super-login" || h === "#/super";
     if (API.configured() && !superRoute && (site === null
-        || (needsFullSite(h) && !site._full)))
+        || (needsFullSite(h) && !site._full)
+        || (!needsFullSite(h) && site && site.website_closed)))
       await loadSite(needsFullSite(h));
     if (seq !== routeSeq) return; // এর মধ্যে নতুন রুট এসেছে
     const loginRoute = h === "#porichalona" || h === "#/admin-login" ||
