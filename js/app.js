@@ -75,6 +75,7 @@
     leave:["#facc15","#ca8a04",'<rect x="4" y="5.5" width="16" height="15" rx="2.5"/><path d="M4 10h16M8 3.5v4M16 3.5v4M8.5 16h7"/>'],
     diary:["#fbbf24","#ea580c",'<path d="M6 3h13v18H6z"/><path d="M6 3v18M10 8h5M10 12h5M10 16h3"/>'],
     complaints:["#f472b6","#db2777",'<path d="M4 5h16v11H9l-5 4z"/><path d="M8.5 10.5h.01M12 10.5h.01M15.5 10.5h.01"/>'],
+    group:["#14b8a6","#0f766e",'<circle cx="8" cy="9" r="3" fill="#fff" stroke="none"/><circle cx="16.5" cy="9.5" r="2.5" fill="#fff" stroke="none" opacity=".85"/><path d="M2.8 19.5c.8-3 2.8-4.4 5.7-4.4s4.9 1.4 5.7 4.4zM15 15.2c2.6-.3 4.7 1.1 5.4 4.3h-4.2c-.2-1.7-.6-3.1-1.2-4.3z" fill="#fff" stroke="none"/><path d="M9 3.8h6v4.2H9z" fill="#fff" stroke="none" opacity=".92"/>'],
     files:["#2dd4bf","#0f766e",'<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/>'],
     notices:["#fb923c","#ea580c",'<path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 3h-15z"/><path d="M10 21a2.2 2.2 0 0 0 4 0"/>'],
     gallery:["#f472b6","#9333ea",'<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.8" fill="#fff" stroke="none"/><path d="m5 18 5-5 3.5 3.5L17 13l2 2.5"/>'],
@@ -5218,14 +5219,499 @@
   }
 
 
+  // ---------- জামাত/শ্রেণি গ্রুপ (website; step51 RPC) ----------
+  const groupLabel = () => isSchool() ? "শ্রেণি গ্রুপ" : "জামাত গ্রুপ";
+  const groupClassWord = () => isSchool() ? "শ্রেণি" : "জামাত";
+  let groupUnreadCache = { token: "", at: 0, count: 0, promise: null };
+  function paintGroupBadges(count) {
+    document.querySelectorAll("[data-group-badge]").forEach((el) => {
+      el.textContent = count > 0 ? bnNum(count) : "";
+      el.hidden = !(count > 0);
+      el.setAttribute("aria-label", count > 0
+        ? bnNum(count) + "টি না-পড়া গ্রুপ বার্তা" : "");
+    });
+  }
+  async function refreshGroupBadge(token, force) {
+    if (!token || !moduleOn("jamaat_group")) { paintGroupBadges(0); return 0; }
+    const now = Date.now();
+    if (!force && groupUnreadCache.token === token &&
+        now - groupUnreadCache.at < 30000) {
+      paintGroupBadges(groupUnreadCache.count);
+      return groupUnreadCache.count;
+    }
+    if (!force && groupUnreadCache.token === token &&
+        groupUnreadCache.promise) return groupUnreadCache.promise;
+    const promise = API.rpc("app_jamaat_groups", { p_token: token })
+      .then((groups) => {
+        const count = (Array.isArray(groups) ? groups : [])
+          .reduce((sum, g) => sum + Number(g.unread_count || 0), 0);
+        groupUnreadCache = { token, at: Date.now(), count, promise: null };
+        paintGroupBadges(count);
+        return count;
+      })
+      .catch(() => {
+        if (groupUnreadCache.token === token) groupUnreadCache.promise = null;
+        return groupUnreadCache.count || 0;
+      });
+    groupUnreadCache = { token, at: groupUnreadCache.at,
+      count: groupUnreadCache.count || 0, promise };
+    return promise;
+  }
+  function bindGroupBadge(token) {
+    if (document.querySelector("[data-group-badge]"))
+      refreshGroupBadge(token, false);
+  }
+
+  async function mountJamaatGroup(root, token, opts) {
+    if (!root) return;
+    opts = opts || {};
+    const role = opts.role || "";
+    const canManage = !!opts.canManage;
+    const canModerate = !!opts.canModerate || canManage;
+    let groups = [], selectedId = "", messages = [], members = null;
+    let replyTo = null, sending = false, loadingOlder = false;
+    let hasOlder = false, pollTimer = null, destroyed = false;
+    const drafts = {};
+    root.innerHTML = `
+      <div class="pa-group" data-pa-group>
+        <div class="pa-group-msg" aria-live="polite"></div>
+        <div class="pa-group-layout">
+          <aside class="pa-group-list" aria-label="${esc(groupLabel())} তালিকা">
+            <div class="spinner">গ্রুপ লোড হচ্ছে…</div>
+          </aside>
+          <section class="pa-group-chat" aria-label="${esc(groupLabel())} বার্তা">
+            <div class="pa-group-empty">একটি ${esc(groupClassWord())} বেছে নিন।</div>
+          </section>
+        </div>
+      </div>`;
+    const msgEl = root.querySelector(".pa-group-msg");
+    const listEl = root.querySelector(".pa-group-list");
+    const chatEl = root.querySelector(".pa-group-chat");
+    const alive = () => !destroyed && root.isConnected;
+    const selected = () => groups.find((g) => g.class_id === selectedId) || null;
+    const groupName = (g) => String((g && g.name) || groupClassWord())
+      + (g && g.section ? " (" + g.section + ")" : "");
+    const roleName = (kind) => ({
+      muhtamim: isSchool() ? "প্রধান শিক্ষক" : "মুহতামিম",
+      teacher: "শিক্ষক", accountant: "হিসাবরক্ষক", guardian: "অভিভাবক",
+    }[kind] || "সদস্য");
+    const msgTime = (v) => {
+      if (!v) return "";
+      try {
+        return new Date(v).toLocaleString("bn-BD", {
+          day: "numeric", month: "short", hour: "numeric",
+          minute: "2-digit", timeZone: "Asia/Dhaka" });
+      } catch (_) { return bnDate(v); }
+    };
+    const showError = (e) => {
+      if (alive()) msgEl.innerHTML = alertBox("error",
+        (e && e.message) || "কিছু একটা সমস্যা হয়েছে। আবার চেষ্টা করুন।");
+    };
+    const clearError = () => { if (alive()) msgEl.innerHTML = ""; };
+
+    function renderList() {
+      if (!alive()) return;
+      if (!groups.length) {
+        listEl.innerHTML = `<div class="pa-group-empty">
+          আপনার জন্য এখনো কোনো ${esc(groupLabel())} নেই।</div>`;
+        return;
+      }
+      listEl.innerHTML = groups.map((g) => {
+        const last = g.last_message;
+        const unread = Number(g.unread_count || 0);
+        return `<button type="button" class="pa-group-item${
+          g.class_id === selectedId ? " active" : ""}"
+          data-group-open="${esc(g.class_id)}"
+          aria-current="${g.class_id === selectedId ? "true" : "false"}">
+          <span class="pa-group-item-top">
+            <strong>${esc(groupName(g))}</strong>
+            ${unread ? `<span class="pa-group-unread">${esc(bnNum(unread))}</span>` : ""}
+          </span>
+          <span class="pa-group-item-meta">${esc(bnNum(g.member_count || 0))} জন সদস্য${
+            g.is_enabled === false ? " · বন্ধ" :
+            g.guardians_can_post === false ? " · অভিভাবক শুধু পড়বেন" : ""}</span>
+          ${last ? `<span class="pa-group-last">${esc(last.sender_name || "")}${
+            last.sender_name ? ": " : ""}${esc(last.body || "")}</span>` : ""}
+        </button>`;
+      }).join("");
+      listEl.querySelectorAll("[data-group-open]").forEach((b) => {
+        b.onclick = () => selectGroup(b.dataset.groupOpen, true);
+      });
+    }
+
+    function messageHtml(m) {
+      const parent = m.reply_to_id
+        ? messages.find((x) => x.id === m.reply_to_id) : null;
+      const canDelete = !m.is_deleted && (m.is_mine || canModerate);
+      return `<article class="pa-group-message${m.is_mine ? " mine" : ""}${
+        m.is_deleted ? " deleted" : ""}" data-group-message="${esc(m.id)}">
+        <div class="pa-group-bubble">
+          <div class="pa-group-sender">
+            <strong>${esc(m.sender_name || roleName(m.sender_kind))}</strong>
+            <span>${esc(roleName(m.sender_kind))} · ${esc(msgTime(m.created_at))}</span>
+          </div>
+          ${m.reply_to_id ? `<div class="pa-group-reply-preview">
+            <strong>${esc(parent ? (parent.sender_name || roleName(parent.sender_kind)) : "আগের বার্তা")}</strong>
+            <span>${esc(parent ? (parent.body || "") : "আগের বার্তার উত্তর")}</span>
+          </div>` : ""}
+          <div class="pa-group-body">${esc(m.body || "")}</div>
+          ${!m.is_deleted ? `<div class="pa-group-actions">
+            <button type="button" data-group-reply="${esc(m.id)}">উত্তর</button>
+            ${canDelete ? `<button type="button" class="danger"
+              data-group-delete="${esc(m.id)}">মুছুন</button>` : ""}
+          </div>` : ""}
+        </div>
+      </article>`;
+    }
+
+    function renderMessages(keepScroll) {
+      const box = chatEl.querySelector(".pa-group-messages");
+      if (!box) return;
+      const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+      const oldTop = box.scrollTop, oldHeight = box.scrollHeight;
+      box.innerHTML = `
+        ${hasOlder ? `<div class="pa-group-older">
+          <button type="button" class="btn plain small" data-group-older
+            ${loadingOlder ? "disabled" : ""}>${loadingOlder
+              ? "লোড হচ্ছে…" : "আগের বার্তা দেখুন"}</button></div>` : ""}
+        ${messages.length ? messages.map(messageHtml).join("")
+          : `<div class="pa-group-empty">এখনো কোনো বার্তা নেই।</div>`}`;
+      box.querySelectorAll("[data-group-reply]").forEach((b) => {
+        b.onclick = () => {
+          replyTo = messages.find((m) => m.id === b.dataset.groupReply) || null;
+          renderComposer();
+          const input = chatEl.querySelector("[data-group-input]");
+          if (input) input.focus();
+        };
+      });
+      box.querySelectorAll("[data-group-delete]").forEach((b) => {
+        b.onclick = async () => {
+          if (!confirm("বার্তাটা মুছে ফেলবেন?")) return;
+          b.disabled = true; clearError();
+          try {
+            const updated = await API.rpc("app_jamaat_delete", {
+              p_token: token, p_message_id: b.dataset.groupDelete });
+            const i = messages.findIndex((m) => m.id === updated.id);
+            if (i >= 0) messages[i] = updated;
+            renderMessages(true);
+          } catch (e) { showError(e); b.disabled = false; }
+        };
+      });
+      const older = box.querySelector("[data-group-older]");
+      if (older) older.onclick = loadOlder;
+      if (keepScroll === "older") box.scrollTop = oldTop + (box.scrollHeight - oldHeight);
+      else if (!keepScroll || nearBottom) box.scrollTop = box.scrollHeight;
+    }
+
+    function composerState(g) {
+      if (!g) return { disabled: true, reason: "আগে একটি গ্রুপ বেছে নিন।" };
+      if (g.is_enabled === false) return { disabled: true,
+        reason: "এই গ্রুপ এখন বন্ধ আছে।" + (canManage
+          ? " উপরের সেটিং থেকে চালু করুন।" : "") };
+      if (g.can_post === false) return { disabled: true,
+        reason: role === "guardian" && g.guardians_can_post === false
+          ? "এই গ্রুপে অভিভাবক শুধু বার্তা পড়তে পারবেন।"
+          : "এই গ্রুপে বার্তা পাঠানোর অনুমতি আপনার নেই।" };
+      return { disabled: false, reason: "" };
+    }
+
+    function renderComposer() {
+      const slot = chatEl.querySelector(".pa-group-composer-slot");
+      if (!slot) return;
+      const g = selected(), st = composerState(g);
+      slot.innerHTML = `
+        ${replyTo ? `<div class="pa-group-replying">
+          <span><strong>${esc(replyTo.sender_name || roleName(replyTo.sender_kind))}</strong>
+          ${esc(replyTo.body || "")}</span>
+          <button type="button" data-group-reply-cancel aria-label="উত্তর বাতিল">×</button>
+        </div>` : ""}
+        ${st.reason ? `<div class="pa-group-readonly">${esc(st.reason)}</div>` : ""}
+        <form class="pa-group-composer">
+          <label class="sr-only" for="pa-group-input-${esc(selectedId || "none")}">বার্তা লিখুন</label>
+          <textarea id="pa-group-input-${esc(selectedId || "none")}"
+            data-group-input rows="2" maxlength="2000"
+            placeholder="${st.disabled ? "বার্তা পাঠানো যাচ্ছে না" : "বার্তা লিখুন…"}"
+            ${st.disabled || sending ? "disabled" : ""}>${esc(drafts[selectedId] || "")}</textarea>
+          <button class="btn" type="submit" ${st.disabled || sending ? "disabled" : ""}>
+            ${sending ? "পাঠানো হচ্ছে…" : "পাঠান"}</button>
+        </form>`;
+      const input = slot.querySelector("[data-group-input]");
+      if (input) input.oninput = () => { drafts[selectedId] = input.value; };
+      const cancel = slot.querySelector("[data-group-reply-cancel]");
+      if (cancel) cancel.onclick = () => { replyTo = null; renderComposer(); };
+      const form = slot.querySelector(".pa-group-composer");
+      form.onsubmit = async (ev) => {
+        ev.preventDefault();
+        if (sending || !g || composerState(g).disabled) return;
+        const body = String(input.value || "").trim();
+        if (!body) { showError(new Error("বার্তা লিখুন।")); return; }
+        if (body.length > 2000) {
+          showError(new Error("বার্তা ১ থেকে ২০০০ অক্ষরের মধ্যে হতে হবে।"));
+          return;
+        }
+        sending = true; clearError(); renderComposer();
+        const clientId = (window.crypto && crypto.randomUUID)
+          ? crypto.randomUUID()
+          : "web-" + Date.now() + "-" + Math.random().toString(36).slice(2);
+        try {
+          const sent = await API.rpc("app_jamaat_send", {
+            p_token: token, p_class_id: g.class_id,
+            p: { body, client_id: clientId,
+              reply_to_id: replyTo ? replyTo.id : null } });
+          if (sent && !messages.some((m) => m.id === sent.id))
+            messages.push(sent);
+          drafts[g.class_id] = ""; replyTo = null;
+          g.last_message = sent; g.unread_count = 0;
+          renderList(); renderMessages(false);
+          API.rpc("app_jamaat_mark_read", {
+            p_token: token, p_class_id: g.class_id }).catch(() => {});
+          refreshGroupBadge(token, true);
+        } catch (e) {
+          drafts[g.class_id] = body;
+          showError(e);
+        } finally {
+          sending = false;
+          if (alive()) renderComposer();
+        }
+      };
+    }
+
+    function renderMembers() {
+      const slot = chatEl.querySelector(".pa-group-members");
+      if (!slot) return;
+      if (members === null) { slot.hidden = true; slot.innerHTML = ""; return; }
+      slot.hidden = false;
+      slot.innerHTML = `<h3>সদস্য (${esc(bnNum(members.length))} জন)</h3>
+        ${members.length ? `<div class="pa-group-member-list">${members.map((m) => `
+          <span><strong>${esc(m.name || roleName(m.kind))}</strong>
+          <small>${esc(roleName(m.kind))}</small></span>`).join("")}</div>`
+          : `<p class="muted">সদস্য পাওয়া যায়নি।</p>`}`;
+    }
+
+    function renderChat() {
+      const g = selected();
+      if (!g) {
+        chatEl.innerHTML = `<div class="pa-group-empty">
+          আপনার জন্য এখনো কোনো ${esc(groupLabel())} নেই।</div>`;
+        return;
+      }
+      chatEl.innerHTML = `
+        <header class="pa-group-head">
+          <div>
+            <h3>${esc(groupName(g))} গ্রুপ</h3>
+            <p>${esc(bnNum(g.member_count || 0))} জন সদস্য${
+              g.is_enabled === false ? " · গ্রুপ বন্ধ" :
+              g.guardians_can_post === false
+                ? " · অভিভাবক শুধু পড়বেন" : ""}</p>
+          </div>
+          <button type="button" class="btn plain small" data-group-members>
+            সদস্য দেখুন</button>
+        </header>
+        ${canManage ? `<div class="pa-group-settings">
+          <label><input type="checkbox" data-group-setting="is_enabled"
+            ${g.is_enabled !== false ? "checked" : ""}> গ্রুপ চালু</label>
+          <label><input type="checkbox" data-group-setting="guardians_can_post"
+            ${g.guardians_can_post !== false ? "checked" : ""}>
+            অভিভাবক লিখতে পারবেন</label>
+          <button type="button" class="btn small" data-group-setting-save>
+            সেটিং সংরক্ষণ করুন</button>
+          <span class="pa-group-setting-msg" aria-live="polite"></span>
+        </div>` : ""}
+        <div class="pa-group-members" hidden></div>
+        <div class="pa-group-messages" aria-live="polite">
+          <div class="spinner">বার্তা লোড হচ্ছে…</div>
+        </div>
+        <div class="pa-group-composer-slot"></div>`;
+      renderMembers(); renderComposer();
+      const membersBtn = chatEl.querySelector("[data-group-members]");
+      membersBtn.onclick = async () => {
+        if (members !== null) {
+          members = null; renderMembers();
+          membersBtn.textContent = "সদস্য দেখুন"; return;
+        }
+        membersBtn.disabled = true; membersBtn.textContent = "লোড হচ্ছে…";
+        try {
+          const list = await API.rpc("app_jamaat_members", {
+            p_token: token, p_class_id: g.class_id });
+          members = Array.isArray(list) ? list : [];
+          renderMembers(); membersBtn.textContent = "সদস্য লুকান";
+        } catch (e) {
+          showError(e); membersBtn.textContent = "সদস্য দেখুন";
+        } finally { membersBtn.disabled = false; }
+      };
+      const saveBtn = chatEl.querySelector("[data-group-setting-save]");
+      if (saveBtn) saveBtn.onclick = async () => {
+        const enabled = chatEl.querySelector(
+          '[data-group-setting="is_enabled"]').checked;
+        const guardiansCanPost = chatEl.querySelector(
+          '[data-group-setting="guardians_can_post"]').checked;
+        const note = chatEl.querySelector(".pa-group-setting-msg");
+        saveBtn.disabled = true; note.textContent = "সংরক্ষণ হচ্ছে…";
+        clearError();
+        try {
+          // আংশিক setting নয়: দুটো মানই সবসময় একসঙ্গে পাঠানো হয়,
+          // যাতে বন্ধ setting ভুল করে চালু না হয়ে যায়।
+          const saved = await API.rpc("admin_jamaat_group_save", {
+            p_token: token, p_class_id: g.class_id,
+            p: { is_enabled: enabled,
+              guardians_can_post: guardiansCanPost } });
+          g.is_enabled = saved && saved.is_enabled !== undefined
+            ? !!saved.is_enabled : enabled;
+          g.guardians_can_post = saved &&
+            saved.guardians_can_post !== undefined
+            ? !!saved.guardians_can_post : guardiansCanPost;
+          g.can_post = g.is_enabled;
+          renderList(); renderChat(); renderMessages(false);
+          const done = chatEl.querySelector(".pa-group-setting-msg");
+          if (done) done.textContent = "সংরক্ষণ হয়েছে।";
+        } catch (e) {
+          showError(e); note.textContent = "";
+        } finally {
+          const btn = chatEl.querySelector("[data-group-setting-save]");
+          if (btn) btn.disabled = false;
+        }
+      };
+    }
+
+    async function loadOlder() {
+      const g = selected();
+      if (!g || loadingOlder || !messages.length) return;
+      loadingOlder = true; renderMessages(true); clearError();
+      try {
+        const older = await API.rpc("app_jamaat_messages", {
+          p_token: token, p_class_id: g.class_id,
+          p_before_id: messages[0].id, p_limit: 50 });
+        const list = Array.isArray(older) ? older : [];
+        const known = new Set(messages.map((m) => m.id));
+        messages = list.filter((m) => !known.has(m.id)).concat(messages);
+        hasOlder = list.length >= 50;
+      } catch (e) { showError(e); }
+      finally {
+        loadingOlder = false;
+        if (alive()) renderMessages("older");
+      }
+    }
+
+    async function selectGroup(classId, focusChat) {
+      const g = groups.find((x) => x.class_id === classId);
+      if (!g) return;
+      selectedId = classId; messages = []; members = null;
+      replyTo = null; hasOlder = false;
+      try { sessionStorage.setItem("pa-group-class", classId); } catch (_) {}
+      renderList(); renderChat(); clearError();
+      try {
+        const list = await API.rpc("app_jamaat_messages", {
+          p_token: token, p_class_id: classId, p_limit: 50 });
+        if (!alive() || selectedId !== classId) return;
+        messages = Array.isArray(list) ? list : [];
+        hasOlder = messages.length >= 50;
+        renderMessages(false);
+        await API.rpc("app_jamaat_mark_read", {
+          p_token: token, p_class_id: classId }).catch(() => {});
+        g.unread_count = 0; renderList();
+        refreshGroupBadge(token, true);
+        if (focusChat && window.innerWidth <= 900)
+          chatEl.scrollIntoView({ behavior: "smooth", block: "start" });
+      } catch (e) {
+        if (!alive() || selectedId !== classId) return;
+        showError(e);
+        const box = chatEl.querySelector(".pa-group-messages");
+        if (box) box.innerHTML = `<div class="pa-group-empty">
+          বার্তা আনা যায়নি। <button type="button" class="btn plain small"
+            data-group-retry>আবার চেষ্টা করুন</button></div>`;
+        const retry = chatEl.querySelector("[data-group-retry]");
+        if (retry) retry.onclick = () => selectGroup(classId, false);
+      }
+    }
+
+    async function refreshGroups(keepSelection) {
+      const list = await API.rpc("app_jamaat_groups", { p_token: token });
+      groups = Array.isArray(list) ? list : [];
+      const count = groups.reduce(
+        (sum, g) => sum + Number(g.unread_count || 0), 0);
+      groupUnreadCache = { token, at: Date.now(), count, promise: null };
+      paintGroupBadges(count);
+      if (!keepSelection || !groups.some((g) => g.class_id === selectedId)) {
+        let saved = "";
+        try { saved = sessionStorage.getItem("pa-group-class") || ""; }
+        catch (_) {}
+        selectedId = (groups.find((g) => g.class_id === saved) ||
+          groups.find((g) => Number(g.unread_count || 0) > 0) ||
+          groups[0] || {}).class_id || "";
+      }
+      renderList();
+      return groups;
+    }
+
+    try {
+      await refreshGroups(false);
+      if (!alive()) return;
+      if (selectedId) await selectGroup(selectedId, false);
+      else renderChat();
+    } catch (e) {
+      if (!alive()) return;
+      listEl.innerHTML = "";
+      chatEl.innerHTML = `<div class="pa-group-empty">
+        ${esc(groupLabel())} আনা যায়নি।
+        <button type="button" class="btn plain small" data-group-reload>
+          আবার চেষ্টা করুন</button></div>`;
+      showError(e);
+      const retry = chatEl.querySelector("[data-group-reload]");
+      if (retry) retry.onclick = () => mountJamaatGroup(root, token, opts);
+      return;
+    }
+
+    pollTimer = setInterval(async () => {
+      if (!alive()) {
+        destroyed = true;
+        if (pollTimer) clearInterval(pollTimer);
+        return;
+      }
+      if (document.hidden || sending || loadingOlder) return;
+      const g = selected();
+      if (!g) return;
+      try {
+        const list = await API.rpc("app_jamaat_messages", {
+          p_token: token, p_class_id: g.class_id, p_limit: 50 });
+        if (!alive() || selectedId !== g.class_id) return;
+        const fresh = Array.isArray(list) ? list : [];
+        const byId = new Map(messages.map((m) => [m.id, m]));
+        let changed = false, hasNew = false;
+        fresh.forEach((m) => {
+          const old = byId.get(m.id);
+          if (!old) { byId.set(m.id, m); changed = true; hasNew = true; }
+          else if (JSON.stringify(old) !== JSON.stringify(m)) {
+            byId.set(m.id, m); changed = true;
+          }
+        });
+        if (changed) {
+          messages = Array.from(byId.values()).sort((a, b) =>
+            String(a.created_at).localeCompare(String(b.created_at)) ||
+            String(a.id).localeCompare(String(b.id)));
+          renderMessages(true);
+        }
+        if (hasNew) {
+          await API.rpc("app_jamaat_mark_read", {
+            p_token: token, p_class_id: g.class_id }).catch(() => {});
+          g.unread_count = 0;
+        }
+        await refreshGroups(true);
+      } catch (_) {
+        // polling ব্যর্থ হলে পর্দা ভাঙবে না; পরের বার আবার চেষ্টা হবে
+      }
+    }, 15000);
+  }
+
+
   function guardianShell(body, active) {
     active = active || "home";
     const items = [
       ["home", "home", "হোম"],
       ["child", "child", "সন্তানের তথ্য"],
       ...(moduleOn("attendance") ? [["attendance", "attendance", "হাজিরা"]] : []),
-      ["diary", "diary", "ডায়েরি"],
-      ["complaints", "complaints", "অভিযোগ বাক্স"],
+      ...(moduleOn("diary") ? [["diary", "diary", "ডায়েরি"]] : []),
+      ...(moduleOn("complaints") ? [["complaints", "complaints", "অভিযোগ বাক্স"]] : []),
+      ...(moduleOn("jamaat_group") ? [["group", "group", groupLabel()]] : []),
       ...(moduleOn("exams") ? [["results", "results", "ফলাফল"]] : []),
       ...(moduleOn("fees") ? [["fees", "fees", "ফি ও বকেয়া"]] : []),
       ...(moduleOn("routine") ? [["routine", "routine", "রুটিন"]] : []),
@@ -5239,7 +5725,9 @@
         <nav class="pa-nav" aria-label="অভিভাবক মেনু">
           ${items.map(([k, ic, t]) =>
             `<a href="#/guardian/${k}" class="${k === active ? "active" : ""}">
-               ${paIcon(ic,"pa-nav-ic")}${t}</a>`).join("")}
+               ${paIcon(ic,"pa-nav-ic")}${t}${k === "group"
+                 ? `<span class="pa-nav-badge pa-group-nav-badge"
+                      data-group-badge hidden></span>` : ""}</a>`).join("")}
           <a href="#" id="g-logout">${paIcon("logout","pa-nav-ic")}লগআউট</a>
         </nav>
         <div class="pa-side-card">
@@ -5258,21 +5746,23 @@
       ({ k, t, href: "#/guardian/" + k })));
     const lo = document.getElementById("g-logout");
     if (lo) lo.onclick = (e) => { e.preventDefault(); logout("guardian"); };
+    if (store.guardian) bindGroupBadge(store.guardian.token);
   }
   // ---------- অভিভাবক পোর্টাল (সন্তান + হাজিরা + ফি) ----------
   async function pageGuardian(view) {
-    if (!["home","child","attendance","diary","complaints","results","fees","routine","notices","leave","pin"].includes(view)) view = "home";
+    if (!["home","child","attendance","diary","complaints","group","results","fees","routine","notices","leave","pin"].includes(view)) view = "home";
     if (!store.guardian) { location.hash = "#/guardian-login"; return; }
     guardianShell(`<div class="spinner">লোড হচ্ছে…</div>`, view);
     try {
-      const children = await API.rpc("guardian_children", { p_token: store.guardian.token });
+      const children = view === "group" ? []
+        : await API.rpc("guardian_children", { p_token: store.guardian.token });
       const viewTitle = { home: "আমার সন্তান", child: "সন্তানের তথ্য",
         attendance: "হাজিরা", diary: "ডায়েরি ও হোমওয়ার্ক",
-        complaints: "অভিযোগ বাক্স",
+        complaints: "অভিযোগ বাক্স", group: groupLabel(),
         results: "পরীক্ষার ফলাফল", fees: "ফি ও বকেয়া",
         routine: "ক্লাস রুটিন", notices: "নোটিশ",
         leave: "ছুটির আবেদন", pin: "পিন বদলান" }[view] || "আমার সন্তান";
-      guardianShell(((view === "pin" || view === "notices") ? "" : `
+      guardianShell(((view === "pin" || view === "notices" || view === "group") ? "" : `
         <section class="card pa-child-card" id="g-children"><h2>${viewTitle}</h2>
         ${children.length ? children.map((c) => `
           <div class="pa-child-hero">
@@ -5284,7 +5774,10 @@
           </div>
           <div id="g-child-${c.id}"></div>`).join("")
           : `<p class="muted">কোনো ছাত্র পাওয়া যায়নি। প্রতিষ্ঠানে যোগাযোগ করুন।</p>`}
-        </section>`) + (view === "pin" ? `
+        </section>`) + (view === "group" ? `
+        <section class="card pa-group-card"><h2 class="pa-h-icon">${paIcon("group","pa-h-ic")}${esc(groupLabel())}</h2>
+          <div id="g-group"></div>
+        </section>` : "") + (view === "pin" ? `
         <section class="card" id="g-pin"><h2>পিন বদলান</h2>
           <div id="g-pin-msg"></div>
           <form id="g-pin-form"><div class="grid2">
@@ -5314,7 +5807,11 @@
             alertBox("error", e.message);
         } finally { btn.disabled = false; btn.textContent = "পিন বদলে দিন"; }
       };
-      if (view !== "pin" && view !== "notices") for (const c of children) guardianChildSections(c, view);
+      if (view === "group") mountJamaatGroup(
+        document.getElementById("g-group"), store.guardian.token,
+        { role: "guardian" });
+      if (view !== "pin" && view !== "notices" && view !== "group")
+        for (const c of children) guardianChildSections(c, view);
       if (view === "notices") guardianExtraSections();
     } catch (e) {
       // শুধু লগইনের মেয়াদ শেষ হলেই টোকেন মোছা; নেটওয়ার্ক/সার্ভার
@@ -5913,9 +6410,10 @@
     accounts: ["accounts"], bkash: ["bkash"], exams: ["exams"],
     routine: ["routine"], leave: ["leave"], library: ["library"],
     gallery: ["gallery"], files: ["files"], notices: ["notices"],
-    diary: ["diary"], complaints: ["complaints"] };
+    diary: ["diary"], complaints: ["complaints"],
+    jamaat_group: ["group"] };
   function teacherMenuKeys() {
-    const keys = ["home", "attendance", "diary", "exams", "routine", "leave", "notices"];
+    const keys = ["home", "attendance", "diary", "group", "exams", "routine", "leave", "notices"];
     const a = store.admin;
     (Array.isArray(a && a.duties) ? a.duties : []).forEach((d) => {
       (DUTY_MENU_KEYS[d] || []).forEach((k) => {
@@ -5937,6 +6435,7 @@
     ["exams", "পরীক্ষা ও ফলাফল", true], ["routine", "রুটিন", true],
     ["leave", "ছুটি", true], ["diary", "ডায়েরি", true],
     ["complaints", "অভিযোগ বাক্স", true],
+    ["group", "জামাত গ্রুপ", true, "jamaat_group"],
     ["files", "ফাইল / পিডিএফ", true],
     ["notices", "নোটিশ", true], ["gallery", "ছবি গ্যালারি", true],
     ["library", "লাইব্রেরি", true], ["teachers", "শিক্ষক ও বেতন", true],
@@ -6095,7 +6594,9 @@
       (a.role !== "accountant" || !accountantHidden.includes(k)) &&
       ((k !== "subscription" && k !== "sajan" && k !== "assistant"
         && k !== "duty") || isInstitutionAdmin()) &&
-      (k !== "complaints" || isInstitutionAdmin() || hasDuty("complaints")));
+      (k !== "complaints" || isInstitutionAdmin() || hasDuty("complaints")) &&
+      (k !== "group" || a.role === "muhtamim" || a.role === "teacher"
+        || hasDuty("jamaat_group")));
     const plusLinks = [
       ["add-student", "নতুন ছাত্র"],
       ["applications", "ভর্তি আবেদন"],
@@ -6129,7 +6630,9 @@
         <nav class="pa-nav" aria-label="${isTeacher ? "শিক্ষক" : "অ্যাডমিন"} মেনু">
           ${menu.map(([k, t, ready]) => ready
             ? `<a href="#/admin/${k}" class="${k === active ? "active" : ""}">
-                 ${paIcon(k,"pa-nav-ic")}${t}</a>`
+                 ${paIcon(k,"pa-nav-ic")}${k === "group" ? groupLabel() : t}${k === "group"
+                   ? `<span class="pa-nav-badge pa-group-nav-badge"
+                        data-group-badge hidden></span>` : ""}</a>`
             : `<span class="soon">${paIcon(k,"pa-nav-ic")}${t}<span class="soon-tag">পরের ধাপে</span></span>`).join("")}
           <a href="#" id="a-logout">${paIcon("logout","pa-nav-ic")}লগআউট</a>
         </nav>
@@ -6151,7 +6654,8 @@
     window.scrollTo(0, 0);
     document.getElementById("a-logout").onclick = (e) => { e.preventDefault(); logout("admin"); };
     bindPanelSearch([
-      ...menu.filter((x) => x[2]).map(([k, t]) => ({ k, t, href: "#/admin/" + k })),
+      ...menu.filter((x) => x[2]).map(([k, t]) => ({
+        k, t: k === "group" ? groupLabel() : t, href: "#/admin/" + k })),
       ...(isTeacher ? [] : plusLinks.map(([k, t]) => ({ k, t, href: "#/admin/" + k }))),
     ]);
     const plusBtn = document.getElementById("a-plus");
@@ -6178,6 +6682,7 @@
       };
     }
     if (active !== "subscription" && isInstitutionAdmin()) loadSubscriptionBanner();
+    bindGroupBadge(a.token);
   }
   function adminGuard() {
     if (!store.admin || store.admin.role === "super_admin") { location.hash = "#/admin-login"; return false; }
@@ -10894,6 +11399,26 @@
     } catch (e) { adminError(e); }
   }
 
+  // ---------- অ্যাডমিন/শিক্ষক/হিসাবরক্ষক: জামাত/শ্রেণি গ্রুপ ----------
+  function pageAdminGroup() {
+    if (!adminGuard()) return;
+    const a = store.admin;
+    const allowed = moduleOn("jamaat_group") &&
+      (a.role === "muhtamim" || a.role === "teacher"
+        || hasDuty("jamaat_group"));
+    if (!allowed) { location.hash = "#/admin/home"; return; }
+    adminShell("group", `
+      <section class="card pa-group-card">
+        <h2 class="pa-h-icon">${paIcon("group","pa-h-ic")}${esc(groupLabel())}</h2>
+        <div id="a-group"></div>
+      </section>`);
+    mountJamaatGroup(document.getElementById("a-group"), a.token, {
+      role: a.role,
+      canManage: a.role === "muhtamim",
+      canModerate: a.role === "muhtamim" || hasDuty("jamaat_group"),
+    });
+  }
+
   // ---------- অ্যাডমিন: শিক্ষক ও বেতন ----------
   async function pageAdminTeachers() {
     if (!adminGuard()) return;
@@ -11425,6 +11950,8 @@
     ["files", "ফাইল/PDF"], ["notices", "নোটিশ"], ["gallery", "গ্যালারি"], ["exams", "পরীক্ষা"],
     ["routine", "রুটিন"], ["leave", "ছুটি"], ["library", "লাইব্রেরি"], ["bkash", "বিকাশ"],
     ["sms", "গেট SMS"], ["reports", "রিপোর্ট"], ["id_card", "আইডি কার্ড"],
+    ["diary", "ডায়েরি"], ["complaints", "অভিযোগ বাক্স"],
+    ["jamaat_group", "জামাত/শ্রেণি গ্রুপ"],
     ["teachers", "শিক্ষক ও বেতন"]];
   const CORE_MODULES = ["attendance", "fees", "notices", "teachers"];
   const ROLE_NAMES = { super_admin: "সুপার অ্যাডমিন", muhtamim: "প্রতিষ্ঠান অ্যাডমিন",
@@ -12472,6 +12999,7 @@
     else if (h === "#/admin/notices") pageAdminNotices();
     else if (h === "#/admin/diary") pageAdminDiary();
     else if (h === "#/admin/complaints") pageAdminComplaints();
+    else if (h === "#/admin/group") pageAdminGroup();
     else if (h === "#/admin/teachers") pageAdminTeachers();
     else if (h === "#/admin/reports") pageAdminReports();
     else if (h === "#/admin/backup") pageAdminBackup();
