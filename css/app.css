@@ -6118,3 +6118,75 @@ main.panel-main.panel-wide {
   .pa-group-bubble{max-width:92%}
   .pa-group-settings .btn{width:100%}
 }
+
+/* ===== AI স্ক্যান (খাতা থেকে শিক্ষার্থী যোগ) + অভিভাবকের ছবি ===== */
+.ai-steps{display:flex;flex-wrap:wrap;gap:10px;list-style:none;margin:18px 0;padding:0}
+.ai-steps li{display:flex;align-items:center;gap:8px;padding:8px 16px 8px 8px;border:1px solid #e6e0d0;border-radius:999px;background:#fff;color:#5c6b60;font-weight:700}
+.ai-steps li span{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:50%;background:#e7f4ec;color:#04543f;font-weight:800}
+.ai-steps li.on{background:#04543f;color:#fff;border-color:#04543f}
+.ai-steps li.on span{background:#f5820b;color:#fff}
+.ai-steps li.done{background:#e7f4ec;color:#04543f}
+.ai-quota{font-size:1.08rem;margin:6px 0 14px}
+.ai-quota strong{color:#04543f;font-size:1.3rem}
+.ai-upload{display:flex;flex-wrap:wrap;gap:12px;margin:14px 0}
+.ai-file-btn{cursor:pointer;display:inline-flex;align-items:center}
+.ai-preview-wrap{position:relative;max-width:640px;margin:10px 0}
+.ai-preview-img{display:block;width:100%;max-height:520px;object-fit:contain;background:#fffdf7;border:1px solid #eee3cb;border-radius:18px}
+.ai-scanning{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:12px;background:rgba(4,60,44,.72);color:#fff;font-size:1.2rem;font-weight:800;border-radius:18px;text-align:center;padding:20px}
+.ai-scanning-dot{width:16px;height:16px;border-radius:50%;background:#f5820b;flex:none;animation:ai-pulse 1s ease-in-out infinite}
+@keyframes ai-pulse{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(1.5);opacity:.55}}
+.ai-rows-count{font-size:1.08rem;margin:4px 0 14px}
+.ai-warn-text{color:#9a6b00;font-weight:800}
+.ai-row{display:grid;grid-template-columns:auto minmax(170px,1.4fr) minmax(150px,1fr) 92px minmax(150px,1.1fr) auto;gap:12px;align-items:end;padding:16px;margin-bottom:12px;background:#fffdf7;border:1px solid #eee3cb;border-radius:18px}
+.ai-row-warn{background:#fff6d9;border-color:#f0d47a}
+.ai-row-dup{background:#f1f1ee;border-color:#d8d8d2}
+.ai-row-invalid{border-color:#d64541;box-shadow:0 0 0 2px rgba(214,69,65,.25)}
+.ai-row-off{opacity:.62}
+.ai-row-check{display:flex;align-items:center;gap:8px;font-weight:700;padding-bottom:12px;white-space:nowrap;cursor:pointer}
+.ai-row-check input{width:24px;height:24px;accent-color:#0a6b4f;flex:none}
+.ai-field{display:flex;flex-direction:column;gap:5px;min-width:0}
+.ai-field label{font-size:.88rem;font-weight:700;color:#5c6b60;margin:0}
+.ai-field input,.ai-field select{width:100%;min-width:0}
+.ai-input-warn{background:#fff3cf!important;border-color:#e3b93c!important}
+.ai-note-warn{color:#9a6b00;font-weight:700}
+.ai-row-side{display:flex;flex-direction:column;align-items:flex-end;gap:9px;padding-bottom:2px}
+.ai-badge-dup{background:#e3e6e3!important;color:#5c6b60!important}
+.ai-row-note{grid-column:1/-1;color:#7a5b00;font-weight:700}
+.ai-row-dup .ai-row-note{color:#5c6b60}
+.ai-row-invalid .ai-row-note{color:#b42318}
+.ai-rows-actions{flex-wrap:wrap;gap:12px}
+.ai-result-summary{font-size:1.15rem}
+.ai-result-rows{display:flex;flex-direction:column;gap:8px}
+.ai-result-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:11px 14px;background:#fffdf7;border:1px solid #eee3cb;border-radius:14px}
+.ai-result-reason{color:#b42318;font-weight:700}
+.ai-pin-card{border-color:#f0d47a!important}
+.ai-pin-table td,.ai-pin-table th{white-space:nowrap}
+.ai-pin-value{font-size:1.25rem;font-weight:800;letter-spacing:2px;color:#04543f}
+.g-photo-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-left:auto}
+.g-photo-title{font-weight:800;color:#fff;width:100%}
+.g-photo-btn{cursor:pointer}
+.g-photo-ok{color:#b9f0cd;font-weight:800}
+.g-photo-err{color:#ffc4bd;font-weight:800}
+@media (max-width:1100px){
+  .ai-row{grid-template-columns:auto 1fr 1fr;align-items:end}
+  .ai-f-name{grid-column:span 2}
+  .ai-row-side{flex-direction:row;align-items:center}
+}
+@media (max-width:640px){
+  .ai-steps li{padding:6px 12px 6px 6px;font-size:.94rem}
+  .ai-upload .ai-file-btn{flex:1;justify-content:center;text-align:center}
+  .ai-row{grid-template-columns:auto 1fr;padding:14px}
+  .ai-f-name,.ai-f-class,.ai-f-mobile{grid-column:span 1}
+  .ai-row-check{padding-bottom:0}
+  .ai-row-side{grid-column:1/-1;justify-content:space-between}
+  .ai-rows-actions .btn{flex:1}
+  .g-photo-actions{margin-left:0;width:100%}
+  .g-photo-btn{flex:1;justify-content:center;text-align:center}
+}
+/* PIN তালিকা ছাপা: শুধু PIN কার্ডটাই কাগজে যাবে */
+@media print{
+  html.ai-print-pin body *{visibility:hidden}
+  html.ai-print-pin #ai-pin-print,html.ai-print-pin #ai-pin-print *{visibility:visible}
+  html.ai-print-pin #ai-pin-print{position:absolute;inset:0 auto auto 0;width:100%;box-shadow:none;border:0}
+  html.ai-print-pin .no-print{display:none!important}
+}
