@@ -101,6 +101,15 @@
     const d = PA_ICON_DEF[key] || PA_ICON_DEF.home;
     return `<span class="pa-ic3d ${cls || ""}" aria-hidden="true" style="--g1:${d[0]};--g2:${d[1]}"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${d[2]}</svg></span>`;
   }
+  // perf: তালিকার ছবি (data URL) পর্দায় এলেই decode হবে
+  function lazyImgs(root) {
+    if (!root || !root.querySelectorAll) return;
+    root.querySelectorAll("img:not([loading])").forEach((img) => {
+      if (img.closest(".pa-logo, .tpl2-logo, .super-login-brand")) return;
+      img.loading = "lazy";
+      img.decoding = "async";
+    });
+  }
   function paDateText() {
     try {
       return new Date().toLocaleDateString("bn-BD",
@@ -483,6 +492,7 @@
     if (bare) {
       // অ্যাডমিন/অভিভাবক/সুপার প্যানেল: পাবলিক হেডার, টিকার, মেনু, ফুটার নেই
       app.innerHTML = `<main class="inner-main panel-main${mainHtml.includes("pa-panel") ? " panel-wide" : ""}">${mainHtml}</main>`;
+      lazyImgs(app);
       // সাইডবারে মেনু অনেক হলে সক্রিয় মেনুটা দেখা যায় এমন
       // জায়গায় সাইডবারের নিজের স্ক্রল বসিয়ে দাও (পেজ নয়)
       const paSide = app.querySelector(".pa-sidebar");
@@ -4907,7 +4917,8 @@
   // নিজের প্যানেল থেকে ইমেইল কোড চালু/বন্ধ — সব অ্যাডমিনের
   // জন্য একই কার্ড (সুপার, মুহতামিম, হিসাবরক্ষক, শিক্ষক)।
   // চালু শুধু নিজে, নিজের ইমেইল বসিয়ে কোড মিলিয়ে।
-  async function renderTwoFaPanel(box, prefix) {
+  let twoFaStatusCache = null; // { token, at, st } — হোমে বারবার RPC নয়
+  async function renderTwoFaPanel(box, prefix, force) {
     if (!box) return;
     const id = (x) => prefix + "-" + x;
     const msg = (kind, text) => {
@@ -4916,8 +4927,14 @@
     };
     let st;
     try {
-      st = await API.rpc("super_2fa_status",
-        { p_token: store.admin.token });
+      const tok = store.admin && store.admin.token;
+      if (!force && twoFaStatusCache && twoFaStatusCache.token === tok &&
+          Date.now() - twoFaStatusCache.at < 300000) {
+        st = twoFaStatusCache.st;
+      } else {
+        st = await API.rpc("super_2fa_status", { p_token: tok });
+        twoFaStatusCache = { token: tok, at: Date.now(), st };
+      }
     } catch (e) { box.innerHTML = alertBox("error", e.message); return; }
     if (st.enabled) {
       box.innerHTML = `<div id="${id("msg")}"></div>
@@ -4937,7 +4954,7 @@
             p_pin: document.getElementById(id("off-pin")).value });
           if (!r || r.ok !== true)
             throw new Error((r && r.error) || "বন্ধ হয়নি।");
-          await renderTwoFaPanel(box, prefix);
+          await renderTwoFaPanel(box, prefix, true);
           msg("ok", "ইমেইল কোড বন্ধ হয়েছে।");
         } catch (e) { msg("error", e.message); }
       };
@@ -4986,7 +5003,7 @@
           p_code: document.getElementById(id("on-code")).value.trim() });
         if (!r || r.ok !== true)
           throw new Error((r && r.error) || "কোড মেলেনি।");
-        await renderTwoFaPanel(box, prefix);
+        await renderTwoFaPanel(box, prefix, true);
         msg("ok", "ইমেইল কোড চালু হয়েছে। পরের লগইন থেকে কোড লাগবে।");
       } catch (e) { msg("error", e.message); }
     };
@@ -6304,7 +6321,7 @@
     if (!token || !moduleOn("jamaat_group")) { paintGroupBadges(0); return 0; }
     const now = Date.now();
     if (!force && groupUnreadCache.token === token &&
-        now - groupUnreadCache.at < 30000) {
+        now - groupUnreadCache.at < 90000) {
       paintGroupBadges(groupUnreadCache.count);
       return groupUnreadCache.count;
     }
@@ -7752,7 +7769,7 @@
     const tok = store.admin.token;
     const now = Date.now();
     if (!force && subStatusCache && subStatusCache.token === tok &&
-        now - subStatusCache.at < 60000) return subStatusCache.promise;
+        now - subStatusCache.at < 300000) return subStatusCache.promise;
     const promise = API.rpc("admin_subscription_status", { p_token: tok })
       .then((d) => { syncActivationFromStatus(d); return d; })
       .catch((e) => { if (subStatusCache && subStatusCache.promise === promise)
@@ -7878,6 +7895,40 @@
     // ও pointer-events বন্ধ। নিচে tab bar-এ শুধু 'পেমেন্ট করুন'।
     const payPending = isPaymentPending();
     const payLocked = payPending && active !== "subscription";
+    // perf: একই প্যানেলে page বদলালে sidebar/topbar আবার না এঁকে
+    // শুধু body বদলানো হয় — পুরো shell render-এর ঝাঁকি ও খরচ বাঁচে।
+    // payment-pending অবস্থায় আগের মতোই পুরো render (ধূসর নিয়ম)।
+    if (!payPending) {
+      const existing = document.querySelector(
+        ".pa-panel.pa-admin, .pa-panel.pa-teacher");
+      const bodyEl = existing && existing.querySelector(".pa-body");
+      if (existing && bodyEl &&
+          existing.dataset.paRole === a.role &&
+          existing.dataset.paPayPending === "false") {
+        document.querySelectorAll(".modal-back")
+          .forEach((m) => m.remove());
+        const searchBox = document.getElementById("pa-search-results");
+        if (searchBox) { searchBox.hidden = true; searchBox.innerHTML = ""; }
+        const searchIn = document.getElementById("pa-search");
+        if (searchIn) searchIn.value = "";
+        const plusMenuEl = document.getElementById("a-plus-menu");
+        if (plusMenuEl) plusMenuEl.hidden = true;
+        existing.querySelectorAll(".pa-nav a").forEach((el) => {
+          el.classList.toggle("active",
+            (el.getAttribute("href") || "") === "#/admin/" + active);
+        });
+        const slot = document.getElementById("sub-banner-slot");
+        if (slot) slot.style.display =
+          active === "subscription" ? "none" : "";
+        bodyEl.innerHTML = body;
+        lazyImgs(bodyEl);
+        window.scrollTo(0, 0);
+        if (active !== "subscription" && isInstitutionAdmin())
+          loadSubscriptionBanner();
+        bindGroupBadge(a.token);
+        return;
+      }
+    }
     const payBanner = payPending ? `<div class="pay-pending-banner" role="alert">
         <span><strong>পেমেন্ট সম্পন্ন হলে সব চালু হবে</strong>
           <small>আপনার প্রতিষ্ঠান অনুমোদিত হয়েছে। পেমেন্ট বাকি থাকায়
@@ -7932,7 +7983,7 @@
               : `<a href="#/admin/${k}">${paIcon(k,"pa-nav-ic")}${t}</a>`).join("")}
           </span>
         </span>`;
-    shell(`<div class="pa-panel ${isTeacher ? "pa-teacher" : "pa-admin"}${payPending ? " pa-pay-pending" : ""}${payLocked ? " pa-pay-locked" : ""}">
+    shell(`<div class="pa-panel ${isTeacher ? "pa-teacher" : "pa-admin"}${payPending ? " pa-pay-pending" : ""}${payLocked ? " pa-pay-locked" : ""}" data-pa-role="${esc(a.role)}" data-pa-pay-pending="${payPending}">
       <aside class="pa-sidebar">
         ${paBrand(isTeacher ? "শিক্ষক প্যানেল" : "অ্যাডমিন প্যানেল",
           isTeacher ? "শিক্ষকের নিজের প্যানেল" : roleName + "র প্যানেল")}
@@ -8890,6 +8941,7 @@
           `<tr class="group-row"><td colspan="6"><strong>${esc(name)}</strong>
              <span class="muted">(${bnNum(rows.length)} জন)</span></td></tr>`
           + rows.map(rowHtml).join("")).join("");
+        lazyImgs(body);
         body.querySelectorAll("[data-edit]").forEach((b) => b.onclick = () =>
           studentModal(current.find((x) => x.id === b.dataset.edit), classes));
         body.querySelectorAll("[data-idcard]").forEach((b) => b.onclick = () =>
@@ -15391,6 +15443,27 @@ soft(() => API.rpc("super_registration_list",
   // অ্যাডমিন/লগইন/অভিভাবক পেজে হালকা site_core (গ্যালারি/
   // নোটিশ/শিক্ষকের ছবি আসবে না)।
   let loadSeq = 0;
+  // perf: site তথ্য sessionStorage-এ রেখে reload-এ সঙ্গে সঙ্গে
+  // প্যানেল আঁকা হয়; নতুন তথ্য পেছনে এসে বদলে যায়।
+  function siteCacheKey() { return "pa-site-cache-" + (API.slug || ""); }
+  function restoreSiteCache(full) {
+    try {
+      const raw = sessionStorage.getItem(siteCacheKey());
+      if (!raw) return false;
+      const c = JSON.parse(raw);
+      if (!c || !c.site || Date.now() - c.at > 3600000) return false;
+      if (full && !c.full) return false;
+      site = c.site;
+      site._full = !!c.full;
+      siteLoadError = null;
+      window.PA_SITE = {
+        name: (site.settings && site.settings.name) || site.name || "",
+        active: site.active !== false && site.found !== false,
+        type: site.institution_type || ""
+      };
+      return true;
+    } catch (_) { return false; }
+  }
   async function loadSite(full) {
     if (!API.configured()) { site = null; return; }
     const seq = ++loadSeq;
@@ -15406,8 +15479,15 @@ soft(() => API.rpc("super_registration_list",
         active: site.active !== false && site.found !== false,
         type: site.institution_type || ""
       } : null;
+      try {
+        const raw = JSON.stringify(
+          { at: Date.now(), full: !!full, site: got });
+        if (raw.length < 600000)
+          sessionStorage.setItem(siteCacheKey(), raw);
+      } catch (_) {}
     } catch (e) {
       if (seq !== loadSeq) return;
+      if (site) return; // cache থেকে আঁকা প্যানেল ভাঙবে না
       site = null;
       siteLoadError = e;
       window.PA_SITE = null;
@@ -15445,8 +15525,12 @@ soft(() => API.rpc("super_registration_list",
       h === "#/super-login" || h === "#/super";
     if (API.configured() && !superRoute && (site === null
         || (needsFullSite(h) && !site._full)
-        || (!needsFullSite(h) && site && site.website_closed)))
-      await loadSite(needsFullSite(h));
+        || (!needsFullSite(h) && site && site.website_closed))) {
+      // cache থাকলে অপেক্ষা না করে আঁকা হয়, refresh পেছনে চলে
+      if (site === null && restoreSiteCache(needsFullSite(h)))
+        loadSite(site._full || needsFullSite(h));
+      else await loadSite(needsFullSite(h));
+    }
     if (seq !== routeSeq) return; // এর মধ্যে নতুন রুট এসেছে
     const loginRoute = h === "#porichalona" || h === "#/admin-login" ||
       h === "#/guardian-login";
