@@ -477,6 +477,15 @@
       ? "পাঠাঙ্গন — সুপার অ্যাডমিন" : (s.name || (isSchool() ? "বিদ্যালয়" : "প্রতিষ্ঠান"));
     clearPubTimers();
     applyTheme();
+    // step67 favicon: প্রতিষ্ঠানের logo থাকলে সেটাই, নইলে পাঠাঙ্গন logo
+    try {
+      let fav = document.querySelector('link[rel="icon"]');
+      if (!fav) { fav = document.createElement("link");
+        fav.rel = "icon"; document.head.appendChild(fav); }
+      const favSrc = (s.logo_data && safeImgUrl(s.logo_data))
+        || "/img/pathangon-logo.png";
+      if (fav.getAttribute("href") !== favSrc) fav.href = favSrc;
+    } catch (_) {}
     // আগের পেজের খোলা মোডাল নতুন পেজে থেকে যাবে না
     document.querySelectorAll(".modal-back").forEach((m) => m.remove());
     // টেমপ্লেট ২–৫ শুধু পাবলিক পেজে; প্যানেলে কখনো নয়
@@ -7652,7 +7661,7 @@
     diary: ["diary"], complaints: ["complaints"],
     jamaat_group: ["group"], ai_scan: ["ai-scan"] };
   function teacherMenuKeys() {
-    const keys = ["home", "attendance", "diary", "group", "exams", "routine", "leave", "notices"];
+    const keys = ["home", "students", "attendance", "diary", "group", "exams", "routine", "leave", "notices"]; // step67: শিক্ষক নিজের জামাতের ছাত্র তালিকা+call
     const a = store.admin;
     (Array.isArray(a && a.duties) ? a.duties : []).forEach((d) => {
       (DUTY_MENU_KEYS[d] || []).forEach((k) => {
@@ -8910,10 +8919,14 @@
       && (["muhtamim", "accountant"].includes(store.admin.role)
         || hasDuty("fees"));
     const canCall = canGuardianCall();
+    // step67: শিক্ষক (students দায়িত্ব ছাড়া) শুধু তালিকা দেখবেন+call;
+    // যোগ/সম্পাদনা মুহতামিম/হিসাবরক্ষক/দায়িত্বপ্রাপ্তের।
+    const canEditStudents = ["muhtamim", "accountant"].includes(store.admin.role)
+      || hasDuty("students");
     adminShell("students", `<section class="card">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
           <h2 style="margin:0" id="stu-title">ছাত্র</h2>
-          <button class="btn" id="add-student">+ নতুন ছাত্র</button>
+          ${canEditStudents ? `<button class="btn" id="add-student">+ নতুন ছাত্র</button>` : ""}
         </div>
         <label>খুঁজুন (নাম / আইডি / মোবাইল)</label>
         <input id="stu-search" placeholder="লিখুন…">
@@ -8933,7 +8946,7 @@
           <td style="white-space:nowrap">${canCall ? `<button class="btn plain small pa-call-row-btn" data-call="${st.id}" aria-label="${esc(st.name)}-এর অভিভাবককে কল করুন" title="অভিভাবককে কল করুন">${paPhoneIcon()}কল</button>` : ""}
           <button class="btn plain small" data-idcard="${st.id}">আইডি</button>
           ${canFee ? `<button class="btn plain small" data-fee="${st.id}">ফি ও রসিদ</button>` : ""}
-          <button class="btn plain small" data-edit="${st.id}">সম্পাদনা</button></td></tr>`;
+          ${canEditStudents ? `<button class="btn plain small" data-edit="${st.id}">সম্পাদনা</button>` : ""}</td></tr>`;
     const detail = async (st) => {
       try {
         const r = await API.rpc("admin_student_detail",
@@ -9036,8 +9049,8 @@
         render();
       }
     } catch (_) {}
-    document.getElementById("add-student").onclick = () =>
-      studentModal(null, classes);
+    const addBtn = document.getElementById("add-student");
+    if (addBtn) addBtn.onclick = () => studentModal(null, classes);
     try {
       if (sessionStorage.getItem("pa-add-student") === "1") {
         sessionStorage.removeItem("pa-add-student");
@@ -14385,7 +14398,15 @@
       { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" }) : "";
   }
 
-  async function pageSuper() {
+  // step67 super tab-load: ভারী তালিকা শুধু ওই tab খুললেই আসে;
+  // সংখ্যা super_counts থেকে। cache শুধু tab বদলের rerender-এ থাকে।
+  let superTabCache = {};
+  const SUPER_TAB_RPCS = {
+    registrations: ["reg"], payment: ["pay"], leads: ["leads"],
+    sms: ["smsOut"], accounts: ["supers", "audit"], institutions: [],
+  };
+  async function pageSuper(keepCache) {
+    if (!keepCache) superTabCache = {};
     if (!store.admin || store.admin.role !== "super_admin") { location.hash = "#/super-login"; return; }
     shell(`<div class="pa-panel pa-super"><aside class="pa-sidebar">
         ${paBrandSuper()}
@@ -14403,16 +14424,41 @@
     const soft = async (fn) => { try { return { ok: true, data: await fn() }; }
       catch (e) { return { ok: false, error: e }; } };
     try {
-      const [list, leadsR, supersR, auditR, payR, smsOutR, regR] = await Promise.all([
+      // step67: প্রথমে প্রতিষ্ঠান + হালকা সংখ্যা + খোলা tab-এর তথ্য
+      let activeSuperTab = "institutions";
+      try {
+        const saved = localStorage.getItem("pa_super_tab");
+        if (SUPER_TAB_RPCS[saved]) activeSuperTab = saved;
+      } catch (_) {}
+      const fetchers = {
+        leads: () => API.rpc("super_list_leads", { p_token: tok, p_limit: 100 }),
+        supers: () => API.rpc("super_list_admins", { p_token: tok, p_madrasa: null }),
+        audit: () => API.rpc("super_list_audit", { p_token: tok, p_limit: 50 }),
+        pay: () => API.rpc("super_payment_list", { p_token: tok }),
+        smsOut: () => API.rpc("sms_outbox_status", { p_token: tok }),
+        reg: () => API.rpc("super_registration_list",
+          { p_token: tok, p_status: "pending" }),
+      };
+      const needKeys = (SUPER_TAB_RPCS[activeSuperTab] || [])
+        .filter((k) => !(k in superTabCache));
+      const [list, countsR, ...fetched] = await Promise.all([
         API.rpc("super_list_madrasas", { p_token: tok }),
-        soft(() => API.rpc("super_list_leads", { p_token: tok, p_limit: 100 })),
-        soft(() => API.rpc("super_list_admins", { p_token: tok, p_madrasa: null })),
-        soft(() => API.rpc("super_list_audit", { p_token: tok, p_limit: 50 })),
-        soft(() => API.rpc("super_payment_list", { p_token: tok })),
-        soft(() => API.rpc("sms_outbox_status", { p_token: tok })),
-soft(() => API.rpc("super_registration_list",
-          { p_token: tok, p_status: "pending" })),
+        soft(() => API.rpc("super_counts", { p_token: tok })),
+        ...needKeys.map((k) => soft(fetchers[k])),
       ]);
+      needKeys.forEach((k, i) => { superTabCache[k] = fetched[i]; });
+      const counts = (countsR.ok && countsR.data) || {};
+      const emptyR = (data) => ({ ok: true, data, notLoaded: true });
+      const leadsR = superTabCache.leads || emptyR(
+        { leads: [], new_count: counts.leads_new || 0 });
+      const supersR = superTabCache.supers || emptyR([]);
+      const auditR = superTabCache.audit || emptyR([]);
+      const payR = superTabCache.pay || emptyR({ orders: [], sms: [] });
+      const smsOutR = superTabCache.smsOut || emptyR({
+        queued: counts.sms_queued || 0, sending: counts.sms_sending || 0,
+        sent_today: counts.sms_sent_today || 0,
+        failed_today: counts.sms_failed_today || 0 });
+      const regR = superTabCache.reg || emptyR([]);
       const leads = leadsR.ok ? (leadsR.data.leads || []) : [];
       const newLeads = leadsR.ok ? (leadsR.data.new_count || 0) : 0;
       const superAdmins = supersR.ok ? supersR.data : [];
@@ -14430,10 +14476,14 @@ soft(() => API.rpc("super_registration_list",
         });
       const paySms = Array.isArray(payData) ? []
         : (payData.sms || payData.sms_list || payData.sms_messages || payData.messages || []);
-      const payPending = payOrders.filter((o) =>
-        o.status === "submitted" || o.status === "amount_mismatch" ||
-        o.status === "sender_mismatch").length;
-      const sqlNote = (!leadsR.ok || !supersR.ok || !auditR.ok)
+      const payPending = payR.notLoaded
+        ? (counts.payment_pending || 0)
+        : payOrders.filter((o) =>
+          o.status === "submitted" || o.status === "amount_mismatch" ||
+          o.status === "sender_mismatch").length;
+      const sqlNote = ((!leadsR.ok && !leadsR.notLoaded)
+        || (!supersR.ok && !supersR.notLoaded)
+        || (!auditR.ok && !auditR.notLoaded))
         ? `<div class="alert info">কিছু অংশ এখনো আসছে না — step9.sql ডেটাবেসে চালানো হয়েছে কিনা দেখুন।</div>` : "";
 
       const moduleChecks = MODULES.map(([k, t]) =>
@@ -14560,8 +14610,9 @@ soft(() => API.rpc("super_registration_list",
             ? "অপেক্ষমাণ কোনো রেজিস্ট্রেশন আবেদন নেই।"
             : "এই অবস্থায় কোনো রেজিস্ট্রেশন আবেদন নেই।"}</p>`;
       const regInitialRows = regR.ok ? regRowsOf(regR.data) : [];
-      let regPendingCount = 0;
-      if (regR.ok) {
+      let regPendingCount = regR.notLoaded
+        ? (counts.registrations_pending || 0) : 0;
+      if (regR.ok && !regR.notLoaded) {
         const pc = regR.data && (regR.data.pending_count ?? regR.data.pending);
         regPendingCount = (pc !== null && pc !== undefined &&
           Number.isFinite(Number(pc))) ? Number(pc)
@@ -14879,9 +14930,13 @@ soft(() => API.rpc("super_registration_list",
       const todayDhaka = dhakaDay(new Date());
       const payToday = payOrders.filter((o) =>
         o.created_at && dhakaDay(o.created_at) === todayDhaka);
-      const payTodaySum = payToday
-        .filter((o) => o.status !== "rejected")
-        .reduce((sum, o) => sum + Number(o.amount || 0), 0);
+      const payTodaySum = payR.notLoaded
+        ? Number(counts.payment_today_sum || 0)
+        : payToday
+          .filter((o) => o.status !== "rejected")
+          .reduce((sum, o) => sum + Number(o.amount || 0), 0);
+      const payTodayCount = payR.notLoaded
+        ? (counts.payment_today_count || 0) : payToday.length;
       const trialRunning = list.filter((m) => {
         if (!m.is_trial) return false;
         const d = trialDaysLeft(m);
@@ -14897,14 +14952,15 @@ soft(() => API.rpc("super_registration_list",
             ? "আজ ফোন করুন " + bnDigits(trialCallList.length) + "টিতে"
             : "আজ ফোন করার কেউ নেই"],
         ["leads", "leads", "নতুন লিড", leadsR.ok ? bnDigits(newLeads) : "—",
-          leadsR.ok ? "মোট লিড " + bnDigits(leads.length) + "টি" : "তালিকা আসছে না"],
+          leadsR.ok ? "মোট লিড " + bnDigits(leadsR.notLoaded
+            ? (counts.leads_total || 0) : leads.length) + "টি" : "তালিকা আসছে না"],
         ["sms", "sms", "অপেক্ষমাণ SMS", smsOutR.ok ? bnDigits(smsQueued) : "—",
           smsOutR.ok
             ? "আজ পাঠানো " + bnDigits(smsOutR.data.sent_today || 0) + "টি"
             : "অবস্থা আসছে না"],
         ["payment", "payment", "আজকের পেমেন্ট", payR.ok ? taka(payTodaySum) : "—",
           payR.ok
-            ? bnDigits(payToday.length) + "টি অর্ডার · অপেক্ষমাণ " +
+            ? bnDigits(payTodayCount) + "টি অর্ডার · অপেক্ষমাণ " +
               bnDigits(payPending) + "টি"
             : "তালিকা আসছে না"],
       ];
@@ -14993,10 +15049,24 @@ soft(() => API.rpc("super_registration_list",
       ]);
 
       // ট্যাব বদল: পেজ আবার লোড না করে শুধু অংশ দেখানো/লুকানো
-      const showSuperTab = (k) => {
+      const showSuperTab = async (k) => {
         if (!SUPER_TABS.some(([key]) => key === k)) k = "institutions";
         superTab = k;
         try { localStorage.setItem("pa_super_tab", k); } catch (_) { /* মনে না থাকলেও চলবে */ }
+        // step67: tab-এর তথ্য এখনো না এলে এখন এনে আবার আঁকা
+        const missing = (SUPER_TAB_RPCS[k] || [])
+          .filter((key) => !(key in superTabCache));
+        if (missing.length) {
+          const panelEl = document.querySelector(
+            `[data-super-panel="${k}"]`);
+          document.querySelectorAll("[data-super-panel]").forEach((el) => {
+            el.hidden = el.dataset.superPanel !== k;
+          });
+          if (panelEl) panelEl.innerHTML =
+            `<section class="card"><div class="spinner">লোড হচ্ছে…</div></section>`;
+          await pageSuper(true);
+          return;
+        }
         document.querySelectorAll("[data-super-tab]").forEach((b) => {
           const on = b.dataset.superTab === k;
           b.classList.toggle("active", on);
@@ -15543,6 +15613,15 @@ soft(() => API.rpc("super_registration_list",
       if (full && !c.full) return false;
       site = c.site;
       site._full = !!c.full;
+      try {
+        const st = site.settings;
+        if (st && !st.logo_data && st.logo_hash) {
+          const cached = JSON.parse(sessionStorage.getItem(
+            "pa-logo-" + (API.slug || "")) || "null");
+          if (cached && cached.hash === st.logo_hash)
+            st.logo_data = cached.data;
+        }
+      } catch (_) {}
       siteLoadError = null;
       window.PA_SITE = {
         name: (site.settings && site.settings.name) || site.name || "",
@@ -15561,6 +15640,26 @@ soft(() => API.rpc("super_registration_list",
       if (seq !== loadSeq) return; // পুরনো অনুরোধের ফল নতুনটাকে ঢাকবে না
       site = got;
       siteLoadError = null;
+      // step67: site_core-এ logo নেই, hash আছে — cache মিললে
+      // logo আবার আসবে না, বদলালেই site_logo থেকে একবার আসবে।
+      try {
+        const st = site && site.settings;
+        if (st && !st.logo_data && st.logo_hash) {
+          const lk = "pa-logo-" + (API.slug || "");
+          const cached = JSON.parse(sessionStorage.getItem(lk) || "null");
+          if (cached && cached.hash === st.logo_hash && cached.data) {
+            st.logo_data = cached.data;
+          } else {
+            const lr = await API.rpc("site_logo", { p_slug: API.slug });
+            if (lr && lr.logo_data) {
+              st.logo_data = lr.logo_data;
+              try { sessionStorage.setItem(lk, JSON.stringify(
+                { hash: lr.logo_hash || st.logo_hash, data: lr.logo_data })); }
+              catch (_) {}
+            }
+          }
+        }
+      } catch (_) {}
       if (site) site._full = !!full;
       window.PA_SITE = site ? {
         name: (site.settings && site.settings.name) || site.name || "",
@@ -15568,8 +15667,11 @@ soft(() => API.rpc("super_registration_list",
         type: site.institution_type || ""
       } : null;
       try {
+        const cacheSite = JSON.parse(JSON.stringify(got));
+        if (cacheSite && cacheSite.settings && !full)
+          delete cacheSite.settings.logo_data; // logo আলাদা cache-এ
         const raw = JSON.stringify(
-          { at: Date.now(), full: !!full, site: got });
+          { at: Date.now(), full: !!full, site: cacheSite });
         if (raw.length < 600000)
           sessionStorage.setItem(siteCacheKey(), raw);
       } catch (_) {}
