@@ -76,6 +76,7 @@
     diary:["#fbbf24","#ea580c",'<path d="M6 3h13v18H6z"/><path d="M6 3v18M10 8h5M10 12h5M10 16h3"/>'],
     complaints:["#f472b6","#db2777",'<path d="M4 5h16v11H9l-5 4z"/><path d="M8.5 10.5h.01M12 10.5h.01M15.5 10.5h.01"/>'],
     group:["#14b8a6","#0f766e",'<circle cx="8" cy="9" r="3" fill="#fff" stroke="none"/><circle cx="16.5" cy="9.5" r="2.5" fill="#fff" stroke="none" opacity=".85"/><path d="M2.8 19.5c.8-3 2.8-4.4 5.7-4.4s4.9 1.4 5.7 4.4zM15 15.2c2.6-.3 4.7 1.1 5.4 4.3h-4.2c-.2-1.7-.6-3.1-1.2-4.3z" fill="#fff" stroke="none"/><path d="M9 3.8h6v4.2H9z" fill="#fff" stroke="none" opacity=".92"/>'],
+    "ai-scan":["#fb923c","#ea580c",'<path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><path d="M8.5 9.5h7M8.5 13h4.5"/><path d="m17.8 11.2.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" fill="#fff" stroke="none"/>'],
     files:["#2dd4bf","#0f766e",'<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/>'],
     notices:["#fb923c","#ea580c",'<path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 3h-15z"/><path d="M10 21a2.2 2.2 0 0 0 4 0"/>'],
     gallery:["#f472b6","#9333ea",'<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.8" fill="#fff" stroke="none"/><path d="m5 18 5-5 3.5 3.5L17 13l2 2.5"/>'],
@@ -221,6 +222,10 @@
 
 
   function moduleOn(key) {
+    // AI স্ক্যান খরচের মডিউল: স্পষ্ট true না থাকলে বন্ধ (absent মানেও বন্ধ);
+    // বাকি মডিউলের পুরনো নিয়ম (absent = চালু) বদলায়নি।
+    if (key === "ai_scan")
+      return !!(site && site.modules && site.modules.ai_scan === true);
     if (!site) return false; // লোড ব্যর্থ/হয়নি: সব মডিউল চালু ধরা যাবে না
     if (!site.modules) return true; // পুরনো RPC-তে modules না থাকলে আগের আচরণ
     return site.modules[key] !== false;
@@ -4757,7 +4762,8 @@
     const slug = r.slug || (r.institution && r.institution.slug) || "";
     let hash;
     if (role === "guardian") {
-      store.guardian = { token: r.token };
+      store.guardian = { token: r.token,
+        must_change_pin: r.must_change_pin === true };
       hash = "#/guardian";
     } else {
       store.admin = { token: r.token, role,
@@ -5749,9 +5755,136 @@
     if (store.guardian) bindGroupBadge(store.guardian.token);
   }
   // ---------- অভিভাবক পোর্টাল (সন্তান + হাজিরা + ফি) ----------
+
+  // অস্থায়ী PIN-এ প্রথম লগইন: নতুন PIN না বসালে প্যানেলের অন্য
+  // কোনো পর্দা খুলবে না (লগআউট চলবে)। পুরনো অভিভাবকের flag নেই,
+  // তাঁদের আগের মতোই সরাসরি হোম খুলবে।
+  function guardianMustChangePinPage() {
+    guardianShell(`
+      <section class="card" id="g-must-pin">
+        <h2 class="pa-h-icon">${paIcon("pin","pa-h-ic")}নতুন PIN বসান</h2>
+        <p>আপনি অস্থায়ী PIN দিয়ে প্রথমবার লগইন করেছেন। নিরাপত্তার
+          জন্য এখন নিজের নতুন PIN বসাতে হবে — নতুন PIN না বসালে
+          প্যানেল খুলবে না।</p>
+        <div id="g-must-pin-msg"></div>
+        <form id="g-must-pin-form">
+          <label>আগের (অস্থায়ী) PIN</label>
+          <input name="old_pin" type="password" inputmode="numeric"
+            required autocomplete="current-password">
+          <label>নতুন PIN (কমপক্ষে ৪ সংখ্যা)</label>
+          <input name="new_pin" type="password" inputmode="numeric"
+            required autocomplete="new-password">
+          <label>আবার নতুন PIN</label>
+          <input name="new_pin2" type="password" inputmode="numeric"
+            required autocomplete="new-password">
+          <div class="btn-row"><button class="btn" type="submit">
+            নতুন PIN বসান</button></div>
+        </form>
+        <p class="muted">অস্থায়ী PIN মনে না থাকলে প্রতিষ্ঠানে
+          যোগাযোগ করুন। বের হতে চাইলে মেনু থেকে লগআউট চাপুন।</p>
+      </section>`, "pin");
+    const form = document.getElementById("g-must-pin-form");
+    const msg = document.getElementById("g-must-pin-msg");
+    form.onsubmit = async (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(ev.target);
+      const oldPin = String(fd.get("old_pin") || "");
+      const newPin = String(fd.get("new_pin") || "");
+      const newPin2 = String(fd.get("new_pin2") || "");
+      if (newPin !== newPin2) {
+        msg.innerHTML = alertBox("error",
+          "দুইবার লেখা নতুন PIN মেলেনি। আবার লিখুন।");
+        return;
+      }
+      if (newPin === oldPin) {
+        msg.innerHTML = alertBox("error",
+          "নতুন PIN আগের PIN-এর মতো হলে চলবে না। অন্য PIN দিন।");
+        return;
+      }
+      if (!/^[0-9]{4,}$/.test(newPin)) {
+        msg.innerHTML = alertBox("error",
+          "নতুন PIN কমপক্ষে ৪ সংখ্যার হতে হবে।");
+        return;
+      }
+      const btn = ev.target.querySelector("button[type=submit]");
+      btn.disabled = true; btn.textContent = "বদলানো হচ্ছে…";
+      try {
+        const r = await API.rpc("guardian_change_pin", {
+          p_token: store.guardian.token,
+          p_old_pin: oldPin, p_new_pin: newPin });
+        if (r && r.ok === false)
+          throw new Error(r.error || "PIN বদলানো যায়নি। আবার চেষ্টা করুন।");
+        store.guardian = { token: store.guardian.token,
+          must_change_pin: false };
+        if ((location.hash || "") === "#/guardian/home")
+          pageGuardian("home");
+        else location.hash = "#/guardian/home";
+      } catch (e) {
+        msg.innerHTML = alertBox("error", e.message);
+        btn.disabled = false; btn.textContent = "নতুন PIN বসান";
+      }
+    };
+  }
+
+  // অভিভাবক নিজের সন্তানের ছবি বদলাবেন (ক্যামেরা/গ্যালারি)।
+  // ছবি compressPhoto ধাঁচে ছোট হয়ে সার্ভারে যায়; কার সন্তান,
+  // সার্ভার token দিয়ে যাচাই করে।
+  function bindGuardianPhoto(children, view) {
+    if (view !== "home" && view !== "child") return;
+    (children || []).forEach((c) => {
+      const inputs = document.querySelectorAll(
+        `[data-g-photo-input="${c.id}"]`);
+      const msg = document.getElementById("g-photo-msg-" + c.id);
+      inputs.forEach((inp) => {
+        inp.onchange = async () => {
+          const file = inp.files && inp.files[0];
+          if (!file || inp.dataset.busy) return;
+          inputs.forEach((x) => { x.dataset.busy = "1"; });
+          const holder = document.querySelector(
+            `[data-g-photo-ava="${c.id}"]`);
+          const oldHtml = holder ? holder.outerHTML : "";
+          if (msg) msg.innerHTML =
+            `<span class="muted">ছবি পাঠানো হচ্ছে…</span>`;
+          try {
+            const data = await compressPhoto(file);
+            const show = (src) => {
+              const cur = document.querySelector(
+                `[data-g-photo-ava="${c.id}"]`);
+              if (!cur) return;
+              if (cur.tagName === "IMG") cur.src = src;
+              else cur.outerHTML = `<img class="pa-child-photo"
+                data-g-photo-ava="${c.id}" src="${esc(safeImgUrl(src))}" alt="">`;
+            };
+            show(data); // preview সঙ্গে সঙ্গে
+            const r = await API.rpc("guardian_update_student_photo", {
+              p_token: store.guardian.token,
+              p_student_id: c.id, p_photo_data: data,
+              p: { student_id: c.id, photo_data: data } });
+            if (r && r.ok === false)
+              throw new Error(r.error || "ছবি বদলানো যায়নি। আবার চেষ্টা করুন।");
+            if (r && r.photo_data) show(r.photo_data);
+            if (msg) msg.innerHTML =
+              `<span class="g-photo-ok">ছবি বদলে গেছে।</span>`;
+          } catch (e) {
+            const cur = document.querySelector(
+              `[data-g-photo-ava="${c.id}"]`);
+            if (cur && oldHtml) cur.outerHTML = oldHtml;
+            if (msg) msg.innerHTML =
+              `<span class="g-photo-err">${esc(e.message)}</span>`;
+          } finally {
+            inputs.forEach((x) => { delete x.dataset.busy; x.value = ""; });
+          }
+        };
+      });
+    });
+  }
+
   async function pageGuardian(view) {
     if (!["home","child","attendance","diary","complaints","group","results","fees","routine","notices","leave","pin"].includes(view)) view = "home";
     if (!store.guardian) { location.hash = "#/guardian-login"; return; }
+    if (store.guardian.must_change_pin) {
+      guardianMustChangePinPage(); return;
+    }
     guardianShell(`<div class="spinner">লোড হচ্ছে…</div>`, view);
     try {
       const children = view === "group" ? []
@@ -5766,11 +5899,22 @@
         <section class="card pa-child-card" id="g-children"><h2>${viewTitle}</h2>
         ${children.length ? children.map((c) => `
           <div class="pa-child-hero">
-            ${c.photo_data ? `<img class="pa-child-photo" src="${esc(safeImgUrl(c.photo_data))}" alt="">`
-              : `<span class="pa-child-ava" aria-hidden="true">${esc(String(c.name || "").trim().charAt(0))}</span>`}
+            ${c.photo_data ? `<img class="pa-child-photo" data-g-photo-ava="${c.id}" src="${esc(safeImgUrl(c.photo_data))}" alt="">`
+              : `<span class="pa-child-ava" data-g-photo-ava="${c.id}" aria-hidden="true">${esc(String(c.name || "").trim().charAt(0))}</span>`}
             <div><div class="pa-child-name name-font">${esc(c.name)}</div>
             <div class="pa-child-meta">${esc(c.class_name || "জামাত বসানো হয়নি")}${c.roll_no ? " · রোল " + esc(c.roll_no) : ""} · ${esc(settings().name || "")}</div>
             <div class="pa-child-meta">আইডি: ${esc(c.student_code)}</div></div>
+            ${(view === "home" || view === "child") ? `
+            <div class="g-photo-actions">
+              <span class="g-photo-title">সন্তানের ছবি বদলান</span>
+              <label class="btn btn-orange small g-photo-btn">ছবি তুলুন
+                <input type="file" accept="image/*" capture="environment"
+                  data-g-photo-input="${c.id}" hidden></label>
+              <label class="btn plain small g-photo-btn">গ্যালারি থেকে দিন
+                <input type="file" accept="image/*"
+                  data-g-photo-input="${c.id}" hidden></label>
+              <span id="g-photo-msg-${c.id}" aria-live="polite"></span>
+            </div>` : ""}
           </div>
           <div id="g-child-${c.id}"></div>`).join("")
           : `<p class="muted">কোনো ছাত্র পাওয়া যায়নি। প্রতিষ্ঠানে যোগাযোগ করুন।</p>`}
@@ -5800,6 +5944,9 @@
             p_token: store.guardian.token,
             p_old_pin: fd.get("old_pin"), p_new_pin: fd.get("new_pin") });
           ev.target.reset();
+          if (store.guardian && store.guardian.must_change_pin)
+            store.guardian = { token: store.guardian.token,
+              must_change_pin: false };
           document.getElementById("g-pin-msg").innerHTML =
             alertBox("ok", "পিন বদলে গেছে। পরের বার নতুন পিন দিয়ে লগইন করবেন।");
         } catch (e) {
@@ -5807,6 +5954,7 @@
             alertBox("error", e.message);
         } finally { btn.disabled = false; btn.textContent = "পিন বদলে দিন"; }
       };
+      bindGuardianPhoto(children, view);
       if (view === "group") mountJamaatGroup(
         document.getElementById("g-group"), store.guardian.token,
         { role: "guardian" });
@@ -6411,7 +6559,7 @@
     routine: ["routine"], leave: ["leave"], library: ["library"],
     gallery: ["gallery"], files: ["files"], notices: ["notices"],
     diary: ["diary"], complaints: ["complaints"],
-    jamaat_group: ["group"] };
+    jamaat_group: ["group"], ai_scan: ["ai-scan"] };
   function teacherMenuKeys() {
     const keys = ["home", "attendance", "diary", "group", "exams", "routine", "leave", "notices"];
     const a = store.admin;
@@ -6425,7 +6573,9 @@
   const ADMIN_MENU = [
     ["home", "হোম", true],
     ["students", "ছাত্র", true], ["applications", "ভর্তি আবেদন", true],
-    ["classes", "জামাত / ক্লাস", true], ["settings", "সেটিংস", true],
+    ["classes", "জামাত / ক্লাস", true],
+    ["ai-scan", "AI স্ক্যান", true, "ai_scan"],
+    ["settings", "সেটিংস", true],
     ["sajan", "ওয়েবসাইট সাজান", true],
     ["assistant", "সহকারী শেখান", true],
     ["duty", "দায়িত্ব দিন", true],
@@ -6596,7 +6746,10 @@
         && k !== "duty") || isInstitutionAdmin()) &&
       (k !== "complaints" || isInstitutionAdmin() || hasDuty("complaints")) &&
       (k !== "group" || a.role === "muhtamim" || a.role === "teacher"
-        || hasDuty("jamaat_group")));
+        || hasDuty("jamaat_group")) &&
+      // AI স্ক্যান: শুধু মুহতামিম অথবা ai_scan দায়িত্বপ্রাপ্ত
+      // (শিক্ষক/হিসাবরক্ষক — দায়িত্ব ছাড়া কারো মেনুতে নয়)
+      (k !== "ai-scan" || hasDuty("ai_scan")));
     const plusLinks = [
       ["add-student", "নতুন ছাত্র"],
       ["applications", "ভর্তি আবেদন"],
@@ -11399,6 +11552,520 @@
     } catch (e) { adminError(e); }
   }
 
+  // ---------- অ্যাডমিন: AI স্ক্যান (খাতা থেকে শিক্ষার্থী যোগ) ----------
+  // AI শুধু পড়ে তালিকা সাজিয়ে দেয়; মানুষ যাচাই করে "যোগ করুন"
+  // না চাপলে কিছুই save হয় না। মেনু/পেজ শুধু module চালু থাকলে
+  // এবং মুহতামিম অথবা ai_scan দায়িত্বপ্রাপ্তের জন্য — আসল আটকানো
+  // সার্ভারে (status/bulk RPC ও scan API token যাচাই করে)।
+  async function pageAdminAiScan() {
+    if (!adminGuard()) return;
+    if (!moduleOn("ai_scan") || !hasDuty("ai_scan")) {
+      location.hash = "#/admin/home"; return;
+    }
+    const tok = store.admin.token;
+    const classWord = isSchool() ? "শ্রেণি" : "জামাত";
+    let status = null;       // admin_ai_scan_status-এর ফল
+    let classes = [];        // status.classes
+    let rows = [];           // যাচাইয়ের সারি
+    let preview = "";        // compress করা ছবির data URL
+    let scanning = false, adding = false;
+    let result = null;       // bulk add-এর ফল (PIN শুধু পর্দায়, কোথাও save নয়)
+    let invalidIdx = new Set();
+
+    const enDigits = (v) => String(v ?? "")
+      .replace(/[০-৯]/g, (d) => "০১২৩৪৫৬৭৮৯".indexOf(d));
+    const normMobile = (v) => {
+      let n = enDigits(v).replace(/[^0-9+]/g, "");
+      if (n.startsWith("+880")) n = "0" + n.slice(4);
+      else if (n.startsWith("880") && n.length === 13) n = "0" + n.slice(3);
+      return n;
+    };
+    const normName = (v) => String(v || "").trim()
+      .replace(/\s+/g, " ").toLowerCase();
+    const normClassText = (v) => normName(v)
+      .replace(/[()]/g, " ").replace(/\s+/g, " ").trim()
+      .replace(/\s*(জামাত|শ্রেণি|ক্লাস)$/, "").trim();
+    // খাতায় লেখা জামাতের নাম status-এর জামাতের সঙ্গে মেলানো;
+    // না মিললে খালি থাকবে — মানুষ dropdown থেকে বেছে দেবেন।
+    const matchClassId = (raw) => {
+      const want = normClassText(raw);
+      if (!want) return "";
+      const hit = classes.find((c) =>
+        normClassText(c.name) === want ||
+        normClassText(String(c.name || "") + " " +
+          String(c.section || "")) === want);
+      return hit ? hit.id : "";
+    };
+    const FIELD_BN = { name: "নাম", class_name: classWord, class: classWord,
+      class_id: classWord, roll: "রোল", roll_no: "রোল", mobile: "মোবাইল",
+      guardian_mobile: "মোবাইল" };
+    // তালিকার ভেতরে duplicate আভাস (আসল duplicate সার্ভার বলবে):
+    // হুবহু একই সারি আবার এলে সেটা নিশ্চিত duplicate ধরে টিক
+    // তুলে দেওয়া হয়; আংশিক মিলে শুধু সতর্ক চিহ্ন, টিক থাকে।
+    const dupInfo = (i) => {
+      const r = rows[i];
+      let exact = false, partial = false;
+      rows.forEach((o, j) => {
+        if (j === i) return;
+        const sameRoll = r.class_id && o.class_id &&
+          String(r.class_id) === String(o.class_id) &&
+          enDigits(r.roll).trim() && enDigits(r.roll).trim() ===
+            enDigits(o.roll).trim();
+        const sameMobileName = normMobile(r.mobile) &&
+          normMobile(r.mobile) === normMobile(o.mobile) &&
+          normName(r.name) && normName(r.name) === normName(o.name);
+        if (sameRoll && sameMobileName && j < i) exact = true;
+        else if (sameRoll || sameMobileName) partial = true;
+      });
+      return { exact, partial };
+    };
+
+    adminShell("ai-scan", `
+      <section class="card ai-scan-card" id="ai-upload-card">
+        <h2 class="pa-h-icon">${paIcon("ai-scan","pa-h-ic")}AI স্ক্যান — খাতা থেকে শিক্ষার্থী যোগ</h2>
+        <p class="muted">পুরনো খাতার পাতার ছবি তুললেই AI পড়ে
+          তালিকা সাজিয়ে দেবে। <strong>AI সরাসরি save করবে না —
+          যাচাই করে যোগ না চাপলে কেউ যোগ হবে না।</strong>
+          খাতায় ${classWord}, শিক্ষার্থীর নাম, রোল আর অভিভাবকের
+          মোবাইল লেখা থাকলেই হবে।</p>
+        <ol class="ai-steps" id="ai-steps">
+          <li data-step="1"><span>১</span> ছবি তুলুন</li>
+          <li data-step="2"><span>২</span> AI পড়বে</li>
+          <li data-step="3"><span>৩</span> যাচাই করুন</li>
+          <li data-step="4"><span>৪</span> যোগ হবে</li>
+        </ol>
+        <div id="ai-status"><div class="spinner">লোড হচ্ছে…</div></div>
+        <div id="ai-msg"></div>
+        <div class="ai-upload">
+          <label class="btn btn-orange ai-file-btn">ছবি তুলুন
+            <input id="ai-cam" type="file" accept="image/*"
+              capture="environment" hidden></label>
+          <label class="btn plain ai-file-btn">গ্যালারি থেকে ছবি দিন
+            <input id="ai-gal" type="file" accept="image/*" hidden></label>
+        </div>
+        <div id="ai-preview"></div>
+      </section>
+      <section class="card ai-scan-card" id="ai-rows-card" hidden>
+        <h2>AI পড়া তালিকা — যাচাই করে ঠিক করুন</h2>
+        <div id="ai-rows-summary"></div>
+        <div id="ai-rows-msg"></div>
+        <div id="ai-rows"></div>
+        <div class="btn-row ai-rows-actions">
+          <button class="btn plain" type="button" id="ai-add-row">
+            + নতুন সারি যোগ করুন</button>
+          <button class="btn btn-orange" type="button" id="ai-add-all">
+            যাচাই করে সব যোগ করুন</button>
+        </div>
+        <p class="muted">হলুদ সারি খাতার সঙ্গে মিলিয়ে দেখুন —
+          বিশেষ করে মোবাইল নম্বরের প্রতিটি অঙ্ক। টিক তোলা সারি
+          যোগ হবে না।</p>
+      </section>
+      <div id="ai-result"></div>`);
+
+    const $ = (id) => document.getElementById(id);
+    const setStep = (n) => {
+      document.querySelectorAll("#ai-steps li").forEach((li) => {
+        const k = Number(li.dataset.step);
+        li.classList.toggle("on", k === n);
+        li.classList.toggle("done", k < n);
+      });
+    };
+    setStep(1);
+    const setMsg = (html) => { const m = $("ai-msg"); if (m) m.innerHTML = html || ""; };
+
+    function renderStatus() {
+      const box = $("ai-status");
+      if (!box) return;
+      if (!status) { box.innerHTML = `<div class="spinner">লোড হচ্ছে…</div>`; return; }
+      if (status.module_enabled === false) {
+        box.innerHTML = alertBox("error",
+          "এই প্রতিষ্ঠানে AI স্ক্যান চালু নেই। পাঠাঙ্গনের সঙ্গে যোগাযোগ করুন।");
+        return;
+      }
+      const remaining = status.remaining;
+      box.innerHTML = `<p class="ai-quota">আজ বাকি
+        <strong>${remaining == null ? "—" : bnNum(remaining)}টি</strong> স্ক্যান
+        <span class="muted">· দৈনিক সীমা ${bnNum(status.daily_limit ?? 50)}টি
+        · আজ ব্যবহার ${bnNum(status.used_today ?? 0)}টি</span></p>
+        ${remaining === 0 ? alertBox("error",
+          "আজকের স্ক্যানের সীমা শেষ। আগামীকাল আবার চেষ্টা করুন।") : ""}`;
+    }
+    async function loadStatus() {
+      try {
+        const r = await API.rpc("admin_ai_scan_status", { p_token: tok });
+        if (r && r.ok === false)
+          throw new Error(r.error || "AI স্ক্যানের তথ্য আনা যায়নি।");
+        status = r || {};
+        classes = Array.isArray(status.classes) ? status.classes : [];
+        renderStatus();
+        renderPreview();
+      } catch (e) {
+        const box = $("ai-status");
+        if (box) box.innerHTML = alertBox("error", e.message) +
+          `<div class="btn-row"><button class="btn plain" type="button"
+            id="ai-status-retry">আবার চেষ্টা করুন</button></div>`;
+        const b = $("ai-status-retry");
+        if (b) b.onclick = () => { status = null; renderStatus(); loadStatus(); };
+      }
+    }
+
+    function renderPreview() {
+      const box = $("ai-preview");
+      if (!box) return;
+      if (!preview) { box.innerHTML = ""; return; }
+      const noQuota = status && status.remaining === 0;
+      box.innerHTML = `
+        <div class="ai-preview-wrap">
+          <img class="ai-preview-img" src="${esc(safeImgUrl(preview))}"
+            alt="খাতার পাতার ছবি">
+          ${scanning ? `<div class="ai-scanning" role="status">
+            <span class="ai-scanning-dot"></span>
+            AI খাতা পড়ছে… একটু অপেক্ষা করুন</div>` : ""}
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-orange" type="button" id="ai-scan-btn"
+            ${scanning || noQuota ? "disabled" : ""}>
+            ${scanning ? "AI খাতা পড়ছে…" : "AI দিয়ে পড়ুন"}</button>
+          <span class="muted">ছবি ঝাপসা হলে আবার তুলে দিন —
+            পরিষ্কার ছবিতে ভুল কম হয়।</span>
+        </div>`;
+      const b = $("ai-scan-btn");
+      if (b) b.onclick = scan;
+    }
+
+    async function onFile(file) {
+      if (!file || scanning) return;
+      setMsg("");
+      try {
+        // লম্বা দিক ~1600px JPEG — পড়ার মতো পরিষ্কার, আবার পাঠানোও হালকা
+        preview = await compressImage(file, 1600, 1200000);
+        result = null; $("ai-result").innerHTML = "";
+        setStep(1);
+        renderPreview();
+      } catch (e) { setMsg(alertBox("error", e.message)); }
+    }
+    $("ai-cam").onchange = (e) => { onFile(e.target.files[0]); e.target.value = ""; };
+    $("ai-gal").onchange = (e) => { onFile(e.target.files[0]); e.target.value = ""; };
+
+    async function scan() {
+      if (scanning || !preview) return; // duplicate guard
+      scanning = true;
+      setMsg("");
+      setStep(2);
+      renderPreview();
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 60000);
+      try {
+        const res = await fetch("https://pathangon.com/api/ai-scan", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token: tok, slug: API.slug,
+            image: preview,
+            image_base64: preview.split(",")[1] || "",
+            mime_type: "image/jpeg" }),
+          signal: ctrl.signal,
+        });
+        const data = await res.json().catch(() => null);
+        if (!data || data.ok !== true)
+          throw new Error((data && data.error) ||
+            "AI পড়তে পারেনি। ছবিটা পরিষ্কার করে আবার চেষ্টা করুন।");
+        if (data.usage && status) {
+          status.used_today = data.usage.used_today;
+          status.remaining = data.usage.remaining;
+          if (data.usage.daily_limit != null)
+            status.daily_limit = data.usage.daily_limit;
+          renderStatus();
+        }
+        const students = Array.isArray(data.students) ? data.students : [];
+        rows = students.map((st) => ({
+          include: true,
+          name: String(st.name || ""),
+          class_id: matchClassId(st.class_name),
+          class_raw: String(st.class_name || ""),
+          roll: st.roll == null ? "" : String(st.roll),
+          mobile: String(st.mobile || ""),
+          uncertain: st.uncertain === true,
+          fields: Array.isArray(st.uncertain_fields)
+            ? st.uncertain_fields : [],
+          note: String(st.note || ""),
+        }));
+        rows.forEach((r, i) => { if (dupInfo(i).exact) r.include = false; });
+        invalidIdx = new Set();
+        $("ai-rows-card").hidden = false;
+        renderRows();
+        setStep(3);
+        if (!rows.length)
+          setMsg(alertBox("info",
+            "ছবি থেকে কোনো শিক্ষার্থী পড়া যায়নি। পরিষ্কার করে আবার ছবি তুলুন, অথবা নিচে হাতে সারি যোগ করুন।"));
+        $("ai-rows-card").scrollIntoView({ behavior: "smooth", block: "start" });
+      } catch (e) {
+        setStep(1);
+        setMsg(alertBox("error", e.name === "AbortError"
+          ? "সময় বেশি লাগছে। ইন্টারনেট দেখে আবার চেষ্টা করুন।"
+          : e.message) +
+          `<div class="btn-row"><button class="btn plain" type="button"
+            id="ai-scan-retry">আবার চেষ্টা করুন</button></div>`);
+        const b = $("ai-scan-retry");
+        if (b) b.onclick = scan;
+      } finally {
+        clearTimeout(timer);
+        scanning = false;
+        renderPreview();
+      }
+    }
+
+    const includedCount = () => rows.filter((r) => r.include).length;
+    function renderRows() {
+      const box = $("ai-rows");
+      if (!box) return;
+      const warnCount = rows.filter((r, i) =>
+        r.uncertain || !r.class_id || dupInfo(i).partial).length;
+      $("ai-rows-summary").innerHTML = `<p class="ai-rows-count">
+        <strong>${bnNum(rows.length)} জন</strong> পাওয়া গেছে ·
+        <strong>${bnNum(includedCount())} জন</strong> যোগ হবে
+        ${warnCount ? `· <span class="ai-warn-text">${bnNum(warnCount)}টি সারি যাচাই করুন</span>` : ""}
+        </p>`;
+      box.innerHTML = rows.length ? rows.map((r, i) => {
+        const dup = dupInfo(i);
+        const warn = r.uncertain || !r.class_id ||
+          !r.name.trim() || !normMobile(r.mobile);
+        const badge = dup.exact || dup.partial
+          ? `<span class="badge ai-badge-dup">আগেই আছে</span>`
+          : warn ? `<span class="badge warn">যাচাই করুন</span>`
+          : `<span class="badge">ঠিক আছে</span>`;
+        const notes = [];
+        if (r.uncertain) {
+          const fl = r.fields.map((f) => FIELD_BN[f] || f).filter(Boolean);
+          notes.push("সন্দেহ" + (fl.length ? ": " + fl.join(", ") : "") +
+            " — খাতা দেখে ঠিক করুন।");
+        }
+        if (r.note) notes.push(r.note);
+        if (dup.exact) notes.push(
+          "হুবহু একই সারি তালিকায় আগেই আছে — এটি যোগ হবে না।");
+        else if (dup.partial) notes.push(
+          "তালিকার আরেক সারির সঙ্গে রোল/মোবাইল মিলছে — যাচাই করুন, আসল duplicate হলে সার্ভার বাদ দেবে।");
+        if (invalidIdx.has(i)) notes.push(
+          "নাম, " + classWord + " আর সঠিক ১১ অঙ্কের মোবাইল দিতেই হবে।");
+        return `<div class="ai-row${dup.exact || dup.partial ? " ai-row-dup" : warn ? " ai-row-warn" : ""}${invalidIdx.has(i) ? " ai-row-invalid" : ""}${r.include ? "" : " ai-row-off"}"
+            data-ai-row="${i}">
+          <label class="ai-row-check">
+            <input type="checkbox" data-ai-f="include"
+              ${r.include ? "checked" : ""} aria-label="যোগ হবে কিনা">
+            <span>যোগ হবে</span></label>
+          <div class="ai-field ai-f-name"><label>নাম</label>
+            <input data-ai-f="name" value="${esc(r.name)}"
+              placeholder="শিক্ষার্থীর নাম"></div>
+          <div class="ai-field ai-f-class"><label>${classWord}</label>
+            <select data-ai-f="class_id"
+              class="${r.class_id ? "" : "ai-input-warn"}">
+              <option value="">— ${classWord} বেছে নিন —</option>
+              ${classes.map((c) => `<option value="${esc(c.id)}"
+                ${String(c.id) === String(r.class_id) ? "selected" : ""}>
+                ${esc(c.name)}${c.section ? " (" + esc(c.section) + ")" : ""}</option>`).join("")}
+            </select>
+            ${r.class_raw && !r.class_id
+              ? `<small class="ai-note-warn">খাতায় লেখা: ${esc(r.class_raw)} — মেলেনি, বেছে দিন</small>` : ""}
+          </div>
+          <div class="ai-field ai-f-roll"><label>রোল</label>
+            <input data-ai-f="roll" value="${esc(r.roll)}"
+              inputmode="numeric" placeholder="রোল"></div>
+          <div class="ai-field ai-f-mobile"><label>মোবাইল</label>
+            <input data-ai-f="mobile" value="${esc(r.mobile)}"
+              inputmode="tel" placeholder="01XXXXXXXXX"></div>
+          <div class="ai-row-side">${badge}
+            <button class="btn danger small" type="button"
+              data-ai-del="${i}">মুছুন</button></div>
+          ${notes.length ? `<div class="ai-row-note">${notes.map(esc).join(" ")}</div>` : ""}
+        </div>`;
+      }).join("")
+        : `<p class="muted">কোনো সারি নেই। নিচে হাতে সারি যোগ করুন,
+            অথবা আবার ছবি স্ক্যান করুন।</p>`;
+      const addBtn = $("ai-add-all");
+      addBtn.textContent = "যাচাই করে সব যোগ করুন (" +
+        bnNum(includedCount()) + " জন যোগ হবে)";
+      addBtn.disabled = adding || includedCount() === 0;
+    }
+    // সারি সম্পাদনা: লেখার সময় state-এ রাখা হয় (focus হারায় না);
+    // টিক/জামাত বদলালে badge-সহ আবার আঁকা হয়।
+    $("ai-rows").addEventListener("input", (e) => {
+      const wrap = e.target.closest("[data-ai-row]");
+      const f = e.target.dataset && e.target.dataset.aiF;
+      if (!wrap || !f) return;
+      const i = Number(wrap.dataset.aiRow);
+      if (f === "include") rows[i].include = e.target.checked;
+      else rows[i][f] = e.target.value;
+      invalidIdx.delete(i);
+      const addBtn = $("ai-add-all");
+      addBtn.textContent = "যাচাই করে সব যোগ করুন (" +
+        bnNum(includedCount()) + " জন যোগ হবে)";
+      addBtn.disabled = adding || includedCount() === 0;
+    });
+    $("ai-rows").addEventListener("change", (e) => {
+      const f = e.target.dataset && e.target.dataset.aiF;
+      if (f === "include" || f === "class_id") renderRows();
+    });
+    $("ai-rows").addEventListener("click", (e) => {
+      const del = e.target.closest("[data-ai-del]");
+      if (!del) return;
+      rows.splice(Number(del.dataset.aiDel), 1);
+      invalidIdx = new Set();
+      renderRows();
+    });
+    $("ai-add-row").onclick = () => {
+      rows.push({ include: true, name: "", class_id: "", class_raw: "",
+        roll: "", mobile: "", uncertain: false, fields: [], note: "" });
+      renderRows();
+      const last = document.querySelector(
+        `[data-ai-row="${rows.length - 1}"] [data-ai-f="name"]`);
+      if (last) last.focus();
+    };
+
+    async function addAll() {
+      if (adding) return; // duplicate-submit guard
+      const picked = rows.map((r, i) => ({ r, i })).filter((x) => x.r.include);
+      invalidIdx = new Set(picked.filter(({ r }) =>
+        !r.name.trim() || !r.class_id ||
+        !/^01[0-9]{9}$/.test(normMobile(r.mobile))).map((x) => x.i));
+      if (invalidIdx.size) {
+        renderRows();
+        $("ai-rows-msg").innerHTML = alertBox("error",
+          "লাল চিহ্নিত সারিতে নাম, " + classWord +
+          " আর সঠিক ১১ অঙ্কের মোবাইল দিন — তারপর আবার যোগ চাপুন। ওই সারি ঠিক না করে যোগ হবে না।");
+        const first = document.querySelector(".ai-row-invalid");
+        if (first) first.scrollIntoView({ behavior: "smooth", block: "center" });
+        return;
+      }
+      $("ai-rows-msg").innerHTML = "";
+      if (!confirm(bnNum(picked.length) +
+        " জন শিক্ষার্থী যোগ করবেন?\nনাম, " + classWord +
+        ", রোল আর মোবাইল খাতার সঙ্গে মিলিয়ে দেখেছেন তো?")) return;
+      adding = true;
+      renderRows();
+      try {
+        const r = await API.rpc("admin_ai_scan_import", {
+          p_token: tok,
+          p: { students: picked.map(({ r: row }) => ({
+            name: row.name.trim(),
+            class_id: (classes.find((c) =>
+              String(c.id) === String(row.class_id)) || {}).id ?? row.class_id,
+            roll: enDigits(row.roll).trim() || null,
+            mobile: normMobile(row.mobile),
+          })) },
+        });
+        if (r && r.ok === false)
+          throw new Error(r.error || "যোগ করা যায়নি। আবার চেষ্টা করুন।");
+        result = r || {};
+        renderResult();
+        setStep(4);
+        $("ai-rows-card").hidden = true;
+        $("ai-result").scrollIntoView({ behavior: "smooth", block: "start" });
+      } catch (e) {
+        $("ai-rows-msg").innerHTML = alertBox("error", e.message);
+      } finally {
+        adding = false;
+        if (!$("ai-rows-card").hidden) renderRows();
+      }
+    }
+    $("ai-add-all").onclick = addAll;
+
+    function renderResult() {
+      const box = $("ai-result");
+      if (!box || !result) return;
+      const results = Array.isArray(result.results) ? result.results : [];
+      const isAdded = (x) => x.ok === true || x.status === "added" ||
+        x.status === "ok" ||
+        (!!x.student_id && x.ok !== false && x.status !== "skipped");
+      // PIN তালিকা: guardians এলে সেটাই; না এলে results-এর
+      // temporary_pin থেকে (মোবাইল ধরে একবার করে) সাজানো হয়।
+      let guardians = Array.isArray(result.guardians)
+        ? result.guardians : [];
+      if (!guardians.length) {
+        const byMobile = new Map();
+        results.filter((x) => x.temporary_pin).forEach((x) => {
+          const key = x.mobile || x.temporary_pin;
+          if (!byMobile.has(key)) byMobile.set(key, {
+            guardian_name: x.guardian_name || "",
+            mobile: x.mobile || "",
+            temporary_pin: x.temporary_pin,
+            student_names: [] });
+          if (x.name) byMobile.get(key).student_names.push(x.name);
+        });
+        guardians = Array.from(byMobile.values());
+      }
+      const added = result.added_count != null
+        ? result.added_count : results.filter(isAdded).length;
+      const skipped = result.skipped_count != null
+        ? result.skipped_count : results.length - results.filter(isAdded).length;
+      box.innerHTML = `
+      <section class="card ai-scan-card">
+        <h2>যোগের ফলাফল</h2>
+        <p class="ai-result-summary">
+          <strong>${bnNum(added)} জন</strong> যোগ হয়েছে ·
+          <strong>${bnNum(skipped)} জন</strong> বাদ গেছে</p>
+        ${results.length ? `<div class="ai-result-rows">
+          ${results.map((x) => `<div class="ai-result-row">
+            <span class="badge ${isAdded(x) ? "" : "ai-badge-dup"}">
+              ${isAdded(x) ? "যোগ হয়েছে" : "বাদ গেছে"}</span>
+            <span class="name-font">${esc(x.name || "নাম নেই")}</span>
+            <span class="muted">${esc(x.class_name || "")}${x.roll ? " · রোল " + esc(x.roll) : ""}${x.student_code ? " · আইডি " + esc(x.student_code) : ""}</span>
+            ${!isAdded(x) && (x.error || x.reason)
+              ? `<span class="ai-result-reason">${esc(x.error || x.reason)}</span>` : ""}
+          </div>`).join("")}
+        </div>` : ""}
+      </section>
+      ${guardians.length ? `
+      <section class="card ai-scan-card ai-pin-card" id="ai-pin-print">
+        <h2>নতুন অভিভাবকের অস্থায়ী PIN</h2>
+        ${alertBox("error",
+          "সতর্কবার্তা: এই PIN এই পর্দা ছাড়লে আর দেখা যাবে না। এখনই ছাপিয়ে বা লিখে অভিভাবককে জানিয়ে দিন। অভিভাবক প্রথম লগইনেই নিজের নতুন PIN বসাতে বাধ্য হবেন — তারপর অস্থায়ী PIN আর কাজ করবে না।")}
+        <div class="table-scroll"><table class="list ai-pin-table">
+          <thead><tr><th>অভিভাবক</th><th>মোবাইল</th><th>অস্থায়ী PIN</th><th>সন্তান</th></tr></thead>
+          <tbody>${guardians.map((g) => `<tr>
+            <td class="name-font">${esc(g.guardian_name || "—")}</td>
+            <td dir="ltr">${esc(g.mobile || "")}</td>
+            <td class="ai-pin-value" dir="ltr">${esc(g.temporary_pin || "")}</td>
+            <td>${esc((g.student_names || []).join(", "))}</td>
+          </tr>`).join("")}</tbody>
+        </table></div>
+        <div class="btn-row no-print">
+          <button class="btn" type="button" id="ai-pin-print-btn">
+            PIN তালিকা ছাপুন</button>
+        </div>
+      </section>` : `
+      <section class="card ai-scan-card">
+        <p class="muted">নতুন অভিভাবকের লগইন তৈরি হয়নি —
+          যোগ হওয়া শিক্ষার্থীদের অভিভাবকের লগইন আগেই ছিল।</p>
+      </section>`}
+      <div class="btn-row no-print">
+        <button class="btn btn-orange" type="button" id="ai-scan-again">
+          আরেক পাতা স্ক্যান করুন</button>
+      </div>`;
+      const printBtn = $("ai-pin-print-btn");
+      if (printBtn) printBtn.onclick = () => {
+        document.documentElement.classList.add("ai-print-pin");
+        const done = () =>
+          document.documentElement.classList.remove("ai-print-pin");
+        window.addEventListener("afterprint", done, { once: true });
+        window.print();
+        setTimeout(done, 1000);
+      };
+      $("ai-scan-again").onclick = () => {
+        rows = []; preview = ""; result = null;
+        invalidIdx = new Set();
+        box.innerHTML = "";
+        $("ai-rows-card").hidden = true;
+        renderPreview();
+        setMsg("");
+        setStep(1);
+        loadStatus();
+        $("ai-upload-card").scrollIntoView(
+          { behavior: "smooth", block: "start" });
+      };
+    }
+
+    loadStatus();
+  }
+
   // ---------- অ্যাডমিন/শিক্ষক/হিসাবরক্ষক: জামাত/শ্রেণি গ্রুপ ----------
   function pageAdminGroup() {
     if (!adminGuard()) return;
@@ -11952,6 +12619,7 @@
     ["sms", "গেট SMS"], ["reports", "রিপোর্ট"], ["id_card", "আইডি কার্ড"],
     ["diary", "ডায়েরি"], ["complaints", "অভিযোগ বাক্স"],
     ["jamaat_group", "জামাত/শ্রেণি গ্রুপ"],
+    ["ai_scan", "AI স্ক্যান"],
     ["teachers", "শিক্ষক ও বেতন"]];
   const CORE_MODULES = ["attendance", "fees", "notices", "teachers"];
   const ROLE_NAMES = { super_admin: "সুপার অ্যাডমিন", muhtamim: "প্রতিষ্ঠান অ্যাডমিন",
@@ -13000,6 +13668,7 @@
     else if (h === "#/admin/diary") pageAdminDiary();
     else if (h === "#/admin/complaints") pageAdminComplaints();
     else if (h === "#/admin/group") pageAdminGroup();
+    else if (h === "#/admin/ai-scan") pageAdminAiScan();
     else if (h === "#/admin/teachers") pageAdminTeachers();
     else if (h === "#/admin/reports") pageAdminReports();
     else if (h === "#/admin/backup") pageAdminBackup();
