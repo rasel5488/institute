@@ -8891,32 +8891,41 @@
     } catch (e) { adminError(e); }
   }
 
+  // step65: ছাত্র তালিকা cache + pagination। প্রথম অংশ cache থেকে
+  // সঙ্গে সঙ্গে, নতুন তথ্য পেছনে; নিচে scroll করলে পরের অংশ আসে।
+  // photo তালিকায় আসে না; সম্পাদনা/ID-তে একজন করে detail আসে।
+  function studentsCacheKey() {
+    return "pa-students-cache-" + (API.slug || "") + "-" +
+      ((store.admin && store.admin.role) || "");
+  }
+  function clearStudentsCache() {
+    try { sessionStorage.removeItem(studentsCacheKey()); } catch (_) {}
+  }
   async function pageAdminStudents() {
     if (!adminGuard()) return;
-    adminShell("students", `<div class="spinner">লোড হচ্ছে…</div>`);
-    try {
-      const [students, classes] = await Promise.all([
-        API.rpc("admin_list_students", { p_token: store.admin.token, p_search: "" }),
-        API.rpc("admin_list_classes", { p_token: store.admin.token }),
-      ]);
-      adminShell("students", `<section class="card">
+    const PAGE = 50;
+    let classes = [], current = [], total = 0, search = "",
+      loading = false, seq = 0, observer = null;
+    const canFee = moduleOn("fees")
+      && (["muhtamim", "accountant"].includes(store.admin.role)
+        || hasDuty("fees"));
+    const canCall = canGuardianCall();
+    adminShell("students", `<section class="card">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
-          <h2 style="margin:0">ছাত্র (${students.length})</h2>
+          <h2 style="margin:0" id="stu-title">ছাত্র</h2>
           <button class="btn" id="add-student">+ নতুন ছাত্র</button>
         </div>
         <label>খুঁজুন (নাম / আইডি / মোবাইল)</label>
         <input id="stu-search" placeholder="লিখুন…">
         <div class="table-scroll" style="margin-top:12px"><table class="list">
           <thead><tr><th>ছবি</th><th>নাম</th><th>জামাত</th><th>অভিভাবকের মোবাইল</th><th>পিন</th><th></th></tr></thead>
-          <tbody id="stu-body"></tbody></table></div>
+          <tbody id="stu-body"><tr><td colspan="6" class="muted">লোড হচ্ছে…</td></tr></tbody></table></div>
+        <div id="stu-more" style="text-align:center;margin-top:12px"></div>
         <div id="stu-msg"></div></section>`);
-      const body = document.getElementById("stu-body");
-      let current = students;
-      const canFee = moduleOn("fees")
-        && (["muhtamim", "accountant"].includes(store.admin.role)
-          || hasDuty("fees"));
-      const canCall = canGuardianCall();
-      const rowHtml = (st) => `<tr>
+    const body = document.getElementById("stu-body");
+    const moreBox = document.getElementById("stu-more");
+    const msg = document.getElementById("stu-msg");
+    const rowHtml = (st) => `<tr>
           <td>${st.photo_data ? `<img class="avatar" src="${esc(safeImgUrl(st.photo_data))}" alt="">` : `<div class="avatar"></div>`}</td>
           <td><span class="name-font">${esc(st.name)}</span><br><span class="muted">আইডি: ${esc(st.student_code)}${st.roll_no ? " · রোল: " + esc(st.roll_no) : ""}</span></td>
           <td>${esc(st.class_name || "—")}</td><td>${esc(st.guardian_mobile)}</td>
@@ -8925,14 +8934,21 @@
           <button class="btn plain small" data-idcard="${st.id}">আইডি</button>
           ${canFee ? `<button class="btn plain small" data-fee="${st.id}">ফি ও রসিদ</button>` : ""}
           <button class="btn plain small" data-edit="${st.id}">সম্পাদনা</button></td></tr>`;
-      const render = (list) => {
-        current = list;
-        if (!list.length) {
-          body.innerHTML = `<tr><td colspan="6" class="muted">কোনো ছাত্র নেই।</td></tr>`;
-          return;
-        }
+    const detail = async (st) => {
+      try {
+        const r = await API.rpc("admin_student_detail",
+          { p_token: store.admin.token, p: { student_id: st.id } });
+        return (r && r.student) || st;
+      } catch (_) { return st; }
+    };
+    const render = () => {
+      document.getElementById("stu-title").textContent =
+        "ছাত্র (" + bnNum(total) + ")";
+      if (!current.length) {
+        body.innerHTML = `<tr><td colspan="6" class="muted">কোনো ছাত্র নেই।</td></tr>`;
+      } else {
         const groups = new Map();
-        for (const st of list) {
+        for (const st of current) {
           const key = st.class_name || "জামাত বসানো হয়নি";
           if (!groups.has(key)) groups.set(key, []);
           groups.get(key).push(st);
@@ -8942,34 +8958,106 @@
              <span class="muted">(${bnNum(rows.length)} জন)</span></td></tr>`
           + rows.map(rowHtml).join("")).join("");
         lazyImgs(body);
-        body.querySelectorAll("[data-edit]").forEach((b) => b.onclick = () =>
-          studentModal(current.find((x) => x.id === b.dataset.edit), classes));
-        body.querySelectorAll("[data-idcard]").forEach((b) => b.onclick = () =>
-          idCardModal(current.find((x) => x.id === b.dataset.idcard)));
+        body.querySelectorAll("[data-edit]").forEach((b) => b.onclick =
+          async () => studentModal(
+            await detail(current.find((x) => x.id === b.dataset.edit)),
+            classes));
+        body.querySelectorAll("[data-idcard]").forEach((b) => b.onclick =
+          async () => idCardModal(
+            await detail(current.find((x) => x.id === b.dataset.idcard))));
         body.querySelectorAll("[data-fee]").forEach((b) => b.onclick = () =>
           studentFeeModal(current.find((x) => x.id === b.dataset.fee)));
         body.querySelectorAll("[data-call]").forEach((b) => b.onclick = () =>
           openGuardianCallMenu(current.find((x) => x.id === b.dataset.call)));
-      };
-      render(students);
-      document.getElementById("add-student").onclick = () => studentModal(null, classes);
+      }
+      const hasMore = current.length < total;
+      moreBox.innerHTML = hasMore
+        ? `<button class="btn plain" id="stu-load-more" ${loading ? "disabled" : ""}>${loading ? "লোড হচ্ছে…" : "আরো দেখুন (" + bnNum(total - current.length) + " জন বাকি)"}</button><div id="stu-sentinel"></div>`
+        : "";
+      const btn = document.getElementById("stu-load-more");
+      if (btn) btn.onclick = () => loadPage(false);
+      if (observer) observer.disconnect();
+      const sentinel = document.getElementById("stu-sentinel");
+      if (sentinel && "IntersectionObserver" in window) {
+        observer = new IntersectionObserver((es) => {
+          if (es.some((e) => e.isIntersecting)) loadPage(false);
+        }, { rootMargin: "300px" });
+        observer.observe(sentinel);
+      }
+    };
+    async function loadPage(reset) {
+      if (loading) return;
+      loading = true;
+      const mySeq = reset ? ++seq : seq;
+      if (!reset) render();
       try {
-        if (sessionStorage.getItem("pa-add-student") === "1") {
-          sessionStorage.removeItem("pa-add-student");
-          studentModal(null, classes);
+        let rows, tot;
+        try {
+          const r = await API.rpc("admin_students_page",
+            { p_token: store.admin.token, p: {
+              search, limit: PAGE,
+              offset: reset ? 0 : current.length,
+              include_photo: false } });
+          rows = (r && r.students) || [];
+          tot = (r && r.total != null) ? r.total : rows.length;
+        } catch (e) {
+          // step65 SQL না চললে পুরনো RPC-তে ফিরে যাওয়া (নিরাপদ)
+          if (!/admin_students_page|function|schema cache/i.test(e.message || ""))
+            throw e;
+          const all = await API.rpc("admin_list_students",
+            { p_token: store.admin.token, p_search: search });
+          tot = all.length;
+          rows = all.slice(reset ? 0 : current.length,
+            (reset ? 0 : current.length) + PAGE);
         }
-      } catch (_) {}
-      let t, stuSeq = 0;
-      document.getElementById("stu-search").oninput = (e) => {
-        clearTimeout(t);
-        const seq = ++stuSeq;
-        t = setTimeout(async () => {
-          try { const rows = await API.rpc("admin_list_students", { p_token: store.admin.token, p_search: e.target.value.trim() });
-            if (seq === stuSeq) render(rows); }
-          catch (err) { if (seq === stuSeq) document.getElementById("stu-msg").innerHTML = alertBox("error", err.message); }
-        }, 350);
-      };
-    } catch (e) { adminError(e); }
+        if (mySeq !== seq) return;
+        total = tot;
+        current = reset ? rows : current.concat(rows);
+        if (reset && !search) {
+          try {
+            sessionStorage.setItem(studentsCacheKey(), JSON.stringify(
+              { at: Date.now(), total, students: current }));
+          } catch (_) {}
+        }
+        msg.innerHTML = "";
+      } catch (e) {
+        if (mySeq === seq && !current.length) { adminError(e); return; }
+        if (mySeq === seq) msg.innerHTML = alertBox("error", e.message);
+      } finally {
+        loading = false;
+        if (mySeq === seq && document.getElementById("stu-body")) render();
+      }
+    }
+    // cache থাকলে সঙ্গে সঙ্গে দেখানো, তারপর পেছনে নতুন তথ্য
+    try {
+      const c = JSON.parse(sessionStorage.getItem(studentsCacheKey()) || "null");
+      if (c && Date.now() - c.at < 600000 && c.students) {
+        current = c.students; total = c.total || current.length;
+        render();
+      }
+    } catch (_) {}
+    document.getElementById("add-student").onclick = () =>
+      studentModal(null, classes);
+    try {
+      if (sessionStorage.getItem("pa-add-student") === "1") {
+        sessionStorage.removeItem("pa-add-student");
+        studentModal(null, classes);
+      }
+    } catch (_) {}
+    let t;
+    document.getElementById("stu-search").oninput = (e) => {
+      clearTimeout(t);
+      t = setTimeout(() => {
+        search = e.target.value.trim();
+        current = []; total = 0;
+        loadPage(true);
+      }, 350);
+    };
+    try {
+      classes = await API.rpc("admin_list_classes",
+        { p_token: store.admin.token });
+    } catch (_) { classes = []; }
+    loadPage(true);
   }
 
   function studentModal(st, classes) {
@@ -9051,7 +9139,7 @@
       try {
         await API.rpc("admin_delete_student",
           { p_token: store.admin.token, p_id: st.id });
-        back.remove(); pageAdminStudents();
+        back.remove(); clearStudentsCache(); pageAdminStudents();
       } catch (e) {
         back.querySelector("#sm-msg").innerHTML = alertBox("error", e.message);
         delBtn.disabled = false; delBtn.textContent = "মুছুন";
@@ -9092,7 +9180,7 @@
           monthly_fee: fd.get("monthly_fee") || 0,
           photo_data: photoData || null, card_expiry: fd.get("card_expiry") || null,
         }});
-        back.remove(); pageAdminStudents();
+        back.remove(); clearStudentsCache(); pageAdminStudents();
       } catch (e) {
         back.querySelector("#sm-msg").innerHTML = alertBox("error", e.message);
         btn.disabled = false; btn.textContent = "সংরক্ষণ করুন";
