@@ -5575,6 +5575,21 @@
       session.remoteAudio.remove();
       session.remoteAudio = null;
     }
+    if (session.remoteStream) {
+      session.remoteStream.getTracks().forEach((t) => {
+        try { t.stop(); } catch (_) {}
+      });
+      session.remoteStream = null;
+    }
+    // দ্বিতীয় কলের জন্য পুরনো অবস্থা কিছুই থাকবে না
+    session.iceQueue = [];
+    session.processedSignals.clear();
+    session.seenSdp.clear();
+    session.sentIce.clear();
+    session.lastSignalId = 0;
+    session.remoteSet = false;
+    session.answering = false;
+    session.feedbackGuardOn = false;
   }
   // শেষ অবস্থা দেখিয়ে পরিষ্কার করা; পর্দা ব্যবহারকারী বন্ধ করবেন।
   function paCallFinish(session, text) {
@@ -5586,6 +5601,7 @@
       paGuardianIncomingId = "";
       if (session.callId) paGuardianDismissedId = session.callId;
     }
+    if (paCall === session) paCall = null;
     if (!session.back || !document.body.contains(session.back)) {
       session.back = paCallModal(paCallScreenHtml(session, text));
     }
@@ -5854,7 +5870,7 @@
           { iceRestart: true });
         await session.pc.setLocalDescription(offer);
         session.remoteSet = false;
-        await paCallSendSignal(session, "offer",
+        await paCallSendSignalRetry(session, "offer",
           { type: offer.type, sdp: paCallTuneSdp(offer.sdp) });
       } catch (_) {}
     };
@@ -5882,11 +5898,22 @@
       usernameFragment: c.usernameFragment || undefined };
   }
   function paCallSendSignal(session, kind, payload) {
-    if (!session.callId || session.done) return Promise.resolve();
+    if (!session.callId || session.done) return Promise.resolve(null);
     return API.rpc("call_signal_send", {
       p_token: session.token,
       p: { call_id: session.callId, kind, payload: payload || {} },
-    }).catch(() => {});
+    }).catch(() => null);
+  }
+  // offer/answer পাঠানো ব্যর্থ হলে নীরবে আটকে না থেকে আবার পাঠানো:
+  // server ok না বলা পর্যন্ত প্রতি ২ সেকেন্ডে, সর্বোচ্চ ১০ বার।
+  async function paCallSendSignalRetry(session, kind, payload) {
+    for (let i = 0; i < 10; i++) {
+      if (session.done) return false;
+      const r = await paCallSendSignal(session, kind, payload);
+      if (r && r.ok !== false) return true;
+      await new Promise((res) => setTimeout(res, 2000));
+    }
+    return false;
   }
   async function paCallApplySignal(session, sig) {
     if (!sig || session.done) return;
@@ -5940,7 +5967,7 @@
         const answer = await session.pc.createAnswer();
         await session.pc.setLocalDescription(answer);
         // ধরার খবর accept আগেই গেছে; এখানে WebRTC answer।
-        await paCallSendSignal(session, "answer",
+        await paCallSendSignalRetry(session, "answer",
           { type: answer.type, sdp: paCallTuneSdp(answer.sdp) });
       } else if (kind === "answer" && session.kind === "caller") {
         const desc = paCallSdpOf(payload, "answer");
@@ -6093,6 +6120,10 @@
   async function startGuardianOnlineCall(st) {
     const a = store.admin;
     if (!a || !a.token) return;
+    if (paCall && paCall.done) { paCallCleanup(paCall); paCall = null; }
+    document.querySelectorAll("audio.pa-remote-audio")
+      .forEach((el) => { try { el.pause(); } catch (_) {}
+        el.srcObject = null; el.remove(); });
     const session = paCallNewSession("caller", a.token);
     session.studentName = st.name || "";
     session.guardianName = st.guardian_name || "";
@@ -6131,7 +6162,7 @@
       const pc = paCallMakePeer(session, iceServers);
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
-      await paCallSendSignal(session, "offer",
+      await paCallSendSignalRetry(session, "offer",
         { type: offer.type, sdp: paCallTuneSdp(offer.sdp) });
       paCallStartPolls(session);
       paCallStartRing(session, false);
@@ -6140,7 +6171,7 @@
         paCallEndRemote(session, "end");
         paCallFinish(session,
           paCallTerminalText(session, "missed"));
-      }, 70000);
+      }, 50000);
     } catch (e) {
       // কল তৈরি হয়ে গিয়ে থাকলে বাতিল করে দেওয়া হয়, যাতে
       // অভিভাবকের ফোনে অযথা বাজতে না থাকে।
@@ -6199,8 +6230,9 @@
         return;
       }
       const id = paCallIdOf(call);
-      if (id === paGuardianIncomingId || id === paGuardianDismissedId)
-        return;
+      if (id === paGuardianIncomingId) return;
+      if (id === paGuardianDismissedId) return;
+      paGuardianDismissedId = ""; // নতুন কল — পুরনো বাতিলের ছাপ নয়
       paGuardianIncomingId = id;
       const session = paCallNewSession("guardian", g.token);
       session.callId = id;
