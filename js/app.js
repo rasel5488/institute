@@ -7299,8 +7299,7 @@
       html += `<div class="sub-box"><h3>ক্লাস রুটিন</h3>
         <div id="g-routine-${c.id}"><button class="btn plain small" type="button" data-g-load="g-routine">রুটিন দেখুন</button></div></div>`;
     }
-    if (view === "diary") html += `<div class="sub-box"><h3>ডায়েরি ও হোমওয়ার্ক</h3>
-      <div id="g-diary-${c.id}"><button class="btn plain small" type="button" data-g-load="g-diary">ডায়েরি দেখুন</button></div></div>`;
+    if (view === "diary") html += `<div id="g-diary-${c.id}"><div class="spinner">ডায়েরি লোড হচ্ছে…</div></div>`;
     if (view === "complaints") {
       html += `<div class="sub-box"><h3>অভিযোগ বাক্স</h3>
         <p class="muted" style="margin:0 0 8px">সন্তানের বিষয়ে কোনো অভিযোগ বা মতামত থাকলে এখানে লিখুন। প্রতিষ্ঠানের উত্তর এখানেই দেখতে পাবেন।</p>
@@ -7526,21 +7525,63 @@
       try {
         const list = await API.rpc("guardian_diary",
           { p_token: store.guardian.token, p_student_id: c.id });
-        el.innerHTML = list.length ? list.map((d) => `
-          <div style="padding:8px 0;border-bottom:1px dashed var(--line)">
-            <span class="badge ${d.is_personal ? "warn" : ""}">${d.is_personal ? "আপনার সন্তানের জন্য" : esc(d.class_name || "সবার জন্য")}</span>
-            <span class="name-font">${esc(d.subject || "ডায়েরি")}</span>
-            <span class="muted">· ${bnDate(d.diary_date)}${d.teacher_name ? " · " + esc(d.teacher_name) : ""}</span>
-            ${d.homework ? `<div style="margin-top:4px"><strong>বাড়ির কাজ:</strong> ${esc(d.homework)}</div>` : ""}
-            ${d.note ? `<div class="muted" style="margin-top:2px">${esc(d.note)}</div>` : ""}
-            <div class="btn-row" style="margin-top:6px">
+        if (!list.length) {
+          el.innerHTML = `<p class="muted">এখনো কোনো ডায়েরি দেওয়া হয়নি।</p>`;
+          return;
+        }
+        // এক দিনের সব বিষয় এক frame-এ (HM-এর app sample অনুযায়ী)
+        const byDate = new Map();
+        list.forEach((d) => {
+          if (!byDate.has(d.diary_date)) byDate.set(d.diary_date, []);
+          byDate.get(d.diary_date).push(d);
+        });
+        el.innerHTML = [...byDate.entries()].map(([date, day]) => {
+          const rows = day.slice().sort((a, b) =>
+            String(a.created_at).localeCompare(b.created_at));
+          const hol = rows.find((d) => d.holiday_closed || d.holiday_open);
+          const anchor = rows[0];
+          return `<section class="diary-frame diary-frame-guardian">
+            ${diaryFrameHead(date)}
+            ${rows.map((d, i) => {
+              const [fg, bg] = diaryColor(i);
+              const initial = String(d.subject || "ড").trim().charAt(0) || "ড";
+              return `<div class="diary-row" style="--df-fg:${fg};--df-bg:${bg}">
+                <div class="diary-row-subject">
+                  <span class="diary-row-ava" aria-hidden="true">${esc(initial)}</span>
+                  <span class="diary-subject-name">${esc(d.subject || "ডায়েরি")}${
+                    d.is_personal
+                      ? ` <span class="badge warn">আপনার সন্তানের জন্য</span>` : ""}</span>
+                </div>
+                <div class="diary-row-homework">
+                  <div class="diary-homework-text">${esc(d.homework || "")}</div>
+                  ${d.note ? `<div class="diary-note-text">${esc(d.note)}</div>` : ""}
+                </div>
+                <div class="diary-row-sign">
+                  <span class="diary-sign-check" aria-hidden="true">✓</span>
+                  <span class="diary-sign-name">${esc(d.teacher_name || "")}</span>
+                </div>
+              </div>`;
+            }).join("")}
+            <div class="diary-guardian-comment">
+              <div class="diary-guardian-comment-title">অভিভাবকের মন্তব্য ও স্বাক্ষর</div>
               <button class="btn plain small" type="button"
-                data-g-diary-comments="${d.id}" aria-expanded="false">মন্তব্য${Number(d.my_comment_count) > 0
-                  ? " (" + bnNum(d.my_comment_count) + ")" : ""} — দেখুন / লিখুন</button>
+                data-g-diary-comments="${anchor.id}" aria-expanded="false">মন্তব্য${
+                  Number(anchor.my_comment_count) > 0
+                    ? " (" + bnNum(anchor.my_comment_count) + ")" : ""
+                } — দেখুন / লিখুন</button>
+              <div class="diary-comments" id="g-dc-${c.id}-${anchor.id}" hidden></div>
             </div>
-            <div class="diary-comments" id="g-dc-${c.id}-${d.id}" hidden></div>
-          </div>`).join("")
-          : `<p class="muted">এখনো কোনো ডায়েরি দেওয়া হয়নি।</p>`;
+            <div class="diary-frame-foot diary-frame-foot-guardian">
+              <span class="diary-guardian-sign">অভিভাবকের স্বাক্ষর: ....................</span>
+              <span class="diary-holiday-view">
+                <span>বন্ধের তারিখ: <strong>${hol && hol.holiday_closed
+                  ? esc(bnDate(hol.holiday_closed)) : "—"}</strong></span>
+                <span>খোলার তারিখ: <strong>${hol && hol.holiday_open
+                  ? esc(bnDate(hol.holiday_open)) : "—"}</strong></span>
+              </span>
+            </div>
+          </section>`;
+        }).join("");
         el.querySelectorAll("[data-g-diary-comments]").forEach((btn) => {
           btn.onclick = () => toggleGuardianDiaryComments(btn, c.id);
         });
@@ -7650,6 +7691,7 @@
       else if (k === "g-routine") loadRoutine();
       else if (k === "g-diary") loadDiary();
     });
+    if (view === "diary") loadDiary();
     if (view === "complaints") {
       const el = document.getElementById("g-comp-" + c.id);
       const msg = document.getElementById("g-comp-msg-" + c.id);
@@ -13397,6 +13439,37 @@
     } catch (e) { adminError(e); }
   }
 
+  // ---------- ডায়েরি frame (step75, HM-এর app sample অনুযায়ী) ----------
+  const DIARY_COLORS = [
+    ["#0d6e5c", "#e6f2ee"], ["#d97706", "#fdf0d5"],
+    ["#db2777", "#fde7f1"], ["#2563eb", "#e3ecfd"],
+    ["#7c3aed", "#efe9fd"], ["#c2410c", "#fdeadd"],
+  ];
+  const diaryColor = (i) => DIARY_COLORS[i % DIARY_COLORS.length];
+  const diaryDateLabel = (iso) => {
+    if (!iso) return "";
+    const d = new Date(iso + "T00:00:00");
+    const day = ["রবিবার", "সোমবার", "মঙ্গলবার", "বুধবার",
+      "বৃহস্পতিবার", "শুক্রবার", "শনিবার"][d.getDay()];
+    return day + ", " + bnDate(iso);
+  };
+  // লেখা যত বড়ই হোক ঘর নিজে বড় হবে, লেখা ঘরের ভিতরেই থাকবে
+  const diaryGrow = (ta) => {
+    if (!ta) return;
+    ta.style.height = "auto";
+    ta.style.height = Math.max(ta.scrollHeight, 44) + "px";
+  };
+  const diaryFrameHead = (iso) => `
+    <div class="diary-frame-head">
+      <span class="diary-frame-title">দৈনিক পাঠ দান</span>
+      <span class="diary-frame-date">${esc(diaryDateLabel(iso))}</span>
+    </div>
+    <div class="diary-frame-cols" aria-hidden="true">
+      <span class="dfc-subject">বিষয়</span>
+      <span class="dfc-homework">আগামী দিনের পড়া</span>
+      <span class="dfc-sign">শিক্ষকের স্বাক্ষর</span>
+    </div>`;
+
   async function pageAdminDiary() {
     if (!adminGuard()) return;
     const canWrite = ["muhtamim", "teacher"].includes(store.admin.role)
@@ -13411,36 +13484,42 @@
       const classLabel = (c) => c.name
         + (c.section ? " (" + c.section + ")" : "");
       const canAll = store.admin.role === "muhtamim" || hasDuty("diary");
+      const myName = store.admin.display_name || "";
       adminShell("diary", `
-        <section class="card"><h2 id="diary-form-title">আজকের ডায়েরি দিন</h2>
+        <section class="card diary-controls">
           <div id="diary-msg"></div>
-          <form id="diary-form"><input type="hidden" name="id">
-            <div class="grid2">
-              <div><label>জামাত / ক্লাস</label>
-                <select name="class_id" id="diary-class">
-                  ${canAll ? `<option value="">সবার জন্য</option>` : ""}
-                  ${classes.map((c) => `<option value="${c.id}">${esc(classLabel(c))}</option>`).join("")}
-                </select></div>
-              <div><label>তারিখ</label>
-                <input name="diary_date" type="date" value="${todayStr()}"></div>
-              <div><label>বিষয়</label>
-                <input name="subject" placeholder="যেমন: কুরআন / গণিত"></div>
-              <div><label>শুধু এক ছাত্রের জন্য (চাইলে)</label>
-                <select name="student_id" id="diary-student">
-                  <option value="">— পুরো জামাতের জন্য —</option>
-                </select></div>
+          <div class="diary-control-grid">
+            <div><label>জামাত / ক্লাস</label>
+              <select id="diary-class">
+                ${canAll ? `<option value="">সবার জন্য</option>` : ""}
+                ${classes.map((c) => `<option value="${c.id}">${esc(classLabel(c))}</option>`).join("")}
+              </select></div>
+            <div><label>তারিখ</label>
+              <input id="diary-date" type="date" value="${todayStr()}"></div>
+            <div><label>কার জন্য</label>
+              <select id="diary-student">
+                <option value="">এই জামাতের সবাই</option>
+              </select></div>
+          </div>
+        </section>
+        <form id="diary-form">
+          <section class="diary-frame" id="diary-frame">
+            <div id="diary-frame-head"></div>
+            <div id="diary-rows"><div class="spinner">লোড হচ্ছে…</div></div>
+            <div class="diary-frame-foot">
+              <button class="btn plain diary-add-subject" type="button"
+                id="diary-add">+ আরেকটি বিষয়</button>
+              <div class="diary-holiday">
+                <label>বন্ধের তারিখ
+                  <input type="date" id="diary-closed"></label>
+                <label>খোলার তারিখ
+                  <input type="date" id="diary-open"></label>
+              </div>
+              <button class="btn diary-submit" type="submit"
+                id="diary-submit">জমা দিন</button>
             </div>
-            <label>বাড়ির কাজ</label>
-            <textarea name="homework" rows="3"
-              placeholder="যেমন: সূরা মূলক ১–৫ আয়াত মুখস্থ"></textarea>
-            <label>নোট (চাইলে)</label>
-            <textarea name="note" rows="2"
-              placeholder="যেমন: কাল খাতা আনতে হবে"></textarea>
-            <div class="btn-row"><button class="btn" type="submit"
-              id="diary-submit">ডায়েরি দিন</button>
-            <button class="btn plain" type="button" id="diary-cancel"
-              style="display:none">সম্পাদনা বাতিল</button></div>
-          </form></section>
+          </section>
+        </form>
         <section class="card"><h2>আগের ডায়েরি (${entries.length})</h2>
           ${entries.length ? entries.map((e) => `<div class="notice-item">
             <h3>${esc(e.subject || "ডায়েরি")}
@@ -13451,7 +13530,9 @@
                           ? " (" + e.class_section + ")" : "")
                       : "সবার জন্য")}</span></h3>
             <div class="muted">${bnDate(e.diary_date)}${
-              e.teacher_name ? " · " + esc(e.teacher_name) : ""}</div>
+              e.teacher_name ? " · " + esc(e.teacher_name) : ""}${
+              e.holiday_closed ? " · বন্ধ: " + bnDate(e.holiday_closed) : ""}${
+              e.holiday_open ? " · খোলা: " + bnDate(e.holiday_open) : ""}</div>
             ${e.homework ? `<p><strong>বাড়ির কাজ:</strong> ${esc(e.homework)}</p>` : ""}
             ${e.note ? `<p class="muted">${esc(e.note)}</p>` : ""}
             <div class="btn-row" style="margin-top:6px">
@@ -13467,47 +13548,190 @@
             : `<p class="muted">এখনো কোনো ডায়েরি দেওয়া হয়নি।</p>`}
         </section>`);
       const msg = document.getElementById("diary-msg");
-      const form = document.getElementById("diary-form");
       const classSel = document.getElementById("diary-class");
+      const dateInp = document.getElementById("diary-date");
       const studentSel = document.getElementById("diary-student");
+      const rowsBox = document.getElementById("diary-rows");
       const fillStudents = (keep) => {
         const cid = classSel.value;
         const list = students.filter((st) => !cid || st.class_id === cid);
-        studentSel.innerHTML = `<option value="">— পুরো জামাতের জন্য —</option>`
+        studentSel.innerHTML = `<option value="">${cid
+            ? "এই জামাতের সবাই" : "সবার জন্য"}</option>`
           + list.map((st) => `<option value="${st.id}">${esc(st.name)}${
               st.roll_no ? " (রোল " + esc(st.roll_no) + ")" : ""}</option>`).join("");
         if (keep) studentSel.value = keep;
       };
-      classSel.onchange = () => fillStudents("");
-      fillStudents("");
-      const reset = () => {
-        form.reset();
-        form.querySelector("[name=id]").value = "";
-        fld(form, "diary_date").value = todayStr();
-        fillStudents("");
-        document.getElementById("diary-form-title").textContent
-          = "আজকের ডায়েরি দিন";
-        document.getElementById("diary-submit").textContent = "ডায়েরি দিন";
-        document.getElementById("diary-cancel").style.display = "none";
+      const rowHtml = (r, i) => {
+        const [fg, bg] = diaryColor(i);
+        const initial = String(r.subject || "ড").trim().charAt(0) || "ড";
+        return `<div class="diary-row" data-diary-row
+            data-entry-id="${r.id || ""}"
+            style="--df-fg:${fg};--df-bg:${bg}">
+          <div class="diary-row-subject">
+            <span class="diary-row-ava" aria-hidden="true">${esc(initial)}</span>
+            <input class="diary-subject-inp" value="${esc(r.subject || "")}"
+              placeholder="বিষয়" aria-label="বিষয়">
+          </div>
+          <div class="diary-row-homework">
+            <textarea class="diary-homework-inp" rows="1"
+              placeholder="আগামী দিনের পড়া লিখুন">${esc(r.homework || "")}</textarea>
+            <button class="diary-note-btn" type="button"
+              data-diary-note-toggle>+ নোট</button>
+            <textarea class="diary-note-inp" rows="1"
+              placeholder="নোট (চাইলে)" ${r.note ? "" : "hidden"}>${esc(r.note || "")}</textarea>
+          </div>
+          <div class="diary-row-sign">
+            <span class="diary-sign-check" aria-hidden="true">✓</span>
+            <span class="diary-sign-name">${esc(r.teacher_name || myName)}</span>
+            ${r.id && (r.mine || store.admin.role === "muhtamim")
+              ? `<button class="diary-row-del" type="button"
+                  data-diary-row-del="${r.id}">মুছুন</button>`
+              : `<button class="diary-row-del" type="button"
+                  data-diary-row-remove>বাদ দিন</button>`}
+          </div>
+        </div>`;
       };
-      document.getElementById("diary-cancel").onclick = reset;
-      form.onsubmit = async (ev) => {
+      const bindRows = () => {
+        rowsBox.querySelectorAll("textarea").forEach((ta) => {
+          diaryGrow(ta);
+          ta.oninput = () => diaryGrow(ta);
+        });
+        rowsBox.querySelectorAll("[data-diary-note-toggle]").forEach((b) =>
+          b.onclick = () => {
+            const note = b.parentElement.querySelector(".diary-note-inp");
+            note.hidden = !note.hidden;
+            if (!note.hidden) { diaryGrow(note); note.focus(); }
+          });
+        rowsBox.querySelectorAll("[data-diary-row-remove]").forEach((b) =>
+          b.onclick = () => b.closest("[data-diary-row]").remove());
+        rowsBox.querySelectorAll("[data-diary-row-del]").forEach((b) =>
+          b.onclick = async () => {
+            if (!confirm("ডায়েরিটা মুছে ফেলবেন?")) return;
+            try {
+              await API.rpc("admin_diary_delete",
+                { p_token: store.admin.token, p_id: b.dataset.diaryRowDel });
+              pageAdminDiary();
+            } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+          });
+      };
+      // frame-এর সারি: ওই দিনের দেওয়া ডায়েরি + routine-এর বিষয়
+      const buildRows = async () => {
+        const cid = classSel.value || null;
+        const sid = studentSel.value || null;
+        const date = dateInp.value || todayStr();
+        document.getElementById("diary-frame-head").innerHTML
+          = diaryFrameHead(date);
+        const mine = entries.filter((e) => e.diary_date === date
+          && (sid ? e.student_id === sid
+                  : !e.student_id
+                    && (cid ? e.class_id === cid : !e.class_id)));
+        const rows = mine.slice()
+          .sort((a, b) => String(a.created_at).localeCompare(b.created_at))
+          .map((e) => ({ id: e.id, subject: e.subject,
+            homework: e.homework, note: e.note,
+            teacher_name: e.teacher_name, mine: e.mine }));
+        const have = new Set(rows.map((r) =>
+          String(r.subject || "").trim().toLowerCase()));
+        if (cid && !sid) {
+          try {
+            const r = await API.rpc("admin_list_routine",
+              { p_token: store.admin.token, p_class_id: cid });
+            const dow = (new Date(date + "T00:00:00").getDay() + 1) % 7;
+            (r.entries || [])
+              .filter((e) => e.day_of_week === dow)
+              .sort((a, b) => a.period_no - b.period_no)
+              .forEach((e) => {
+                const key = String(e.subject || "").trim().toLowerCase();
+                if (key && !have.has(key)) {
+                  have.add(key);
+                  rows.push({ subject: e.subject, homework: "", note: "",
+                    teacher_name: e.teacher_name || myName });
+                }
+              });
+          } catch (_) { /* routine না থাকলে শুধু দেওয়া ডায়েরি */ }
+        }
+        if (!have.has("সাধারণ নির্দেশনা"))
+          rows.push({ subject: "সাধারণ নির্দেশনা", homework: "", note: "",
+            teacher_name: myName });
+        if (!rows.length)
+          rows.push({ subject: "", homework: "", note: "",
+            teacher_name: myName });
+        const hol = mine.find((e) => e.holiday_closed || e.holiday_open);
+        document.getElementById("diary-closed").value
+          = (hol && hol.holiday_closed) || "";
+        document.getElementById("diary-open").value
+          = (hol && hol.holiday_open) || "";
+        rowsBox.innerHTML = rows.map(rowHtml).join("");
+        bindRows();
+      };
+      classSel.onchange = () => { fillStudents(""); buildRows(); };
+      dateInp.onchange = buildRows;
+      studentSel.onchange = buildRows;
+      fillStudents("");
+      // শিক্ষকের নিজের জামাত আগে থেকে বাছা থাকবে
+      if (!canAll && classes.length) classSel.value = classes[0].id;
+      fillStudents("");
+      buildRows();
+      document.getElementById("diary-add").onclick = () => {
+        const i = rowsBox.querySelectorAll("[data-diary-row]").length;
+        rowsBox.insertAdjacentHTML("beforeend",
+          rowHtml({ subject: "", homework: "", note: "",
+            teacher_name: myName }, i));
+        bindRows();
+        const last = rowsBox.querySelector(
+          "[data-diary-row]:last-child .diary-subject-inp");
+        if (last) last.focus();
+      };
+      document.getElementById("diary-form").onsubmit = async (ev) => {
         ev.preventDefault();
-        const fd = new FormData(form);
+        const closed = document.getElementById("diary-closed").value || null;
+        const open = document.getElementById("diary-open").value || null;
+        if (closed && open && open < closed) {
+          msg.innerHTML = alertBox("error",
+            "খোলার তারিখ বন্ধের তারিখের আগে হতে পারে না।");
+          return;
+        }
+        const rows = [...rowsBox.querySelectorAll("[data-diary-row]")]
+          .map((el) => ({
+            id: el.dataset.entryId || null,
+            subject: el.querySelector(".diary-subject-inp").value.trim(),
+            homework: el.querySelector(".diary-homework-inp").value.trim(),
+            note: el.querySelector(".diary-note-inp").value.trim(),
+          }));
+        const toSave = rows.filter((r) => r.homework || r.note);
+        const toDelete = rows.filter((r) => r.id && !r.homework && !r.note);
+        if (!toSave.length && !closed && !open) {
+          msg.innerHTML = alertBox("error",
+            "অন্তত একটা বিষয়ে আগামী দিনের পড়া লিখুন।");
+          return;
+        }
         const btn = document.getElementById("diary-submit");
-        btn.disabled = true; btn.textContent = "সংরক্ষণ হচ্ছে…";
+        btn.disabled = true; btn.textContent = "জমা হচ্ছে…";
         try {
-          await API.rpc("admin_diary_save", { p_token: store.admin.token, p: {
-            id: fd.get("id") || null,
-            class_id: fd.get("class_id") || null,
-            student_id: fd.get("student_id") || null,
-            diary_date: fd.get("diary_date") || null,
-            subject: fd.get("subject"), homework: fd.get("homework"),
-            note: fd.get("note") } });
-          msg.innerHTML = alertBox("ok", "ডায়েরি সংরক্ষণ হয়েছে। অভিভাবক অ্যাপে/প্যানেলে দেখতে পাবেন।");
+          // বন্ধ/খোলার তারিখ প্রথম সারির সঙ্গে যাবে; সারি না থাকলে
+          // সাধারণ নির্দেশনা হিসেবে আলাদা entry হবে
+          const saveRows = toSave.length ? toSave
+            : [{ id: null, subject: "সাধারণ নির্দেশনা",
+                 homework: "", note: "" }];
+          for (let i = 0; i < saveRows.length; i++) {
+            const r = saveRows[i];
+            await API.rpc("admin_diary_save", { p_token: store.admin.token,
+              p: { id: r.id, class_id: classSel.value || null,
+                student_id: studentSel.value || null,
+                diary_date: dateInp.value || null,
+                subject: r.subject, homework: r.homework, note: r.note,
+                holiday_closed: i === 0 ? closed : null,
+                holiday_open: i === 0 ? open : null } });
+          }
+          for (const r of toDelete) {
+            await API.rpc("admin_diary_delete",
+              { p_token: store.admin.token, p_id: r.id });
+          }
           pageAdminDiary();
-        } catch (e) { msg.innerHTML = alertBox("error", e.message); }
-        finally { btn.disabled = false; }
+        } catch (e) {
+          msg.innerHTML = alertBox("error", e.message);
+          btn.disabled = false; btn.textContent = "জমা দিন";
+        }
       };
       document.querySelectorAll("[data-diary-comments]").forEach((btn) =>
         btn.onclick = async () => {
@@ -13536,17 +13760,12 @@
       document.querySelectorAll("[data-diary-edit]").forEach((btn) => btn.onclick = () => {
         const e = entries.find((x) => x.id === btn.dataset.diaryEdit);
         if (!e) return;
-        form.querySelector("[name=id]").value = e.id;
         classSel.value = e.class_id || "";
+        dateInp.value = e.diary_date || todayStr();
         fillStudents(e.student_id || "");
-        fld(form, "diary_date").value = e.diary_date || todayStr();
-        fld(form, "subject").value = e.subject || "";
-        fld(form, "homework").value = e.homework || "";
-        fld(form, "note").value = e.note || "";
-        document.getElementById("diary-form-title").textContent = "ডায়েরি সম্পাদনা";
-        document.getElementById("diary-submit").textContent = "হালনাগাদ করুন";
-        document.getElementById("diary-cancel").style.display = "";
-        form.scrollIntoView({ behavior: "smooth" });
+        buildRows();
+        document.getElementById("diary-frame")
+          .scrollIntoView({ behavior: "smooth" });
       });
       document.querySelectorAll("[data-diary-del]").forEach((btn) => btn.onclick = async () => {
         if (!confirm("ডায়েরিটা মুছে ফেলবেন?")) return;
