@@ -110,6 +110,126 @@
       img.decoding = "async";
     });
   }
+  // step71 (audit ৪): public_site-এ gallery/teacher ছবি আর
+  // photo_data হিসেবে নাও আসতে পারে — আসবে id + has_photo,
+  // আসল ছবি আলাদা RPC public_site_photos(p_slug, p_kind,
+  // p_ids) থেকে, ছবি পর্দায় এলেই (IntersectionObserver)।
+  // RPC/ছবি না এলে পেজ ভাঙবে না: gallery-র ঘর লুকিয়ে যাবে,
+  // শিক্ষকের জায়গায় নামের প্রথম অক্ষর বসবে (আগের fallback)।
+  // পুরনো payload-এ photo_data থাকলে আগের মতোই সরাসরি চলবে।
+  const PHOTO_PLACEHOLDER =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwC" +
+    "AAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+  // gallery তালিকা এক জায়গা থেকে: ছবিসহ আইটেম আগের মতো,
+  // ছবি ছাড়া (id+has_photo) আইটেম placeholder নিয়ে থাকে
+  function galleryItems() {
+    return ((site && site.gallery) || [])
+      .filter((g) => g && ((g.photo_data &&
+          !String(g.photo_data).startsWith("data:image/svg")) ||
+        (g.id && g.has_photo === true)))
+      .map((g) => ({
+        src: g.photo_data || PHOTO_PLACEHOLDER,
+        caption: cleanText(g.caption), title: "", sub: "",
+        lazyId: g.photo_data ? "" : String(g.id),
+      }));
+  }
+  // template-এর <img>-এ বসানোর attribute (lazy না হলে খালি)
+  function lazyPhotoAttrs(item) {
+    return item && item.lazyId
+      ? ` data-lazy-photo="gallery:${esc(item.lazyId)}"` : "";
+  }
+  function teacherLazyAttrs(t) {
+    return t && !t.photo_data && t.id && t.has_photo === true
+      ? ` data-lazy-photo="teachers:${esc(String(t.id))}"` +
+        ` data-lazy-initial="${esc(String(t.name || "").trim().charAt(0))}"`
+      : "";
+  }
+  const lazyPhotoCache = new Map(); // "kind:id" -> photo_data | null
+  const lazyPhotoQueue = { gallery: new Set(), teachers: new Set() };
+  let lazyPhotoTimer = null;
+  function lazyPhotoFail(img) {
+    if (!img.isConnected) return;
+    const initial = img.getAttribute("data-lazy-initial");
+    if (initial !== null) {
+      const span = document.createElement("span");
+      span.className = img.className.replace(/\bteacher-photo\b/, "").trim();
+      span.setAttribute("aria-hidden", "true");
+      span.textContent = initial;
+      img.replaceWith(span);
+      return;
+    }
+    const fig = img.closest("figure, button, .hero-arch-slide");
+    (fig || img).style.display = "none";
+  }
+  function lazyPhotoApply(img, data) {
+    const url = data && safeImgUrl(data);
+    if (url) { img.src = url; img.removeAttribute("data-lazy-photo"); }
+    else lazyPhotoFail(img);
+  }
+  async function flushLazyPhotos() {
+    lazyPhotoTimer = null;
+    for (const kind of ["gallery", "teachers"]) {
+      const ids = [...lazyPhotoQueue[kind]];
+      lazyPhotoQueue[kind].clear();
+      if (!ids.length) continue;
+      let rows = null;
+      try {
+        const r = await API.rpc("public_site_photos",
+          { p_slug: API.slug, p_kind: kind, p_ids: ids });
+        rows = Array.isArray(r) ? r
+          : (r && (r.photos || r.items || r.rows)) || null;
+        if (!rows && r && typeof r === "object")
+          rows = Object.entries(r).map(([id, v]) => ({
+            id, photo_data: typeof v === "string" ? v : v && v.photo_data }));
+      } catch (_) { rows = null; } // RPC না থাকলেও পেজ চলবে
+      const got = new Map((rows || [])
+        .filter((x) => x && x.id)
+        .map((x) => [String(x.id), x.photo_data || null]));
+      ids.forEach((id) => lazyPhotoCache.set(kind + ":" + id,
+        got.get(id) || null));
+      document.querySelectorAll(
+        `img[data-lazy-photo^="${kind}:"]`).forEach((img) => {
+        const id = img.getAttribute("data-lazy-photo").slice(kind.length + 1);
+        if (ids.includes(id))
+          lazyPhotoApply(img, lazyPhotoCache.get(kind + ":" + id));
+      });
+    }
+  }
+  function queueLazyPhoto(img) {
+    const [kind, id] = String(img.getAttribute("data-lazy-photo") || "")
+      .split(/:(.+)/).filter(Boolean);
+    if (!kind || !id || !lazyPhotoQueue[kind]) { lazyPhotoFail(img); return; }
+    const key = kind + ":" + id;
+    if (lazyPhotoCache.has(key)) {
+      lazyPhotoApply(img, lazyPhotoCache.get(key)); return;
+    }
+    lazyPhotoQueue[kind].add(id);
+    if (!lazyPhotoTimer) lazyPhotoTimer = setTimeout(flushLazyPhotos, 60);
+  }
+  const lazyPhotoObserver = typeof IntersectionObserver === "function"
+    ? new IntersectionObserver((entries) => {
+        entries.forEach((en) => {
+          if (!en.isIntersecting) return;
+          lazyPhotoObserver.unobserve(en.target);
+          queueLazyPhoto(en.target);
+        });
+      }, { rootMargin: "300px" })
+    : null;
+  function bindLazyPhotos(root) {
+    if (!root || !root.querySelectorAll) return;
+    root.querySelectorAll("img[data-lazy-photo]:not([data-lazy-bound])")
+      .forEach((img) => {
+        img.setAttribute("data-lazy-bound", "1");
+        if (lazyPhotoObserver) lazyPhotoObserver.observe(img);
+        else queueLazyPhoto(img);
+      });
+  }
+  // যেকোনো template-এর render-ই ধরবে — shell-এর প্রতিটা
+  // branch-এ আলাদা করে ডাকতে হবে না
+  if (typeof MutationObserver === "function" && app) {
+    new MutationObserver(() => bindLazyPhotos(app))
+      .observe(app, { childList: true, subtree: true });
+  }
   function paDateText() {
     try {
       return new Date().toLocaleDateString("bn-BD",
@@ -327,9 +447,12 @@
   }
   // শিক্ষকের ছবি থাকলে ছবি, না হলে নামের প্রথম অক্ষর
   function teacherAva(t, cls) {
-    return t && t.photo_data
-      ? `<img class="${cls} teacher-photo" src="${esc(safeImgUrl(t.photo_data))}" alt="" loading="lazy">`
-      : `<span class="${cls}" aria-hidden="true">${esc(String((t && t.name) || "").trim().charAt(0))}</span>`;
+    if (t && t.photo_data)
+      return `<img class="${cls} teacher-photo" src="${esc(safeImgUrl(t.photo_data))}" alt="" loading="lazy">`;
+    const lazy = teacherLazyAttrs(t);
+    if (lazy)
+      return `<img class="${cls} teacher-photo" src="${PHOTO_PLACEHOLDER}" alt="" loading="lazy"${lazy}>`;
+    return `<span class="${cls}" aria-hidden="true">${esc(String((t && t.name) || "").trim().charAt(0))}</span>`;
   }
 
   // ---------- পাবলিক চেহারা: হেডার/নামাজ widget/থিম ----------
@@ -1427,11 +1550,7 @@
   // পুরনো ডাটায় থাকা বন্ধনীর ডেমো-লেবেল প্রদর্শনে বাদ
   const cleanText = (t) => String(t || "").replace(/\s*\((?:ডেমো|Demo)[^)]*\)/g, "").replace(/^ডেমো ঠিকানা:\s*/, "").trim();
   function sitePhotos() {
-    const real = ((site && site.gallery) || [])
-      .filter((g) => g.photo_data && !String(g.photo_data).startsWith("data:image/svg"))
-      .map((g) => ({ src: g.photo_data,
-        caption: cleanText(g.caption),
-        title: "", sub: "" }));
+    const real = galleryItems(); // step71: ছবি lazy হলেও তালিকায় থাকবে
     const seen = new Set(SITE_PHOTOS.map((x) => x.src));
     // স্কুলে মাদ্রাসার নমুনা ছবি নয় — শুধু আসল গ্যালারির ছবি
     const list = isSchool() ? real
@@ -1708,7 +1827,7 @@
         ${secHead(P.image, "ছবির গ্যালারি")}
         <p class="tpl2-sec-intro">মাদ্রাসার কিছু ছবি।</p>
         <div class="tpl2-gallery">${d.photos.slice(0, 6).map((ph) => `
-          <figure><img src="${esc(safeImgUrl(ph.src))}" alt="${esc(ph.caption || "")}" loading="lazy">
+          <figure><img src="${esc(safeImgUrl(ph.src))}" alt="${esc(ph.caption || "")}" loading="lazy"${lazyPhotoAttrs(ph)}>
           ${ph.caption ? `<figcaption>${esc(ph.caption)}</figcaption>` : ""}</figure>`).join("")}
         </div></section>` : ""}
 
@@ -1929,7 +2048,7 @@
         <div class="tpl3-sec-head"><h2>ছবির গ্যালারি</h2></div>
         <p class="tpl3-sec-sub">মাদ্রাসার কিছু ছবি।</p>
         <div class="tpl3-gallery">${d.photos.slice(0, 6).map((ph) => `
-          <figure><img src="${esc(safeImgUrl(ph.src))}" alt="${esc(ph.caption || "")}" loading="lazy">
+          <figure><img src="${esc(safeImgUrl(ph.src))}" alt="${esc(ph.caption || "")}" loading="lazy"${lazyPhotoAttrs(ph)}>
           ${ph.caption ? `<figcaption>${esc(ph.caption)}</figcaption>` : ""}</figure>`).join("")}
         </div>
       </div></section>` : ""}
@@ -2080,9 +2199,7 @@
     const phone = s.phone ? String(s.phone).replace(/[^0-9+]/g, "") : "";
     const email = s.email && !/^demo@/i.test(s.email) ? s.email : "";
     // আসল ছবি শুধু: সাজান পেজের হিরো ছবি + গ্যালারির ছবি (নমুনা ছবি নয়)
-    const realPhotos = ((site && site.gallery) || [])
-      .filter((g) => g.photo_data && !String(g.photo_data).startsWith("data:image/svg"))
-      .map((g) => ({ src: g.photo_data, caption: cleanText(g.caption) }));
+    const realPhotos = galleryItems();
     const heroPhoto = s.hero_photo_data
       ? { src: s.hero_photo_data, caption: "" } : (realPhotos[0] || null);
     const depList = (s.departments || "").split("\n").map((x) => x.trim()).filter(Boolean);
@@ -2148,7 +2265,7 @@
     shell(`
       ${tplAlerts()}
       <section class="tpl4-hero">
-        ${heroPhoto ? `<img class="tpl4-hero-img" src="${esc(safeImgUrl(heroPhoto.src))}" alt="${esc(heroPhoto.caption || s.name || "")}">` : ""}
+        ${heroPhoto ? `<img class="tpl4-hero-img" src="${esc(safeImgUrl(heroPhoto.src))}" alt="${esc(heroPhoto.caption || s.name || "")}"${lazyPhotoAttrs(heroPhoto)}>` : ""}
         <div class="wrap">
           <div class="tpl4-hero-grid${showNotices ? "" : " tpl4-grid1"}">
             <div>
@@ -2212,7 +2329,7 @@
       ${secOn("gallery") && moduleOn("gallery") && realPhotos.length ? `<section class="tpl4-sec tpl4-band"><div class="wrap">
         ${secHead("গ্যালারি", "মাদ্রাসার কিছু মুহূর্ত")}
         <div class="tpl4-gal-grid">${realPhotos.slice(0, 6).map((ph) => `
-          <img src="${esc(safeImgUrl(ph.src))}" alt="${esc(ph.caption || "")}" loading="lazy">`).join("")}
+          <img src="${esc(safeImgUrl(ph.src))}" alt="${esc(ph.caption || "")}" loading="lazy"${lazyPhotoAttrs(ph)}>`).join("")}
         </div>
       </div></section>` : ""}
 
@@ -2388,7 +2505,7 @@
       ${secOn("gallery") && moduleOn("gallery") && d.photos.length > 1 ? `<section class="tpl5-sec">
         ${secHead("ছবির গ্যালারি")}
         <div class="tpl5-gal">${d.photos.map((ph) => `
-          <figure><img src="${esc(safeImgUrl(ph.src))}" alt="${esc(ph.caption || "")}" loading="lazy">
+          <figure><img src="${esc(safeImgUrl(ph.src))}" alt="${esc(ph.caption || "")}" loading="lazy"${lazyPhotoAttrs(ph)}>
           ${ph.caption ? `<figcaption>${esc(ph.caption)}</figcaption>` : ""}</figure>`).join("")}
         </div>
       </section>` : ""}
@@ -2467,9 +2584,7 @@
   // নমুনা নাম/সংখ্যা নেই; যে অংশের ডেটা নেই সেটা দেখানো হয় না।
   function schoolHomeData() {
     const s = settings();
-    const galleryPhotos = ((site && site.gallery) || [])
-      .filter((g) => g.photo_data && !String(g.photo_data).startsWith("data:image/svg"))
-      .map((g) => ({ src: g.photo_data, caption: cleanText(g.caption) }));
+    const galleryPhotos = galleryItems();
     const photos = s.hero_photo_data
       ? [{ src: s.hero_photo_data, caption: "" }]
         .concat(galleryPhotos.filter((x) => x.src !== s.hero_photo_data))
@@ -2536,7 +2651,7 @@
     return `<section class="${p}-sec ${mode === "scroll" ? "" : p + "-band"}"><div class="wrap">
       <div class="${p}-sec-head"><h2>ছবির গ্যালারি</h2><a href="#/gallery">সব ছবি →</a></div>
       <div class="${p}-gallery">${d.photos.slice(0, mode === "scroll" ? 8 : 4).map((ph) => `
-        <figure><img src="${esc(safeImgUrl(ph.src))}" alt="${esc(ph.caption || "")}" loading="lazy">
+        <figure><img src="${esc(safeImgUrl(ph.src))}" alt="${esc(ph.caption || "")}" loading="lazy"${lazyPhotoAttrs(ph)}>
         ${ph.caption ? `<figcaption>${esc(ph.caption)}</figcaption>` : ""}</figure>`).join("")}</div>
     </div></section>`;
   }
@@ -2575,9 +2690,7 @@
     const d = schoolHomeData(), s = d.s;
     const phone = s.phone ? String(s.phone).replace(/[^0-9+]/g, "") : "";
     const email = s.email && !/^demo@/i.test(s.email) ? s.email : "";
-    const galleryPhotos = ((site && site.gallery) || [])
-      .filter((g) => g.photo_data && !String(g.photo_data).startsWith("data:image/svg"))
-      .map((g) => ({ src: g.photo_data, caption: cleanText(g.caption) }));
+    const galleryPhotos = galleryItems();
     const heroPhoto = d.photos.length ? d.photos[0] : null;
     const secHead = (title, sub) => `<div class="sch2x-sec-head"><h2>${title}</h2>${sub ? `<p>${sub}</p>` : ""}</div>`;
     const bookIcon = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4H6.5A2.5 2.5 0 0 0 4 6.5v13Z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg>`;
@@ -2639,6 +2752,8 @@
       return `<div class="sch2x-teacher">
         ${t.photo_data
           ? `<img class="sch2x-avatar teacher-photo" src="${esc(safeImgUrl(t.photo_data))}" alt="" loading="lazy">`
+          : teacherLazyAttrs(t)
+          ? `<img class="sch2x-avatar teacher-photo" src="${PHOTO_PLACEHOLDER}" alt="" loading="lazy"${teacherLazyAttrs(t)}>`
           : `<div class="sch2x-avatar" aria-hidden="true">${esc(initial)}</div>`}
         <h3>${esc(t.name)}</h3>
         ${t.designation ? `<div class="sch2x-role">${esc(t.designation)}</div>` : ""}
@@ -2667,7 +2782,7 @@
     const showContact = secOn("contact") && cinfo.length;
     shell(`${schAlerts()}
       <div class="sch2x-hero${heroPhoto ? "" : " sch2x-hero-plain"}">
-        ${heroPhoto ? `<img src="${esc(safeImgUrl(heroPhoto.src))}" alt="${esc(heroPhoto.caption || s.name || "")}">` : ""}
+        ${heroPhoto ? `<img src="${esc(safeImgUrl(heroPhoto.src))}" alt="${esc(heroPhoto.caption || s.name || "")}"${lazyPhotoAttrs(heroPhoto)}>` : ""}
         <div class="sch2x-hero-shade"></div>
         <div class="sch2x-hero-text"><div class="wrap">
           <h1>${esc(heroTitle("আলোকিত মানুষ গড়ার প্রত্যয়ে এগিয়ে চলা"))}</h1>
@@ -2733,7 +2848,7 @@
         <div class="sch2x-gallery-grid"
           ${galleryPhotos.length < 4 ? `style="grid-template-columns:repeat(${galleryPhotos.length},1fr)"` : ""}>
           ${galleryPhotos.slice(0, 4).map((ph) => `<figure>
-            <img src="${esc(safeImgUrl(ph.src))}" alt="${esc(ph.caption || "")}" loading="lazy">
+            <img src="${esc(safeImgUrl(ph.src))}" alt="${esc(ph.caption || "")}" loading="lazy"${lazyPhotoAttrs(ph)}>
             ${ph.caption ? `<figcaption>${esc(ph.caption)}</figcaption>` : ""}
           </figure>`).join("")}
         </div>
@@ -2925,9 +3040,7 @@
     const d = schoolHomeData(), s = d.s;
     const phone = s.phone ? String(s.phone).replace(/[^0-9+]/g, "") : "";
     const email = s.email && !/^demo@/i.test(s.email) ? s.email : "";
-    const galleryPhotos = ((site && site.gallery) || [])
-      .filter((g) => g.photo_data && !String(g.photo_data).startsWith("data:image/svg"))
-      .map((g) => ({ src: g.photo_data, caption: cleanText(g.caption) }));
+    const galleryPhotos = galleryItems();
     const heroPhoto = d.photos.length ? d.photos[0] : null;
     const secHead = (title, sub) => `<div class="sch3x-sec-head"><h2>${title}</h2>${sub ? `<p>${sub}</p>` : ""}<div class="sch3x-rule"></div></div>`;
     const ic = (path) => `<svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
@@ -3016,6 +3129,8 @@
       return `<div class="sch3x-list-row">
         ${t.photo_data
           ? `<img class="sch3x-avatar teacher-photo" src="${esc(safeImgUrl(t.photo_data))}" alt="" loading="lazy">`
+          : teacherLazyAttrs(t)
+          ? `<img class="sch3x-avatar teacher-photo" src="${PHOTO_PLACEHOLDER}" alt="" loading="lazy"${teacherLazyAttrs(t)}>`
           : `<div class="sch3x-avatar" aria-hidden="true">${esc(initial(t.name))}</div>`}
         <div class="sch3x-main"><b>${esc(t.name)}</b>${t.designation ? `<span>${esc(t.designation)}</span>` : ""}</div>
         ${(qual || exp) ? `<div class="sch3x-side">${qual ? `<b>${esc(qual)}</b>` : ""}${exp ? esc(exp) : ""}</div>` : ""}
@@ -3050,7 +3165,7 @@
             ${stats.map(([n, l]) => `<div><b>${esc(n)}</b><span>${esc(l)}</span></div>`).join("")}
           </div>` : ""}
         </div>
-        ${heroPhoto ? `<div class="sch3x-hero-img"><img src="${esc(safeImgUrl(heroPhoto.src))}" alt="${esc(heroPhoto.caption || s.name || "")}"></div>` : ""}
+        ${heroPhoto ? `<div class="sch3x-hero-img"><img src="${esc(safeImgUrl(heroPhoto.src))}" alt="${esc(heroPhoto.caption || s.name || "")}"${lazyPhotoAttrs(heroPhoto)}></div>` : ""}
       </div></section>
 
       ${showPrincipal ? `<section class="sch3x-sec"><div class="wrap sch3x-head-grid">
@@ -3101,7 +3216,7 @@
         <div class="sch3x-gallery"
           ${galleryPhotos.length < 3 ? `style="grid-template-columns:repeat(${galleryPhotos.length},1fr)"` : ""}>
           ${galleryPhotos.slice(0, 6).map((ph) => `<figure>
-            <img src="${esc(safeImgUrl(ph.src))}" alt="${esc(ph.caption || "")}" loading="lazy">
+            <img src="${esc(safeImgUrl(ph.src))}" alt="${esc(ph.caption || "")}" loading="lazy"${lazyPhotoAttrs(ph)}>
             ${ph.caption ? `<figcaption>${esc(ph.caption)}</figcaption>` : ""}
           </figure>`).join("")}
         </div>
@@ -3591,9 +3706,7 @@
     const d = schoolHomeData(), s = d.s;
     const phone = s.phone ? String(s.phone).replace(/[^0-9+]/g, "") : "";
     const email = s.email && !/^demo@/i.test(s.email) ? s.email : "";
-    const galleryPhotos = ((site && site.gallery) || [])
-      .filter((g) => g.photo_data && !String(g.photo_data).startsWith("data:image/svg"))
-      .map((g) => ({ src: g.photo_data, caption: cleanText(g.caption) }));
+    const galleryPhotos = galleryItems();
     const heroPhoto = d.photos.length ? d.photos[0] : null;
     const secHead = (title) => `<div class="sch4x-sec-head"><span class="sch4x-dot"></span><h2>${title}</h2></div>`;
     const initial = (name) => String(name || "").trim()
@@ -3648,6 +3761,8 @@
       return `<article class="sch4x-card sch4x-teacher">
         ${t.photo_data
           ? `<img class="sch4x-avatar teacher-photo" src="${esc(safeImgUrl(t.photo_data))}" alt="" loading="lazy">`
+          : teacherLazyAttrs(t)
+          ? `<img class="sch4x-avatar teacher-photo" src="${PHOTO_PLACEHOLDER}" alt="" loading="lazy"${teacherLazyAttrs(t)}>`
           : `<div class="sch4x-avatar" aria-hidden="true">${esc(initial(t.name))}</div>`}
         <h3>${esc(t.name)}</h3>
         ${t.designation ? `<div class="sch4x-teacher-sub">${esc(t.designation)}</div>` : ""}
@@ -3692,7 +3807,7 @@
       <div class="sch4x-main-col">
         <div class="sch4x-card sch4x-hero">
           <div class="sch4x-hero-fig${heroPhoto ? "" : " sch4x-hero-plain"}">
-            ${heroPhoto ? `<img src="${esc(safeImgUrl(heroPhoto.src))}" alt="${esc(heroPhoto.caption || s.name || "")}">` : ""}
+            ${heroPhoto ? `<img src="${esc(safeImgUrl(heroPhoto.src))}" alt="${esc(heroPhoto.caption || s.name || "")}"${lazyPhotoAttrs(heroPhoto)}>` : ""}
             <div class="sch4x-hero-cap">
               <h1>${esc(heroTitle("জ্ঞান, শৃঙ্খলা ও মানবিকতায় গড়ে উঠুক প্রতিটি শিক্ষার্থী"))}</h1>
               <p>${esc(heroText("মানসম্মত শিক্ষা, শৃঙ্খলা ও নৈতিক মূল্যবোধে শিক্ষার্থীদের গড়ে তোলাই আমাদের অঙ্গীকার।").slice(0, 220))}</p>
@@ -3740,7 +3855,7 @@
           ${secHead("গ্যালারি")}
           <div class="sch4x-gallery">
             ${galleryPhotos.slice(0, 4).map((ph) => `<button class="sch4x-g-item" type="button" data-sch4x-lightbox="" data-sch4x-caption="${esc(ph.caption || "")}">
-              <img src="${esc(safeImgUrl(ph.src))}" alt="${esc(ph.caption || "")}" loading="lazy">
+              <img src="${esc(safeImgUrl(ph.src))}" alt="${esc(ph.caption || "")}" loading="lazy"${lazyPhotoAttrs(ph)}>
               ${ph.caption ? `<figcaption>${esc(ph.caption)}</figcaption>` : ""}
             </button>`).join("")}
           </div>
@@ -3814,11 +3929,11 @@
     const phone = s.phone ? String(s.phone).replace(/[^0-9+]/g, "") : "";
     const email = s.email && !/^demo@/i.test(s.email) ? s.email : "";
     const heroPhoto = d.photos.length ? d.photos[0] : null;
-    let galleryPhotos = ((site && site.gallery) || [])
-      .filter((g) => g.photo_data && !String(g.photo_data).startsWith("data:image/svg"))
-      .map((g) => ({ src: g.photo_data, caption: cleanText(g.caption) }));
+    let galleryPhotos = galleryItems();
     if (heroPhoto && galleryPhotos.length > 1) {
-      galleryPhotos = galleryPhotos.filter((x) => x.src !== heroPhoto.src);
+      // step71: lazy ছবির src সব placeholder — id দিয়ে মেলাতে হবে
+      galleryPhotos = galleryPhotos.filter((x) => heroPhoto.lazyId
+        ? x.lazyId !== heroPhoto.lazyId : x.src !== heroPhoto.src);
     }
     const ic = (path) => `<svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
     const P = {
@@ -3914,6 +4029,8 @@
       return `<div class="sch5x-row">
         ${t.photo_data
           ? `<img class="sch5x-avatar teacher-photo" src="${esc(safeImgUrl(t.photo_data))}" alt="" loading="lazy">`
+          : teacherLazyAttrs(t)
+          ? `<img class="sch5x-avatar teacher-photo" src="${PHOTO_PLACEHOLDER}" alt="" loading="lazy"${teacherLazyAttrs(t)}>`
           : `<span class="sch5x-avatar" aria-hidden="true">${esc(initial(t.name))}</span>`}
         <div><h3>${esc(t.name)}</h3>${sub ? `<p>${esc(sub)}</p>` : ""}</div>
       </div>`;
@@ -3948,7 +4065,7 @@
             ? `<button class="sch5x-btn" type="button" data-sch5x-scroll="sch5x-classes">শ্রেণিসমূহ দেখুন</button>`
             : `<a class="sch5x-btn" href="#/departments">শ্রেণিসমূহ দেখুন</a>`}
         </div>
-        ${heroPhoto ? `<img src="${esc(safeImgUrl(heroPhoto.src))}" alt="${esc(heroPhoto.caption || s.name || "")}">` : ""}
+        ${heroPhoto ? `<img src="${esc(safeImgUrl(heroPhoto.src))}" alt="${esc(heroPhoto.caption || s.name || "")}"${lazyPhotoAttrs(heroPhoto)}>` : ""}
       </div>
 
       ${stats.length ? `<div class="sch5x-stats sch5x-stats-${stats.length}">
@@ -3995,7 +4112,7 @@
         ${secHead("গ্যালারি", "বিদ্যালয় জীবনের ঝলক")}
         <div class="sch5x-gal">
           ${galleryPhotos.slice(0, 8).map((ph) => `<figure>
-            <img src="${esc(safeImgUrl(ph.src))}" alt="${esc(ph.caption || "")}" loading="lazy">
+            <img src="${esc(safeImgUrl(ph.src))}" alt="${esc(ph.caption || "")}" loading="lazy"${lazyPhotoAttrs(ph)}>
             ${ph.caption ? `<figcaption>${esc(ph.caption)}</figcaption>` : ""}
           </figure>`).join("")}
         </div>
@@ -4206,7 +4323,7 @@
           ${slides.length ? `<div class="hero3-photo">
             <div class="hero-arch">
               ${slides.map((p, i) => `<div class="hero-arch-slide ${i === 0 ? "on" : ""}">
-                <img src="${esc(safeImgUrl(p.src))}" alt="${esc(p.caption || "")}" ${i ? 'loading="lazy"' : ""}>
+                <img src="${esc(safeImgUrl(p.src))}" alt="${esc(p.caption || "")}" ${i ? 'loading="lazy"' : ""}${lazyPhotoAttrs(p)}>
               </div>`).join("")}
               <span class="hero-arch-caption" id="hero-caption">${esc(slides[0].caption || "")}</span>
             </div>
@@ -4271,7 +4388,7 @@
       </div></section>`}
       ${secOn("about") ? `<section class="home-sec band-soft"><div class="wrap about-cols">
         ${slides.length ? `<div class="about-photo-wrap">
-          <img class="about-photo" src="${esc(safeImgUrl(school ? slides[0].src : "/img/building.webp"))}" alt="${esc(school ? (slides[0].caption || s.name || "") : "মাদ্রাসা ভবন")}">
+          <img class="about-photo" src="${esc(safeImgUrl(school ? slides[0].src : "/img/building.webp"))}" alt="${esc(school ? (slides[0].caption || s.name || "") : "মাদ্রাসা ভবন")}"${school ? lazyPhotoAttrs(slides[0]) : ""}>
           <div class="about-badge">${esc(s.name || "")}</div>
         </div>` : ""}
         <div class="about-text">
@@ -4283,7 +4400,7 @@
       ${secOn("gallery") && moduleOn("gallery") && slides.length ? `<section class="home-sec"><div class="wrap">
         ${secHead("ছবি গ্যালারি", "আমাদের আঙিনার ঝলক")}
         <div class="home-gallery">${slides.slice(0, 4).map((p) => `
-          <figure><img src="${esc(safeImgUrl(p.src))}" alt="${esc(p.caption || "")}" loading="lazy">
+          <figure><img src="${esc(safeImgUrl(p.src))}" alt="${esc(p.caption || "")}" loading="lazy"${lazyPhotoAttrs(p)}>
           <figcaption>${esc(p.caption || "")}</figcaption></figure>`).join("")}
         </div>
         <div class="btn-row" style="justify-content:center"><a class="btn btn-outline" href="#/gallery">সব ছবি দেখুন</a></div>
@@ -4614,7 +4731,7 @@
     pageWrap("গ্যালারি", "ছবি গ্যালারি",
       g.length
         ? `<div class="card page-card"><div class="gallery-grid gallery-big">${g.map((p) =>
-          `<figure><img src="${esc(safeImgUrl(p.src))}" alt="${esc(p.caption || "")}" loading="lazy"><figcaption>${esc(p.caption || "")}</figcaption></figure>`).join("")}</div></div>`
+          `<figure><img src="${esc(safeImgUrl(p.src))}" alt="${esc(p.caption || "")}" loading="lazy"${lazyPhotoAttrs(p)}><figcaption>${esc(p.caption || "")}</figcaption></figure>`).join("")}</div></div>`
         : `<div class="card page-card"><p class="muted">এখনো কোনো ছবি দেওয়া হয়নি।</p></div>`,
       "#/gallery");
   }
@@ -4658,7 +4775,7 @@
               referrerpolicy="no-referrer-when-downgrade"></iframe>`
           : `${isSchool()
               ? (sitePhotos().length
-                ? `<img src="${esc(safeImgUrl(sitePhotos()[0].src))}" alt="${esc(sitePhotos()[0].caption || s.name || "")}">`
+                ? `<img src="${esc(safeImgUrl(sitePhotos()[0].src))}" alt="${esc(sitePhotos()[0].caption || s.name || "")}"${lazyPhotoAttrs(sitePhotos()[0])}>`
                 : "")
               : `<img src="/img/building.webp" alt="মাদ্রাসা ভবন">`}
              <div class="contact-map-info"><h3>${esc(s.name || "")}</h3>
@@ -7721,6 +7838,32 @@
     gallery: ["gallery"], files: ["files"], notices: ["notices"],
     diary: ["diary"], complaints: ["complaints"],
     jamaat_group: ["group"], ai_scan: ["ai-scan"] };
+  // step71 (audit ১৪): হিসাবরক্ষকের menu duty অনুযায়ী — duty
+  // ছাড়া exams/results/routine/library/gallery/files/notices/
+  // leave/diary মেনুতে নয় (ঢুকলেই backend আটকায়/মৃত মেনু);
+  // sms/backup/settings মুহতামিম-শুধু, duty-ও নেই। বাকি
+  // (ছাত্র/ফি/দাতা/আয়-ব্যয়/বিকাশ/শিক্ষক/রিপোর্ট/হাজিরা-দেখা)
+  // হিসাবরক্ষকের নিজের কাজ, duty ছাড়াই থাকবে।
+  const ACCOUNTANT_DUTY_MENU = { exams: "exams", results: "exams",
+    routine: "routine", library: "library", gallery: "gallery",
+    files: "files", notices: "notices", leave: "leave",
+    diary: "diary" };
+  function accountantMenuOk(k) {
+    const a = store.admin;
+    if (!a || a.role !== "accountant") return true;
+    if (["sms", "backup", "settings"].includes(k)) return false;
+    const duty = ACCOUNTANT_DUTY_MENU[k];
+    return !duty || hasDuty(duty);
+  }
+  // সরাসরি URL-এ এলেও একই নিয়ম — RPC error-এর বদলে স্পষ্ট বার্তা
+  function accountantDutyBlock(active, dutyKey, label) {
+    const a = store.admin;
+    if (!a || a.role !== "accountant" || hasDuty(dutyKey)) return false;
+    adminShell(active, `<section class="card">${alertBox("error",
+      label + "-এর দায়িত্ব আপনার দেওয়া হয়নি। " +
+      "মুহতামিমের কাছ থেকে দায়িত্ব নিলে এই পেজ খুলবে।")}</section>`);
+    return true;
+  }
   function teacherMenuKeys() {
     const keys = ["home", "students", "attendance", "diary", "group", "exams", "results", "routine", "leave", "notices"]; // step67: শিক্ষক নিজের জামাতের ছাত্র তালিকা+call
     const a = store.admin;
@@ -8013,12 +8156,10 @@
       </nav>` : "";
     const isTeacher = a.role === "teacher";
     const roleName = { muhtamim: isSchool() ? "প্রধান শিক্ষক" : "মুহতামিম", accountant: "হিসাবরক্ষক", teacher: "শিক্ষক" }[a.role] || a.role;
-    // হিসাবরক্ষকের মৃত মেনু: ছুটি/ডায়েরি/SMS/ব্যাকআপ/সেটিংস পেজে
-    // হিসাবরক্ষকের অনুমতি নেই (পেজ/সার্ভার আটকায়), তাই মেনুতেও নয়।
-    const accountantHidden = ["leave", "diary", "sms", "backup", "settings"];
+    // হিসাবরক্ষকের মেনু duty অনুযায়ী (accountantMenuOk, step71)
     const menu = ADMIN_MENU.filter(([k, t, ready, mod]) => moduleOn(mod || k) &&
       (!isTeacher || teacherMenuKeys().includes(k)) &&
-      (a.role !== "accountant" || !accountantHidden.includes(k)) &&
+      accountantMenuOk(k) &&
       ((k !== "subscription" && k !== "sajan" && k !== "assistant"
         && k !== "duty") || isInstitutionAdmin()) &&
       (k !== "complaints" || isInstitutionAdmin() || hasDuty("complaints")) &&
@@ -8040,7 +8181,8 @@
       ...(moduleOn("fees") && (["muhtamim", "accountant"].includes(a.role)
           || hasDuty("fees"))
         ? [["event-fees", "ইভেন্ট ফি"]] : []),
-      ...(moduleOn("routine") ? [["routine", "রুটিন"]] : []),
+      ...(moduleOn("routine") && accountantMenuOk("routine")
+        ? [["routine", "রুটিন"]] : []),
     ];
     const action = isTeacher
       ? `<a class="pa-action" href="#/admin/diary">ডায়েরি দিন</a>`
@@ -9526,7 +9668,8 @@
     adminShell("attendance", `<div class="spinner">লোড হচ্ছে…</div>`);
     try {
       const classes = await API.rpc("admin_list_classes", { p_token: store.admin.token });
-      const canMark = ["muhtamim", "teacher"].includes(store.admin.role);
+      const canMark = ["muhtamim", "teacher"].includes(store.admin.role)
+        || hasDuty("attendance");
       adminShell("attendance", `
         <section class="card"><h2>হাজিরা</h2>
           <div id="att-msg"></div>
@@ -10758,10 +10901,12 @@
     const isResults = mode === "results";
     if (!adminGuard()) return;
     if (!moduleOn("exams")) { location.hash = "#/admin/students"; return; }
+    if (accountantDutyBlock(mode, "exams", "পরীক্ষা ও ফলাফল")) return;
     adminShell(mode, `<div class="spinner">লোড হচ্ছে…</div>`);
     try {
       const classes = await API.rpc("admin_list_classes", { p_token: store.admin.token });
-      const canWrite = ["muhtamim", "teacher"].includes(store.admin.role);
+      const canWrite = ["muhtamim", "teacher"].includes(store.admin.role)
+        || hasDuty("exams");
       const isMuhtamim = store.admin.role === "muhtamim";
       adminShell(mode, `
         <section class="card"><h2>${isResults ? "ফলাফল" : "পরীক্ষা"}</h2>
@@ -11058,10 +11203,12 @@
   async function pageAdminRoutine() {
     if (!adminGuard()) return;
     if (!moduleOn("routine")) { location.hash = "#/admin/students"; return; }
+    if (accountantDutyBlock("routine", "routine", "রুটিন")) return;
     adminShell("routine", `<div class="spinner">লোড হচ্ছে…</div>`);
     try {
       const classes = await API.rpc("admin_list_classes", { p_token: store.admin.token });
-      const canWrite = ["muhtamim", "teacher"].includes(store.admin.role);
+      const canWrite = ["muhtamim", "teacher"].includes(store.admin.role)
+        || hasDuty("routine");
       adminShell("routine", `
         <section class="card"><h2>ক্লাস রুটিন</h2>
           <p class="muted">${canWrite ? "রুটিন বানাতে ও বদলাতে পারেন মুহতামিম ও শিক্ষক।" :
@@ -11167,11 +11314,13 @@
   async function pageAdminLeave() {
     if (!adminGuard()) return;
     if (!moduleOn("leave")) { location.hash = "#/admin/students"; return; }
-    if (!["muhtamim", "teacher"].includes(store.admin.role)) {
-      adminShell("leave", `<section class="card">${alertBox("error", "ছুটির আবেদন দেখার অনুমতি শুধু মুহতামিম ও শিক্ষকের আছে।")}</section>`);
+    if (!["muhtamim", "teacher"].includes(store.admin.role)
+        && !hasDuty("leave")) {
+      adminShell("leave", `<section class="card">${alertBox("error", "ছুটির আবেদনের অনুমতি মুহতামিম, শিক্ষক অথবা ছুটির দায়িত্বপ্রাপ্তের আছে।")}</section>`);
       return;
     }
-    const isMuhtamim = store.admin.role === "muhtamim";
+    // অনুমোদন: মুহতামিম অথবা ছুটির দায়িত্বপ্রাপ্ত (backend-ও তাই)
+    const isMuhtamim = store.admin.role === "muhtamim" || hasDuty("leave");
     adminShell("leave", `
       <section class="card"><h2>ছুটির আবেদন</h2>
         <p class="muted">${isMuhtamim ?
@@ -12203,8 +12352,13 @@
   async function pageAdminBkash() {
     if (!adminGuard()) return;
     if (!moduleOn("bkash")) { location.hash = "#/admin/students"; return; }
-    if (roleBlock("bkash", ["muhtamim", "accountant"],
-      "বিকাশ পেমেন্ট দেখার অনুমতি শুধু মুহতামিম ও হিসাবরক্ষকের আছে।")) return;
+    if (!["muhtamim", "accountant"].includes(store.admin.role)
+        && !hasDuty("bkash")) {
+      adminShell("bkash", `<section class="card">${alertBox("error",
+        "বিকাশ পেমেন্টের অনুমতি মুহতামিম, হিসাবরক্ষক অথবা " +
+        "বিকাশের দায়িত্বপ্রাপ্তের আছে।")}</section>`);
+      return;
+    }
     adminShell("bkash", `<div class="spinner">লোড হচ্ছে…</div>`);
     try {
       const s = settings();
@@ -12410,7 +12564,9 @@
   async function pageAdminLibrary() {
     if (!adminGuard()) return;
     if (!moduleOn("library")) { location.hash = "#/admin/students"; return; }
-    const canWrite = ["muhtamim", "teacher"].includes(store.admin.role);
+    if (accountantDutyBlock("library", "library", "লাইব্রেরি")) return;
+    const canWrite = ["muhtamim", "teacher"].includes(store.admin.role)
+      || hasDuty("library");
     adminShell("library", `<div class="spinner">লোড হচ্ছে…</div>`);
     try {
       const [books, students] = await Promise.all([
@@ -12555,7 +12711,9 @@
   async function pageAdminGallery() {
     if (!adminGuard()) return;
     if (!moduleOn("gallery")) { location.hash = "#/admin/students"; return; }
-    const canWrite = ["muhtamim", "teacher"].includes(store.admin.role);
+    if (accountantDutyBlock("gallery", "gallery", "ছবি গ্যালারি")) return;
+    const canWrite = ["muhtamim", "teacher"].includes(store.admin.role)
+      || hasDuty("gallery");
     adminShell("gallery", `<div class="spinner">লোড হচ্ছে…</div>`);
     try {
       const photos = await API.rpc("admin_list_gallery", { p_token: store.admin.token });
@@ -12643,7 +12801,9 @@
   async function pageAdminFiles() {
     if (!adminGuard()) return;
     if (!moduleOn("files")) { location.hash = "#/admin/students"; return; }
-    const canWrite = ["muhtamim", "teacher"].includes(store.admin.role);
+    if (accountantDutyBlock("files", "files", "ফাইল / পিডিএফ")) return;
+    const canWrite = ["muhtamim", "teacher"].includes(store.admin.role)
+      || hasDuty("files");
     adminShell("files", `<div class="spinner">লোড হচ্ছে…</div>`);
     try {
       const [files, cats] = await Promise.all([
@@ -12953,7 +13113,9 @@
   async function pageAdminNotices() {
     if (!adminGuard()) return;
     if (!moduleOn("notices")) { location.hash = "#/admin/students"; return; }
-    const canWrite = ["muhtamim", "teacher"].includes(store.admin.role);
+    if (accountantDutyBlock("notices", "notices", "নোটিশ")) return;
+    const canWrite = ["muhtamim", "teacher"].includes(store.admin.role)
+      || hasDuty("notices");
     adminShell("notices", `<div class="spinner">লোড হচ্ছে…</div>`);
     try {
       const notices = await API.rpc("admin_list_notices", { p_token: store.admin.token });
@@ -14140,7 +14302,7 @@
     };
   }
 
-  // ---------- অ্যাডমিন: SMS পাঠানো + গেট SMS সেটিংস ----------
+  // ---------- অ্যাডমিন: SMS (bulk বন্ধ — শুধু forgot কোড) + গেট SMS সেটিংস ----------
   async function pageAdminSms() {
     if (!adminGuard()) return;
     if (!moduleOn("sms")) { location.hash = "#/admin/students"; return; }
@@ -14149,27 +14311,16 @@
     adminShell("sms", `<div class="spinner">লোড হচ্ছে…</div>`);
     try {
       const softSms = async (fn) => { try { return await fn(); } catch (_) { return null; } };
-      const [s, log, classes, myMobile] = await Promise.all([
+      const [s, log, myMobile] = await Promise.all([
         API.rpc("admin_get_sms_settings", { p_token: store.admin.token }),
         API.rpc("admin_list_sms_log", { p_token: store.admin.token }),
-        softSms(() => API.rpc("admin_list_classes", { p_token: store.admin.token })),
         softSms(() => API.rpc("admin_my_mobile", { p_token: store.admin.token })),
       ]);
-      const classOptions = (classes || []).map((c) =>
-        `<option value="${c.id}">${esc(c.name)}${c.section ? " (" + esc(c.section) + ")" : ""}</option>`).join("");
       adminShell("sms", `
-        <section class="card"><h2>অভিভাবকদের SMS পাঠান</h2>
-          <div id="send-msg"></div>
-          <label>কাদের কাছে যাবে</label>
-          <select id="send-class">
-            <option value="">সব অভিভাবক</option>${classOptions}
-          </select>
-          <label>বার্তা</label>
-          <textarea id="send-body" rows="3" placeholder="যেমন: আসসালামু আলাইকুম, আগামীকাল প্রতিষ্ঠান বন্ধ থাকবে।"></textarea>
-          <p class="muted" id="send-estimate">প্রাপক গোনা হচ্ছে…</p>
-          <div class="btn-row"><button class="btn" id="send-btn" type="button">SMS পাঠান</button></div>
-          <p class="muted">একই নম্বরে একবারই যাবে। SMS পাঠাঙ্গনের সিম থেকে যাবে,
-          খরচ ব্যবহার অনুযায়ী আলাদা হিসাব হবে।</p>
+        <section class="card"><h2>অভিভাবকদের SMS</h2>
+          ${alertBox("info", "অভিভাবকদের কাছে একসঙ্গে SMS পাঠানো এখন বন্ধ আছে। " +
+            "এখন SMS শুধু পাসওয়ার্ড ভুলে গেলে যাচাই কোড পাঠাতে ব্যবহার হয়। " +
+            "নোটিশ/অনুপস্থিতির খবর অ্যাপের notification-এ যাবে।")}
         </section>
         <section class="card"><h2>আমার মোবাইল নম্বর</h2>
           <div id="my-mobile-msg"></div>
@@ -14212,73 +14363,6 @@
             </table></div>`
             : `<p class="muted">এখনো কোনো SMS পাঠানো হয়নি। মেশিন সংযোগ হলে পাঠানো বার্তা এখানে দেখাবে।</p>`}
         </section>`);
-      // ----- অভিভাবকদের SMS: সংখ্যা ও খরচের হিসাব, তারপর পাঠানো -----
-      const sendClass = document.getElementById("send-class");
-      const sendBody = document.getElementById("send-body");
-      const sendEstimate = document.getElementById("send-estimate");
-      const sendMsg = document.getElementById("send-msg");
-      let recipientCount = null;
-      const smsParts = (text) => {
-        const t = (text || "").trim();
-        if (!t) return 0;
-        const unicode = /[^\x00-\x7F]/.test(t);
-        return Math.max(1, Math.ceil(t.length / (unicode ? 70 : 160)));
-      };
-      let estimateClass = null, estimateInvalid = 0, estimateSeq = 0;
-      const paintEstimate = () => {
-        if (recipientCount == null) return;
-        const parts = smsParts(sendBody.value) || 1;
-        const cost = (recipientCount * parts * 0.10).toFixed(2);
-        sendEstimate.textContent =
-          "প্রাপক " + bnDigits(recipientCount) + " জন" +
-          (estimateInvalid ? " (ভুল নম্বর " + bnDigits(estimateInvalid) + "টি বাদ যাবে)" : "") +
-          " · বার্তা " + bnDigits(parts) + " ভাগ" +
-          " · আনুমানিক খরচ ৳" + bnDigits(cost);
-      };
-      const refreshEstimate = async () => {
-        const cls = sendClass.value || "";
-        if (estimateClass === cls && recipientCount != null) {
-          paintEstimate(); return; // লেখা বদলালে সার্ভারে ডাক নয়
-        }
-        const seq = ++estimateSeq;
-        try {
-          const r = await API.rpc("sms_recipient_count", {
-            p_token: store.admin.token,
-            p_class_id: sendClass.value || null,
-          });
-          if (seq !== estimateSeq) return;
-          recipientCount = r.recipients;
-          estimateInvalid = r.invalid || 0;
-          estimateClass = cls;
-          paintEstimate();
-        } catch (e) {
-          if (seq !== estimateSeq) return;
-          recipientCount = null; estimateClass = null;
-          sendEstimate.textContent = "প্রাপকের সংখ্যা এখন জানা যাচ্ছে না।";
-        }
-      };
-      sendClass.onchange = refreshEstimate;
-      sendBody.oninput = refreshEstimate;
-      refreshEstimate();
-      const sendBtn = document.getElementById("send-btn");
-      sendBtn.onclick = async () => {
-        const body = sendBody.value.trim();
-        if (!body) { sendMsg.innerHTML = alertBox("error", "আগে বার্তা লিখুন।"); return; }
-        if (!confirm("SMS পাঠাবেন? প্রাপক " +
-            (recipientCount == null ? "—" : bnDigits(recipientCount)) + " জন।")) return;
-        sendBtn.disabled = true; sendBtn.textContent = "পাঠানো হচ্ছে…";
-        try {
-          const r = await API.rpc("sms_enqueue_bulk", {
-            p_token: store.admin.token, p_body: body,
-            p_class_id: sendClass.value || null,
-          });
-          sendMsg.innerHTML = alertBox("ok",
-            bnDigits(r.queued) + "টি SMS পাঠানোর তালিকায় রাখা হয়েছে। " +
-            "ফোনের অ্যাপ থেকে একে একে যাবে, একটু সময় লাগতে পারে।");
-          sendBody.value = ""; refreshEstimate();
-        } catch (e) { sendMsg.innerHTML = alertBox("error", e.message); }
-        finally { sendBtn.disabled = false; sendBtn.textContent = "SMS পাঠান"; }
-      };
       // ----- নিজের মোবাইল নম্বর -----
       const myMobileBtn = document.getElementById("my-mobile-btn");
       myMobileBtn.onclick = async () => {
