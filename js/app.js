@@ -6839,7 +6839,7 @@
       ...(moduleOn("diary") ? [["diary", "diary", "ডায়েরি"]] : []),
       ...(moduleOn("complaints") ? [["complaints", "complaints", "অভিযোগ বাক্স"]] : []),
       ...(moduleOn("jamaat_group") ? [["group", "group", groupLabel()]] : []),
-      ...(moduleOn("exams") ? [["results", "results", "ফলাফল"]] : []),
+      ...(moduleOn("exams") ? [["exams", "exams", "পরীক্ষা"], ["results", "results", "ফলাফল"]] : []),
       ...(moduleOn("fees") ? [["fees", "fees", "ফি ও বকেয়া"]] : []),
       ...(moduleOn("routine") ? [["routine", "routine", "রুটিন"]] : []),
       ...(moduleOn("notices") || moduleOn("files") ? [["notices", "notices", "নোটিশ"]] : []),
@@ -7004,7 +7004,7 @@
   }
 
   async function pageGuardian(view) {
-    if (!["home","child","attendance","diary","complaints","group","results","fees","routine","notices","leave","pin"].includes(view)) view = "home";
+    if (!["home","child","attendance","diary","complaints","group","exams","results","fees","routine","notices","leave","pin"].includes(view)) view = "home";
     if (!store.guardian) { location.hash = "#/guardian-login"; return; }
     if (store.guardian.must_change_pin) {
       guardianMustChangePinPage(); return;
@@ -7016,7 +7016,7 @@
       const viewTitle = { home: "আমার সন্তান", child: "সন্তানের তথ্য",
         attendance: "হাজিরা", diary: "ডায়েরি ও হোমওয়ার্ক",
         complaints: "অভিযোগ বাক্স", group: groupLabel(),
-        results: "পরীক্ষার ফলাফল", fees: "ফি ও বকেয়া",
+        exams: "পরীক্ষার রুটিন", results: "পরীক্ষার ফলাফল", fees: "ফি ও বকেয়া",
         routine: "ক্লাস রুটিন", notices: "নোটিশ",
         leave: "ছুটির আবেদন", pin: "পিন বদলান" }[view] || "আমার সন্তান";
       guardianShell(((view === "pin" || view === "notices" || view === "group") ? "" : `
@@ -7116,6 +7116,10 @@
       html += `<div class="sub-box"><h3>ইভেন্ট ফি</h3>
         <div id="g-event-msg-${c.id}"></div>
         <div id="g-event-${c.id}"><button class="btn plain small" type="button" id="g-event-load-${c.id}">ইভেন্ট ফি দেখুন</button></div></div>`;
+    }
+    if (view === "exams" && moduleOn("exams")) {
+      html += `<div class="sub-box"><h3>পরীক্ষার রুটিন</h3>
+        <div id="g-exams-${c.id}"><button class="btn plain small" type="button" data-g-load="g-exams">রুটিন দেখুন</button></div></div>`;
     }
     if (view === "results" && moduleOn("exams")) {
       html += `<div class="sub-box"><h3>পরীক্ষার ফলাফল</h3>
@@ -7267,6 +7271,30 @@
             total_due: r.total_due, total_paid: r.total_paid,
             balance: r.balance, advance: r.advance });
         });
+      } catch (e) { el.innerHTML = alertBox("error", e.message); }
+    }
+    };
+    const loadExams = async () => {
+    if (view === "exams" && moduleOn("exams")) {
+      const el = document.getElementById("g-exams-" + c.id);
+      try {
+        const list = await API.rpc("guardian_exam_routine",
+          { p_token: store.guardian.token, p_student_id: c.id });
+        el.innerHTML = list.length ? list.map((r) => `
+          <div style="padding:10px 0;border-bottom:1px dashed var(--line)">
+            <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px">
+              <span class="name-font">${esc(r.exam.name)}</span>
+              <span class="muted">${r.exam.exam_date ? bnDate(r.exam.exam_date) : ""}</span>
+            </div>
+            ${r.subjects.length ? `<div class="table-scroll"><table class="list">
+              <thead><tr><th>বিষয়</th><th>তারিখ</th><th>সময়</th><th>পূর্ণমান</th></tr></thead>
+              <tbody>${r.subjects.map((x) => `<tr><td>${esc(x.subject)}</td>
+                <td>${x.exam_date ? bnDate(x.exam_date) : "—"}</td>
+                <td>${x.start_time ? esc(String(x.start_time).slice(0,5)) : "—"}${x.end_time ? " – " + esc(String(x.end_time).slice(0,5)) : ""}</td>
+                <td>${bnNum(x.full_marks)}</td></tr>`).join("")}
+              </tbody></table></div>` : `<p class="muted">বিষয় এখনো যোগ হয়নি।</p>`}
+          </div>`).join("")
+          : `<p class="muted">এখনো কোনো পরীক্ষা নেই।</p>`;
       } catch (e) { el.innerHTML = alertBox("error", e.message); }
     }
     };
@@ -7446,6 +7474,7 @@
       b.disabled = true; b.textContent = "লোড হচ্ছে…";
       if (k === "g-att") loadAtt();
       else if (k === "g-fees") loadFees();
+      else if (k === "g-exams") loadExams();
       else if (k === "g-results") loadResults();
       else if (k === "g-routine") loadRoutine();
       else if (k === "g-diary") loadDiary();
@@ -7687,13 +7716,13 @@
   const DUTY_MENU_KEYS = { students: ["students", "applications", "classes"],
     attendance: ["attendance"], fees: ["fees", "event-fees"],
     donors: ["donors"],
-    accounts: ["accounts"], bkash: ["bkash"], exams: ["exams"],
+    accounts: ["accounts"], bkash: ["bkash"], exams: ["exams", "results"],
     routine: ["routine"], leave: ["leave"], library: ["library"],
     gallery: ["gallery"], files: ["files"], notices: ["notices"],
     diary: ["diary"], complaints: ["complaints"],
     jamaat_group: ["group"], ai_scan: ["ai-scan"] };
   function teacherMenuKeys() {
-    const keys = ["home", "students", "attendance", "diary", "group", "exams", "routine", "leave", "notices"]; // step67: শিক্ষক নিজের জামাতের ছাত্র তালিকা+call
+    const keys = ["home", "students", "attendance", "diary", "group", "exams", "results", "routine", "leave", "notices"]; // step67: শিক্ষক নিজের জামাতের ছাত্র তালিকা+call
     const a = store.admin;
     (Array.isArray(a && a.duties) ? a.duties : []).forEach((d) => {
       (DUTY_MENU_KEYS[d] || []).forEach((k) => {
@@ -7714,7 +7743,7 @@
     ["attendance", "হাজিরা", true], ["fees", "ফি ও বকেয়া", true],
     ["event-fees", "ইভেন্ট ফি", true, "fees"],
     ["donors", "দাতা ও যাকাত", true], ["accounts", "আয়-ব্যয়", true],
-    ["exams", "পরীক্ষা ও ফলাফল", true], ["routine", "রুটিন", true],
+    ["exams", "পরীক্ষা", true], ["results", "ফলাফল", true, "exams"], ["routine", "রুটিন", true],
     ["leave", "ছুটি", true], ["diary", "ডায়েরি", true],
     ["complaints", "অভিযোগ বাক্স", true],
     ["group", "জামাত গ্রুপ", true, "jamaat_group"],
@@ -10724,21 +10753,25 @@
   }
 
   // ---------- অ্যাডমিন: পরীক্ষা ও ফলাফল ----------
-  async function pageAdminExams() {
+  async function pageAdminExams(mode) {
+    mode = mode === "results" ? "results" : "exams"; // step69: পরীক্ষা/ফলাফল আলাদা point
+    const isResults = mode === "results";
     if (!adminGuard()) return;
     if (!moduleOn("exams")) { location.hash = "#/admin/students"; return; }
-    adminShell("exams", `<div class="spinner">লোড হচ্ছে…</div>`);
+    adminShell(mode, `<div class="spinner">লোড হচ্ছে…</div>`);
     try {
       const classes = await API.rpc("admin_list_classes", { p_token: store.admin.token });
       const canWrite = ["muhtamim", "teacher"].includes(store.admin.role);
       const isMuhtamim = store.admin.role === "muhtamim";
-      adminShell("exams", `
-        <section class="card"><h2>পরীক্ষা ও ফলাফল</h2>
-          <p class="muted">${GRADE_RULE}<br>
-          ${canWrite ? "পরীক্ষা, বিষয় ও নম্বর বসাতে পারেন মুহতামিম ও শিক্ষক।" :
-            "আপনার ভূমিকায় (হিসাবরক্ষক) শুধু ফলাফল দেখা যাবে; পরীক্ষা ও নম্বর বসান মুহতামিম ও শিক্ষক।"}</p>
+      adminShell(mode, `
+        <section class="card"><h2>${isResults ? "ফলাফল" : "পরীক্ষা"}</h2>
+          <p class="muted">${isResults ? GRADE_RULE + "<br>" : ""}${isResults
+            ? (canWrite ? "নম্বর বসানো, ফলাফল প্রকাশ, মেধাক্রম ও মার্কশিট এখানে। পরীক্ষা ও রুটিন বানাতে ‘পরীক্ষা’ point-এ যান।"
+              : "আপনার ভূমিকায় (হিসাবরক্ষক) শুধু ফলাফল দেখা যাবে।")
+            : (canWrite ? "পরীক্ষা তৈরি, বিষয় ও পরীক্ষার রুটিন (তারিখ/সময়) এখানে। নম্বর ও ফলাফল ‘ফলাফল’ point-এ।"
+              : "পরীক্ষা ও রুটিন দেখা যাবে; বানান মুহতামিম ও শিক্ষক।")}</p>
           <div id="exam-msg"></div>
-          ${canWrite ? `<form id="exam-form"><input type="hidden" name="id">
+          ${canWrite && !isResults ? `<form id="exam-form"><input type="hidden" name="id">
             <div class="grid2">
               <div><label>পরীক্ষার নাম</label><input name="name" required placeholder="যেমন: প্রথম সাময়িক পরীক্ষা"></div>
               <div><label>জামাত</label><select name="class_id" required>${classOptions(classes)}</select></div>
@@ -10771,10 +10804,10 @@
                 ? `<span class="badge warn">ফলাফল প্রকাশ হয়নি</span>`
                 : `<span class="badge">ফলাফল প্রকাশিত</span>`}</span>
               <span style="white-space:nowrap">
-                ${canWrite ? `<button class="btn plain small" data-publish="${e.id}">${e.is_published === false ? "ফলাফল পাবলিশ করুন" : "প্রকাশ বন্ধ করুন"}</button>` : ""}
-                <button class="btn small" data-open="${e.id}">খুলুন</button>
-                ${canWrite ? `<button class="btn plain small" data-edit-exam="${e.id}">সম্পাদনা</button>` : ""}
-                ${isMuhtamim ? `<button class="btn danger small" data-del-exam="${e.id}">মুছুন</button>` : ""}
+                ${canWrite && isResults ? `<button class="btn plain small" data-publish="${e.id}">${e.is_published === false ? "ফলাফল পাবলিশ করুন" : "প্রকাশ বন্ধ করুন"}</button>` : ""}
+                <button class="btn small" data-open="${e.id}">${isResults ? "ফলাফল খুলুন" : "রুটিন খুলুন"}</button>
+                ${canWrite && !isResults ? `<button class="btn plain small" data-edit-exam="${e.id}">সম্পাদনা</button>` : ""}
+                ${isMuhtamim && !isResults ? `<button class="btn danger small" data-del-exam="${e.id}">মুছুন</button>` : ""}
               </span></div>`).join("")
             : `<p class="muted">এখনো কোনো পরীক্ষা তৈরি হয়নি।</p>`;
           el.querySelectorAll("[data-open]").forEach((b) => b.onclick = () => loadDetail(b.dataset.open));
@@ -10839,21 +10872,24 @@
             ? `<span class="badge warn">ফলাফল প্রকাশ হয়নি — অভিভাবক দেখতে পাচ্ছেন না</span>`
             : `<span class="badge">ফলাফল প্রকাশিত — অভিভাবক দেখতে পাচ্ছেন</span>`}</p>
           <div id="detail-msg"></div>
-          <h3>বিষয়সমূহ</h3>
+          <h3>${isResults ? "বিষয়সমূহ" : "পরীক্ষার রুটিন (বিষয় অনুযায়ী)"}</h3>
           ${subs.length ? subs.map((s) => `<div class="switch-row">
               <span class="name-font">${esc(s.subject)}</span>
-              <span><span class="muted">পূর্ণমান: ${bnNum(s.full_marks)}</span>
-              ${canWrite ? `<button class="btn plain small" data-edit-sub="${s.id}">সম্পাদনা</button>` : ""}
-              ${isMuhtamim ? `<button class="btn danger small" data-del-sub="${s.id}">মুছুন</button>` : ""}</span>
+              <span><span class="muted">${s.exam_date ? bnDate(s.exam_date) + " · " : ""}${s.start_time ? esc(String(s.start_time).slice(0,5)) + (s.end_time ? "–" + esc(String(s.end_time).slice(0,5)) : "") + " · " : ""}পূর্ণমান: ${bnNum(s.full_marks)}</span>
+              ${canWrite && !isResults ? `<button class="btn plain small" data-edit-sub="${s.id}">সম্পাদনা</button>` : ""}
+              ${isMuhtamim && !isResults ? `<button class="btn danger small" data-del-sub="${s.id}">মুছুন</button>` : ""}</span>
             </div>`).join("") : `<p class="muted">এখনো কোনো বিষয় যোগ হয়নি।</p>`}
-          ${canWrite ? `<form id="sub-form"><div class="grid2">
+          ${canWrite && !isResults ? `<form id="sub-form"><div class="grid2">
               <div><label>বিষয়ের নাম</label><input name="subject" required placeholder="যেমন: কুরআন"></div>
               <div><label>পূর্ণমান</label><input name="full_marks" type="number" min="1" step="any" required inputmode="decimal" placeholder="যেমন: 100"></div>
+              <div><label>পরীক্ষার তারিখ (রুটিন)</label><input name="exam_date" type="date"></div>
+              <div><label>শুরুর সময়</label><input name="start_time" type="time"></div>
+              <div><label>শেষের সময়</label><input name="end_time" type="time"></div>
             </div>
             <div class="btn-row"><button class="btn" type="submit">বিষয় যোগ করুন</button></div></form>
           <p class="muted">বিষয় যেভাবে বানাবেন, মার্কশিটে সেই ক্রমেই থাকবে।</p>` : ""}
         </section>
-        ${canWrite && subs.length && studs.length ? `<section class="card"><h2>নম্বর বসান</h2>
+        ${isResults && canWrite && subs.length && studs.length ? `<section class="card"><h2>নম্বর বসান</h2>
           <div class="seg" style="margin-bottom:12px">
             <button type="button" id="mode-subject" class="on present">বিষয় অনুযায়ী (পুরো জামাত)</button>
             <button type="button" id="mode-student">ছাত্র অনুযায়ী (সব বিষয়)</button>
@@ -10862,7 +10898,7 @@
           <div class="btn-row"><button class="btn" id="marks-save">নম্বর সংরক্ষণ করুন</button></div>
           <p class="muted">খালি রাখলে ওই নম্বর থাকবে না। পূর্ণমানের বেশি নম্বর বসবে না।</p>
         </section>` : ""}
-        <section class="card"><h2>ফলাফল ও মেধাক্রম</h2>
+        ${isResults ? `<section class="card"><h2>ফলাফল ও মেধাক্রম</h2>
           ${studs.length ? `<div class="table-scroll"><table class="list">
             <thead><tr><th>মেধাক্রম</th><th>নাম</th><th>মোট</th><th>শতকরা</th><th>গ্রেড</th><th></th></tr></thead>
             <tbody>${studs.map((s) => `<tr>
@@ -10877,7 +10913,7 @@
                 <button class="btn plain small" data-cert="${s.id}">সার্টিফিকেট</button></td>
             </tr>`).join("")}</tbody></table></div>`
           : `<p class="muted">এই জামাতে কোনো ছাত্র নেই।</p>`}
-        </section>`;
+        </section>` : ""}`;
         const dmsg = document.getElementById("detail-msg");
         const showSheet = async (studentId, kind) => {
           try {
@@ -10894,7 +10930,7 @@
           const full = prompt("পূর্ণমান:", s.full_marks); if (full === null) return;
           try {
             await API.rpc("admin_save_exam_subject", { p_token: store.admin.token,
-              p: { id: s.id, exam_id: ex.id, subject: name, full_marks: full } });
+              p: { id: s.id, exam_id: ex.id, subject: name, full_marks: full, exam_date: s.exam_date || null, start_time: s.start_time || null, end_time: s.end_time || null } });
             loadDetail(ex.id); loadList();
           } catch (e) { dmsg.innerHTML = alertBox("error", e.message); }
         });
@@ -10914,7 +10950,7 @@
           btn.disabled = true; btn.textContent = "যোগ হচ্ছে…";
           try {
             await API.rpc("admin_save_exam_subject", { p_token: store.admin.token,
-              p: { exam_id: ex.id, subject: fd.get("subject"), full_marks: fd.get("full_marks") } });
+              p: { exam_id: ex.id, subject: fd.get("subject"), full_marks: fd.get("full_marks"), exam_date: fd.get("exam_date") || null, start_time: fd.get("start_time") || null, end_time: fd.get("end_time") || null } });
             loadDetail(ex.id); loadList();
           } catch (e) {
             dmsg.innerHTML = alertBox("error", e.message);
@@ -15790,7 +15826,8 @@
     else if (h === "#/admin/event-fees") pageAdminEventFees();
     else if (h === "#/admin/donors") pageAdminDonors();
     else if (h === "#/admin/accounts") pageAdminAccounts();
-    else if (h === "#/admin/exams") pageAdminExams();
+    else if (h === "#/admin/exams") pageAdminExams("exams");
+    else if (h === "#/admin/results") pageAdminExams("results");
     else if (h === "#/admin/routine") pageAdminRoutine();
     else if (h === "#/admin/leave") pageAdminLeave();
     else if (h === "#/admin/bkash") pageAdminBkash();
