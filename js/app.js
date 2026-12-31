@@ -8000,9 +8000,9 @@
   // বসে, আর অন্য ভূমিকায় admin_subscription_status RPC ডাকাই হয় না
   // (সার্ভারেও RPC-টি অ্যাডমিন-শুধু)। অভিভাবক প্যানেল adminShell ব্যবহারই করে না।
   const SUB_PACKAGES = {
-    small:  { name: "ছোট",   limit: "২০০ শিক্ষার্থী পর্যন্ত",   monthly: 590,  yearly: 5300 },
-    medium: { name: "মাঝারি", limit: "৭০০ শিক্ষার্থী পর্যন্ত",   monthly: 890,  yearly: 7500 },
-    large:  { name: "বড়",    limit: "৭০০-এর বেশি শিক্ষার্থী", monthly: 1390, yearly: 10800 },
+    small:  { name: "Basic", limit: "২০০ শিক্ষার্থী পর্যন্ত", monthly: 625, half_yearly: 3563, yearly: 6750, coupon:{monthly:499,half_yearly:2844,yearly:5389} },
+    medium: { name: "Standard", limit: "৫০০ শিক্ষার্থী পর্যন্ত", monthly: 930, half_yearly: 5301, yearly: 10044, coupon:{monthly:699,half_yearly:3984,yearly:7549} },
+    large:  { name: "Pro", limit: "৫০০-এর বেশি শিক্ষার্থী", monthly: 1425, half_yearly: 8123, yearly: 15390, coupon:{monthly:999,half_yearly:5694,yearly:10789} },
   };
   const SUB_PRODUCTS = {
     website: "শুধু ওয়েবসাইট",
@@ -8412,7 +8412,7 @@
         <strong>${p.name} প্যাকেজ${k === suggestedPkg && payPendingSub
           ? ` <span class="badge warn">আপনার জন্য উপযুক্ত</span>` : ""}</strong>
         <span>${p.limit}</span>
-        <span class="pay-pkg-price">মাসে ${taka(p.monthly)} · বছরে ${taka(p.yearly)}</span>
+        <span class="pay-pkg-price">মাসে ${taka(p.monthly)} · coupon-এ ${taka(p.coupon.monthly)}</span>
       </button>`).join("");
     const prodBtns = [
       ["website", "শুধু ওয়েবসাইট", "প্রতিষ্ঠানের ওয়েবসাইট"],
@@ -8464,14 +8464,15 @@
         ${payPendingSub ? `<p>আপনার ছাত্রসংখ্যা অনুযায়ী উপযুক্ত প্যাকেজটি আগে বেছে রাখা হয়েছে — চাইলে যেকোনো প্যাকেজ বেছে নিতে পারবেন। পেমেন্ট মিললেই সব চালু হবে।</p>` : ""}
         <div class="pay-pkg-grid" role="group" aria-label="প্যাকেজ বেছে নিন">${pkgBtns}</div>
         <div class="billing-switch pay-billing" role="group" aria-label="মাসিক বা বার্ষিক বেছে নিন">
-          <button type="button" class="billing-opt" data-sub-billing="monthly" aria-pressed="false">মাসিক</button>
-          <button type="button" class="billing-opt" data-sub-billing="yearly" aria-pressed="false">বার্ষিক<span class="billing-badge">৩৫% পর্যন্ত ছাড়</span></button>
+          <button type="button" class="billing-opt" data-sub-billing="monthly" aria-pressed="false">১ মাস</button>
+          <button type="button" class="billing-opt" data-sub-billing="half_yearly" aria-pressed="false">৬ মাস · ৫% ছাড়</button>
+          <button type="button" class="billing-opt" data-sub-billing="yearly" aria-pressed="false">১ বছর · ১০% ছাড়</button>
         </div>
         <h3 class="pay-subtitle">কী নিতে চান?</h3>
         <div class="pay-pkg-grid pay-product-grid" role="group" aria-label="ওয়েবসাইট, অ্যাপ বা দুটোই বেছে নিন">${prodBtns}</div>
         <p class="pay-product-note">যেটাই বেছে নিন, প্যাকেজের দাম একই থাকবে।</p>
         <div id="renew-product-note"></div>
-        <div class="pay-summary"><div><span>আপনার পছন্দ</span>
+        <div style="display:flex;gap:8px;margin:14px 0"><input id="sub-coupon" placeholder="Coupon code থাকলে লিখুন" style="flex:1;text-transform:uppercase"><button type="button" class="btn" id="sub-coupon-apply">Coupon বসান</button></div><p id="sub-coupon-msg"></p><div class="pay-summary"><div><span>আপনার পছন্দ</span>
           <strong id="sum-package">—</strong><span id="sum-billing">—</span><span id="sum-product">—</span></div>
           <div class="pay-summary-amount"><span>মোট দিতে হবে</span><strong id="sum-amount">—</strong></div></div>
         ${bk.ready ? `<p class="pay-number-preview">টাকা পাঠাতে পারবেন বিকাশ, নগদ-এ। অর্ডার তৈরি হলে পেমেন্ট উইন্ডোতে নম্বর দেখাবে।</p>` : ""}
@@ -8592,12 +8593,12 @@
 
     // ----- পেমেন্ট ফ্লোর অবস্থা (homepage payment.js-এর মতোই) -----
     const selected = { package: (payPendingSub && suggestedPkg) || "medium",
-      billing: "yearly", product: "both" };
+      billing: "yearly", product: "both", coupon:"", couponOk:false };
     let order = null, trxSubmitted = false;
     let pollTimer = null, pollCount = 0;
     let payMethod = "bkash";
     const $ = (id) => document.getElementById(id);
-    const expectedAmount = () => SUB_PACKAGES[selected.package][selected.billing];
+    const expectedAmount = () => selected.couponOk ? SUB_PACKAGES[selected.package].coupon[selected.billing] : SUB_PACKAGES[selected.package][selected.billing];
     const PROD_LABEL = { website: "শুধু ওয়েবসাইট", app: "শুধু অ্যাপ",
       both: "ওয়েবসাইট ও অ্যাপ দুটোই" };
     function renderSelection() {
@@ -8615,7 +8616,7 @@
       });
       const p = SUB_PACKAGES[selected.package];
       $("sum-package").textContent = p.name + " প্যাকেজ (" + p.limit + ")";
-      $("sum-billing").textContent = selected.billing === "yearly" ? "বার্ষিক" : "মাসিক";
+      $("sum-billing").textContent = selected.billing === "yearly" ? "১ বছর (১০% ছাড়)" : selected.billing === "half_yearly" ? "৬ মাস (৫% ছাড়)" : "১ মাস";
       $("sum-product").textContent = PROD_LABEL[selected.product];
       $("sum-amount").textContent = taka(expectedAmount());
       const pNote = $("renew-product-note");
@@ -8635,6 +8636,11 @@
     document.querySelectorAll("[data-sub-billing]").forEach((b) => b.onclick = () => {
       if (order) return; selected.billing = b.dataset.subBilling; renderSelection();
     });
+    const couponBtn = $("sub-coupon-apply");
+    if (couponBtn) couponBtn.onclick = async () => { const code = $("sub-coupon").value.trim().toUpperCase(); if (!code) return;
+      try { const d = await API.rpc("payment_coupon_check", { p_code: code, p_package: selected.package, p_billing: selected.billing });
+        selected.coupon = code; selected.couponOk = !!(d && d.ok); $("sub-coupon-msg").textContent = (d && d.message_bn) || ""; }
+      catch (e) { selected.couponOk = false; $("sub-coupon-msg").textContent = e.message; } renderSelection(); };
     function lockSelection(lock) {
       document.querySelectorAll("[data-sub-package],[data-sub-product],[data-sub-billing]")
         .forEach((b) => { b.disabled = lock; });
@@ -8723,7 +8729,7 @@
           p_token: store.admin.token,
           p_package: selected.package,
           p_billing: selected.billing,
-          p_product: selected.product,
+          p_product: selected.product, p_coupon: selected.couponOk ? selected.coupon : null,
         });
         const oid = r && (r.order_id ?? r.id);
         if (oid === null || oid === undefined || oid === "")
@@ -14860,7 +14866,7 @@
   // সংখ্যা super_counts থেকে। cache শুধু tab বদলের rerender-এ থাকে।
   let superTabCache = {};
   const SUPER_TAB_RPCS = {
-    registrations: ["reg"], payment: ["pay"], leads: ["leads"],
+    registrations: ["reg"], payment: ["pay","coupons"], leads: ["leads"],
     sms: ["smsOut"], accounts: ["supers", "audit"], institutions: [],
   };
   async function pageSuper(keepCache) {
@@ -14893,6 +14899,7 @@
         supers: () => API.rpc("super_list_admins", { p_token: tok, p_madrasa: null }),
         audit: () => API.rpc("super_list_audit", { p_token: tok, p_limit: 50 }),
         pay: () => API.rpc("super_payment_list", { p_token: tok }),
+        coupons: () => API.rpc("super_coupon_list", { p_token: tok }),
         smsOut: () => API.rpc("sms_outbox_status", { p_token: tok }),
         reg: () => API.rpc("super_registration_list",
           { p_token: tok, p_status: "pending" }),
@@ -15444,6 +15451,16 @@
           ডেটাবেসে চালানো হয়েছে কিনা দেখুন।</p></section>`;
 
       // ----- ট্যাব (শেষ খোলা ট্যাব মনে থাকে) -----
+      const couponsR = superTabCache.coupons || emptyR([]);
+      const couponList = couponsR.ok && Array.isArray(couponsR.data) ? couponsR.data : [];
+      const couponSection = `<section class="card"><h2>Coupon</h2><div id="coupon-msg"></div>
+        <div class="grid2"><div><label>Coupon code</label><input id="coupon-code" placeholder="PATHANGON20" style="text-transform:uppercase"></div>
+        <div><label>Package</label><select id="coupon-package"><option value="">সব package</option><option value="small">Basic</option><option value="medium">Standard</option><option value="large">Pro</option></select></div>
+        <div><label>মেয়াদ শেষ</label><input id="coupon-expiry" type="date"></div>
+        <div><label>কতবার ব্যবহার</label><input id="coupon-uses" type="number" value="1" min="1"></div></div>
+        <div class="btn-row"><button class="btn" id="coupon-create">Coupon তৈরি করুন</button></div>
+        ${couponList.length ? `<div class="table-scroll"><table class="list"><tr><th>Code</th><th>Package</th><th>মেয়াদ</th><th>ব্যবহার</th><th>অবস্থা</th><th></th></tr>${couponList.map(c=>`<tr><td dir="ltr">${esc(c.code)}</td><td>${esc(c.package||"সব")}</td><td>${esc(String(c.expires_at||"").slice(0,10))}</td><td>${bnDigits(c.used_count)}/${bnDigits(c.max_uses)}</td><td>${c.active?"চালু":"বন্ধ"}</td><td><button class="btn plain small" data-coupon-toggle="${c.id}" data-active="${c.active?0:1}">${c.active?"বন্ধ করুন":"চালু করুন"}</button></td></tr>`).join("")}</table></div>` : `<p class="muted">এখনো coupon নেই।</p>`}
+      </section>`;
       const SUPER_TABS = [
         ["institutions", "institutions", "প্রতিষ্ঠান", 0],
         ["registrations", "applications", "রেজিস্ট্রেশন আবেদন", regPendingCount],
@@ -15490,7 +15507,7 @@
               : `<section class="card"><p class="muted">এখনো কোনো প্রতিষ্ঠান নেই।
                   উপরের "+ নতুন প্রতিষ্ঠান" বোতামে প্রথম প্রতিষ্ঠান তৈরি করুন।</p></section>`))}
             ${panel("registrations", registrationsSection)}
-            ${panel("payment", paymentSection)}
+            ${panel("payment", couponSection + paymentSection)}
             ${panel("leads", leadsSection + (trialSection ||
               `<section class="card"><h2 class="pa-h-icon">${paIcon("trial","pa-h-ic")}ট্রায়াল ফলো-আপ</h2>
                 <p class="muted">আজ ফোন করার মতো ট্রায়াল প্রতিষ্ঠান নেই।</p></section>`))}
@@ -15536,6 +15553,13 @@
       };
       document.querySelectorAll("[data-super-tab]").forEach((b) =>
         b.onclick = () => showSuperTab(b.dataset.superTab));
+      const couponCreate = document.getElementById("coupon-create");
+      if (couponCreate) couponCreate.onclick = async () => { try {
+        await API.rpc("super_coupon_create", { p_token: tok, p_code: document.getElementById("coupon-code").value.trim().toUpperCase(), p_package: document.getElementById("coupon-package").value || null, p_expires_at: document.getElementById("coupon-expiry").value ? new Date(document.getElementById("coupon-expiry").value + "T23:59:59+06:00").toISOString() : null, p_max_uses: Number(document.getElementById("coupon-uses").value || 1) });
+        delete superTabCache.coupons; await pageSuper(true); } catch (e) { document.getElementById("coupon-msg").innerHTML = alertBox("error", e.message); } };
+      document.querySelectorAll("[data-coupon-toggle]").forEach((b) => b.onclick = async () => { try {
+        await API.rpc("super_coupon_set_active", { p_token: tok, p_id: b.dataset.couponToggle, p_active: b.dataset.active === "1" });
+        delete superTabCache.coupons; await pageSuper(true); } catch (e) { alert(e.message); } });
       document.querySelectorAll("[data-super-goto]").forEach((b) =>
         b.onclick = () => {
           showSuperTab(b.dataset.superGoto);
