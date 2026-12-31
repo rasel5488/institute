@@ -11275,12 +11275,12 @@
         </form></section>
         <section class="card"><h2>হাজিরা কল</h2>
         <p class="muted">শিক্ষক হাজিরা জমা দিলে অভিভাবকের অ্যাপে কল বাজবে।
-          রিসিভ করলে শুনবেন আপনার সন্তান আজ উপস্থিত হয়েছে, নাকি হয়নি।</p>
+          শুধু ring বাজবে, recorded voice বাজবে না। উপস্থিত/অনুপস্থিত app-এ দেখা যাবে।</p>
         <div id="hajira-msg"></div>
         <label style="display:flex;gap:8px;align-items:center">
           <input type="checkbox" id="hajira-enabled" style="width:auto">
           হাজিরা কল চালু রাখুন</label>
-        <p class="muted" id="hajira-voice-state">ভয়েসের অবস্থা দেখা হচ্ছে…</p>
+        <p class="muted" id="hajira-voice-state">শুধু ring বাজবে (recorded voice বন্ধ)।</p>
         </section>`);
       let logoData = s.logo_data || "";
       document.getElementById("set-logo").onchange = async (e) => {
@@ -11299,31 +11299,7 @@
             { p_token: store.admin.token });
           box.checked = !!h.is_enabled;
           box.disabled = store.admin.role !== "muhtamim";
-          // ভয়েস বাকি থাকলে দোকানের endpoint-এ ping: নিজের
-          // অ্যাডমিন token পাঠাতে হয় (token ছাড়া endpoint
-          // 401 দেয় — অডিট 2026-12-29), প্রতিষ্ঠান token
-          // থেকেই বের হয়। তৈরি হলে অবস্থা আবার দেখানো হয়।
-          if (h.voice_ready < h.voice_total) {
-            const apiBase = location.hostname === "pathangon.com" ||
-              location.hostname === "www.pathangon.com"
-              ? "" : "https://pathangon.com";
-            fetch(apiBase + "/api/hajira-voice", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ token: store.admin.token }),
-            }).then(async (r) => {
-              if (!r.ok) return;
-              const h2 = await API.rpc("admin_hajira_call_get",
-                { p_token: store.admin.token });
-              state.textContent = "ভয়েস তৈরি: " + h2.voice_ready +
-                "/" + h2.voice_total + (h2.voice_ready < h2.voice_total
-                  ? " — বাকিগুলো নিজে থেকে তৈরি হয়ে যাবে।"
-                  : " — সব তৈরি।");
-            }).catch(() => { /* পরের বার পেজ খুললে আবার ping হবে */ });
-          }
-          state.textContent = "ভয়েস তৈরি: " + h.voice_ready + "/" +
-            h.voice_total + (h.voice_ready < h.voice_total
-              ? " — বাকিগুলো নিজে থেকে তৈরি হয়ে যাবে।" : " — সব তৈরি।");
+          state.textContent = "শুধু ring বাজবে (recorded voice বন্ধ)।";
         } catch (e) { state.textContent = e.message; }
         box.onchange = async () => {
           box.disabled = true;
