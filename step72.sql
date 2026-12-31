@@ -235,20 +235,16 @@ grant execute on function
   to anon, authenticated;
 
 -- ---------- ৪) reset-এ must_change clear: password_reset_set_pin ----------
-create or replace function app_password_reset_set_pin(
-  p_reset_id uuid, p_verify_token text, p_new_pin text,
-  p_choice text default null)
+create or replace function password_reset_set_pin(
+  p_reset_id uuid, p_verify_token text, p_new_pin text)
 returns jsonb language plpgsql security definer
 set search_path = public, extensions as $$
 declare
   r password_resets;
-  t password_reset_targets;
   v_pin text := normalize_pin(coalesce(p_new_pin, ''));
-  v_count int;
-  v_m madrasas;
 begin
   select * into r from password_resets where id = p_reset_id for update;
-  if r.id is null or r.kind <> 'app' or r.used_at is not null
+  if r.id is null or r.kind = 'app' or r.used_at is not null
      or r.verify_token_hash is null then
     return jsonb_build_object('ok', false,
       'error', 'আগে কোড দিয়ে কনফার্ম করুন।');
@@ -271,51 +267,17 @@ begin
       'error', 'কনফার্ম মেলেনি। আবার শুরু করুন।');
   end if;
 
-  select count(*) into v_count
-    from password_reset_targets where reset_id = r.id;
-  if v_count = 0 then
-    return jsonb_build_object('ok', false,
-      'error', 'কনফার্ম মেলেনি। আবার শুরু করুন।');
-  end if;
-  if nullif(trim(coalesce(p_choice, '')), '') is not null then
-    select * into t from password_reset_targets
-     where reset_id = r.id and choice_id = trim(p_choice);
-  elsif v_count = 1 then
-    select * into t from password_reset_targets where reset_id = r.id;
-  end if;
-  if t.id is null then
-    -- token খরচ হয়নি: প্রতিষ্ঠান বেছে আবার ডাকলেই হবে
-    return jsonb_build_object(
-      'ok', false, 'code', 'choose_institution',
-      'error', 'একাধিক প্রতিষ্ঠানে আপনার অ্যাকাউন্ট আছে। প্রতিষ্ঠান বেছে নিন।',
-      'choices', app_password_reset_choices_json(r.id));
-  end if;
-
-  -- বেছে নেওয়া প্রতিষ্ঠান মাঝখানে বন্ধ/ট্রায়াল-শেষ হলে আটকানো
-  -- (কোড মেলার পরের কথা, তাই জানানো যায় — app_login-এর মতোই)
-  if t.madrasa_id is not null then
-    select * into v_m from madrasas where id = t.madrasa_id;
-    if not v_m.is_active then
-      return jsonb_build_object('ok', false, 'code', 'institution_inactive',
-        'error', 'এই প্রতিষ্ঠানের সাইট এখন বন্ধ আছে।');
-    end if;
-    if institution_trial_expired(v_m) then
-      return jsonb_build_object('ok', false, 'code', 'trial_expired',
-        'error', 'আপনার ফ্রি ট্রায়ালের মেয়াদ পূর্ণ হয়েছে। আপনি এখনো কোনো প্যাকেজ কেনেননি। প্যাকেজ কিনে আবার চালু করুন।');
-    end if;
-  end if;
-
-  if t.kind = 'admin' then
+  if r.kind = 'admin' then
     update admin_users set pin_hash = crypt(v_pin, gen_salt('bf'))
-     where id = t.admin_user_id;
-    delete from sessions where admin_user_id = t.admin_user_id;
+     where id = r.admin_user_id;
+    delete from sessions where admin_user_id = r.admin_user_id;
   else
     update students set guardian_pin_hash = crypt(v_pin, gen_salt('bf')),
          guardian_must_change_pin = false
-     where madrasa_id = t.madrasa_id and is_active
-       and right(normalize_mobile(guardian_mobile), 11) = r.mobile;
+     where madrasa_id = r.madrasa_id and is_active
+       and payment_normalize_number(guardian_mobile) = r.mobile;
     delete from sessions
-     where kind = 'guardian' and madrasa_id = t.madrasa_id
+     where kind = 'guardian' and madrasa_id = r.madrasa_id
        and guardian_mobile = r.mobile;
   end if;
   update password_resets
@@ -323,7 +285,7 @@ begin
          verify_expires_at = null, code_hash = null
    where id = r.id;
   perform sms_outbox_redact_reset(r.id);
-  return jsonb_build_object('ok', true, 'choice_id', t.choice_id);
+  return jsonb_build_object('ok', true);
 end $$;
 
 revoke execute on function password_reset_set_pin(uuid, text, text) from public;
