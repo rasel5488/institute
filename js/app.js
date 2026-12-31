@@ -1531,18 +1531,20 @@
     ["রোজা", "রমজানের প্রস্তুতি", "রমজান আসার আগেই নামাজ, তিলাওয়াত ও দান-সদকার অভ্যাস বাড়িয়ে নিলে মাসটি কাজে লাগানো সহজ হয়। ছোটদের ধীরে ধীরে রোজায় অভ্যস্ত করুন।"],
     ["পরিবার", "সন্তানের দ্বীনি পরিবেশ", "ঘরে দ্বীনি বই, নামাজের জায়গা আর ভালো সঙ্গ থাকলে সন্তান নিজে থেকেই দ্বীনের দিকে ঝুঁকে। বাবা-মায়ের আমলই সন্তানের প্রথম পাঠ।"],
   ];
-  // সাইটের নিজস্ব ছবি (img/ ফোল্ডার) — গ্যালারিতে আসল ছবি থাকলে সেগুলোও যোগ হয়
+  // step72: img/ ফোল্ডারের ছবি নমুনা (stock) — প্রতিষ্ঠানের
+  // নিজের ছবি বলে দেখানো যাবে না, caption-এ নমুনা লেখা থাকে।
+  // আসল ছবি (হিরো/গ্যালারি) সবসময় আগে, নমুনা পরে।
   const SITE_PHOTOS = [
-    { src: "/img/building.webp", caption: "মাদ্রাসা ভবন",
+    { src: "/img/building.webp", caption: "নমুনা ছবি — মাদ্রাসা ভবন", sample: true,
       title: "শিক্ষা ও আদর্শের সমন্বয়ে আলোকিত প্রজন্ম",
       sub: "কুরআন-সুন্নাহর আলোকে দ্বীনি শিক্ষার পাশাপাশি সুন্দর চরিত্র গঠনই আমাদের অঙ্গীকার।" },
-    { src: "/img/classroom.webp", caption: "ক্লাসরুম",
+    { src: "/img/classroom.webp", caption: "নমুনা ছবি — ক্লাসরুম", sample: true,
       title: "যত্নে গড়ে ওঠে প্রতিটি ছাত্র",
       sub: "অভিজ্ঞ শিক্ষকমণ্ডলীর তত্ত্বাবধানে নূরানী থেকে কিতাব বিভাগ পর্যন্ত পাঠদান করা হয়।" },
-    { src: "/img/library.webp", caption: "লাইব্রেরি",
+    { src: "/img/library.webp", caption: "নমুনা ছবি — লাইব্রেরি", sample: true,
       title: "ইলমের ভান্ডার, পাঠের আনন্দ",
       sub: "সমৃদ্ধ লাইব্রেরিতে ছাত্ররা প্রতিদিন বই পড়ে জ্ঞান অর্জন করে।" },
-    { src: "/img/courtyard.webp", caption: "মাদ্রাসা আঙিনা",
+    { src: "/img/courtyard.webp", caption: "নমুনা ছবি — মাদ্রাসা আঙিনা", sample: true,
       title: "আনন্দময় পরিবেশে বেড়ে ওঠা",
       sub: "খেলাধুলা ও বন্ধুত্বের মধ্য দিয়ে সুস্থ-সুন্দর শৈশব গড়ে ওঠে আমাদের আঙিনায়।" },
   ];
@@ -1554,7 +1556,8 @@
     const seen = new Set(SITE_PHOTOS.map((x) => x.src));
     // স্কুলে মাদ্রাসার নমুনা ছবি নয় — শুধু আসল গ্যালারির ছবি
     const list = isSchool() ? real
-      : SITE_PHOTOS.concat(real.filter((x) => !seen.has(x.src)));
+      : real.concat(SITE_PHOTOS.filter(
+          (x) => !real.some((y) => y.src === x.src)));
     // সাজান পেজে হিরোর ছবি বসালে সেটাই সবার আগে (হিরোতে দেখাবে)
     const hero = settings().hero_photo_data;
     return hero ? [{ src: hero, caption: "", title: "", sub: "" }]
@@ -4366,7 +4369,7 @@
         <div class="carousel" id="fund-carousel">
           ${FUNDS.map(([f, d], i) => `<article class="fund-card">
             <div class="fund-img">
-              <img src="${SITE_PHOTOS[i % SITE_PHOTOS.length].src}" alt="${esc(f)}" loading="lazy">
+              <img src="${SITE_PHOTOS[i % SITE_PHOTOS.length].src}" alt="নমুনা ছবি — ${esc(f)}" loading="lazy">
               <span class="fund-chip">${esc(f)}</span></div>
             <div class="fund-body"><h3>${esc(f)}</h3><p>${esc(d)}</p>
             <button class="btn btn-deep fund-btn" type="button" data-fund="${esc(f)}">এখনই দান করুন</button></div>
@@ -4378,7 +4381,7 @@
         ${secHead("প্রতিদিনের আমল", "ছোট লেখা, বড় উপকার", "দৈনন্দিন জীবনে কাজে লাগার মতো ছোট ছোট উপকারী লেখা।")}
         <div class="carousel" id="article-carousel">
           ${ARTICLES.map(([cat, title, body], i) => `<article class="article-card">
-            <div class="article-img"><img src="${SITE_PHOTOS[i % SITE_PHOTOS.length].src}" alt="${esc(title)}" loading="lazy">
+            <div class="article-img"><img src="${SITE_PHOTOS[i % SITE_PHOTOS.length].src}" alt="নমুনা ছবি — ${esc(title)}" loading="lazy">
               <span class="article-chip">${esc(cat)}</span></div>
             <div class="article-body"><h3>${esc(title)}</h3>
               <p>${esc(body.slice(0, 90))}…</p>
@@ -4388,8 +4391,8 @@
       </div></section>`}
       ${secOn("about") ? `<section class="home-sec band-soft"><div class="wrap about-cols">
         ${slides.length ? `<div class="about-photo-wrap">
-          <img class="about-photo" src="${esc(safeImgUrl(school ? slides[0].src : "/img/building.webp"))}" alt="${esc(school ? (slides[0].caption || s.name || "") : "মাদ্রাসা ভবন")}"${school ? lazyPhotoAttrs(slides[0]) : ""}>
-          <div class="about-badge">${esc(s.name || "")}</div>
+          <img class="about-photo" src="${esc(safeImgUrl(slides[0].src))}" alt="${esc(slides[0].caption || s.name || "")}"${lazyPhotoAttrs(slides[0])}>
+          <div class="about-badge">${esc(slides[0].sample ? "নমুনা ছবি" : (s.name || ""))}</div>
         </div>` : ""}
         <div class="about-text">
           ${secHead("আমাদের সম্পর্কে", s.name || "আমাদের সম্পর্কে")}
@@ -4777,7 +4780,7 @@
               ? (sitePhotos().length
                 ? `<img src="${esc(safeImgUrl(sitePhotos()[0].src))}" alt="${esc(sitePhotos()[0].caption || s.name || "")}"${lazyPhotoAttrs(sitePhotos()[0])}>`
                 : "")
-              : `<img src="/img/building.webp" alt="মাদ্রাসা ভবন">`}
+              : `<img src="/img/building.webp" alt="নমুনা ছবি — মাদ্রাসা ভবন">`}
              <div class="contact-map-info"><h3>${esc(s.name || "")}</h3>
                <p>${esc(address)}</p>
                ${address ? `<a class="btn btn-deep" target="_blank" rel="noopener"
@@ -5229,6 +5232,11 @@
     const isSuperReset = kind === "super";
     let resetId = null, verifyToken = null, identifier = "", masked = "";
     let superChoice = null;
+    // step72: মোবাইল নম্বর দিয়ে reset হলে slug-ছাড়া
+    // app_password_reset_* পথ — admin ও guardian দুটোই
+    // মিলতে পারে। আগে মোবাইল মানেই guardian ধরা হতো, তাই
+    // মোবাইল দিয়ে লগইন করা অ্যাডমিনের কাছে কোড যেত না।
+    let useAppReset = false, appChoice = null;
     const page = (title, inner) => {
       const isSuper = kind === "super";
       shell(`<section class="card${isSuper ? " super-login-card" : ""}" style="max-width:440px;margin:0 auto">
@@ -5277,19 +5285,21 @@
           pageCode();
           return;
         }
-        let r;
-        try {
-          r = await API.rpc("password_reset_lookup", {
-            p_slug: API.slug, p_kind: mobileLike ? "guardian" : "admin",
-            p_identifier: ident,
-          });
-        } catch (e1) {
-          r = await API.rpc("password_reset_lookup", {
-            p_slug: API.slug, p_kind: mobileLike ? "admin" : "guardian",
-            p_identifier: ident,
-          });
+        if (mobileLike) {
+          const r = await API.rpc("app_password_reset_start",
+            { p_mobile: ident });
+          if (!r || r.ok !== true)
+            throw new Error((r && r.error) || "কোড পাঠানো যায়নি।");
+          resetId = r.reset_id; masked = r.masked_mobile || "";
+          useAppReset = true; appChoice = null;
+          pageCode();
+          return;
         }
+        const r = await API.rpc("password_reset_lookup", {
+          p_slug: API.slug, p_kind: "admin", p_identifier: ident,
+        });
         resetId = r.reset_id; masked = r.masked_mobile || "";
+        useAppReset = false; appChoice = null;
         await API.rpc("password_reset_send", { p_reset_id: resetId });
         pageCode();
       });
@@ -5315,6 +5325,23 @@
         if (!r || r.ok !== true)
           throw new Error((r && r.error) || "কোড মেলেনি। আবার চেষ্টা করুন।");
         verifyToken = r.verify_token;
+        if (useAppReset && !isSuperReset) {
+          const ch = await API.rpc("app_password_reset_choices", {
+            p_reset_id: resetId, p_verify_token: verifyToken });
+          if (!ch || ch.ok !== true)
+            throw new Error((ch && ch.error) || "আবার শুরু করুন।");
+          const mine = (ch.choices || []).filter(
+            (c) => c.slug === API.slug);
+          if (!mine.length) throw new Error(
+            "এই নম্বরে এই প্রতিষ্ঠানে কোনো অ্যাকাউন্ট পাওয়া যায়নি।");
+          if (mine.length === 1) {
+            appChoice = mine[0].choice_id;
+            pageNewPin();
+          } else {
+            pageChoice(mine);
+          }
+          return;
+        }
         if (isSuperReset) {
           const ch = await API.rpc("app_password_reset_choices", {
             p_reset_id: resetId, p_verify_token: verifyToken });
@@ -5336,6 +5363,20 @@
         } catch (e) { prMsg.innerHTML = loginErrorBox(e.message); }
       };
     };
+    // একই নম্বরে এই প্রতিষ্ঠানে admin ও guardian দুটোই থাকলে বাছাই
+    const pageChoice = (choices) => {
+      const roles = { muhtamim: "অ্যাডমিন", accountant: "হিসাবরক্ষক",
+        teacher: "শিক্ষক", guardian: "অভিভাবক" };
+      const prMsg = page("কোন অ্যাকাউন্টের PIN বদলাবেন?", `
+        <div class="btn-row" style="flex-direction:column;align-items:stretch">
+        ${choices.map((c) => `<button type="button" class="btn plain"
+          data-reset-choice="${esc(c.choice_id)}">${esc(c.institution_name || "")}
+          (${esc(roles[c.role] || c.role || "")})</button>`).join("")}
+        </div>`);
+      prMsg.querySelectorAll("[data-reset-choice]").forEach((b) => {
+        b.onclick = () => { appChoice = b.dataset.resetChoice; pageNewPin(); };
+      });
+    };
     // পেজ ৩: নতুন পাসওয়ার্ড
     const pageNewPin = () => {
       const prMsg = page("নতুন পাসওয়ার্ড দিন", `
@@ -5346,11 +5387,11 @@
       document.getElementById("pr-pin").focus();
       const btn = document.getElementById("pr-confirm");
       btn.onclick = busy(btn, "বদলানো হচ্ছে…", prMsg, async () => {
-        const r = isSuperReset
+        const r = (isSuperReset || useAppReset)
           ? await API.rpc("app_password_reset_set_pin", {
               p_reset_id: resetId, p_verify_token: verifyToken,
               p_new_pin: document.getElementById("pr-pin").value,
-              p_choice: superChoice })
+              p_choice: isSuperReset ? superChoice : appChoice })
           : await API.rpc("password_reset_set_pin", {
               p_reset_id: resetId, p_verify_token: verifyToken,
               p_new_pin: document.getElementById("pr-pin").value,
@@ -11069,15 +11110,46 @@
         };
         box.querySelectorAll("[data-sheet]").forEach((b) => b.onclick = () => showSheet(b.dataset.sheet, "marksheet"));
         box.querySelectorAll("[data-cert]").forEach((b) => b.onclick = () => showSheet(b.dataset.cert, "certificate"));
-        box.querySelectorAll("[data-edit-sub]").forEach((b) => b.onclick = async () => {
+        box.querySelectorAll("[data-edit-sub]").forEach((b) => b.onclick = () => {
           const s = subs.find((x) => x.id === b.dataset.editSub);
-          const name = prompt("বিষয়ের নাম:", s.subject); if (name === null) return;
-          const full = prompt("পূর্ণমান:", s.full_marks); if (full === null) return;
-          try {
-            await API.rpc("admin_save_exam_subject", { p_token: store.admin.token,
-              p: { id: s.id, exam_id: ex.id, subject: name, full_marks: full, exam_date: s.exam_date || null, start_time: s.start_time || null, end_time: s.end_time || null } });
-            loadDetail(ex.id); loadList();
-          } catch (e) { dmsg.innerHTML = alertBox("error", e.message); }
+          if (!s) return;
+          // step72: নাম/পূর্ণমানের সঙ্গে রুটিনের তারিখ ও
+          // শুরু/শেষের সময়ও সম্পাদনা করা যাবে (আগে prompt-এ
+          // শুধু নাম/পূর্ণমান বদলাত, তারিখ/সময় বদলানো যেত না)।
+          dmsg.innerHTML = `<form id="sub-edit-form" class="card" style="margin:10px 0">
+            <h3 style="margin-top:0">বিষয় সম্পাদনা — ${esc(s.subject)}</h3>
+            <div class="grid2">
+              <div><label>বিষয়ের নাম</label><input name="subject" required value="${esc(s.subject)}"></div>
+              <div><label>পূর্ণমান</label><input name="full_marks" type="number" min="1" step="any" required inputmode="decimal" value="${esc(s.full_marks)}"></div>
+              <div><label>পরীক্ষার তারিখ (রুটিন)</label><input name="exam_date" type="date" value="${esc(s.exam_date || "")}"></div>
+              <div><label>শুরুর সময়</label><input name="start_time" type="time" value="${esc(s.start_time ? String(s.start_time).slice(0, 5) : "")}"></div>
+              <div><label>শেষের সময়</label><input name="end_time" type="time" value="${esc(s.end_time ? String(s.end_time).slice(0, 5) : "")}"></div>
+            </div>
+            <div class="btn-row"><button class="btn" type="submit">সংরক্ষণ করুন</button>
+            <button class="btn plain" type="button" id="sub-edit-cancel">বাতিল</button></div>
+          </form>`;
+          const form = document.getElementById("sub-edit-form");
+          form.scrollIntoView({ behavior: "smooth", block: "center" });
+          document.getElementById("sub-edit-cancel").onclick = () => {
+            dmsg.innerHTML = "";
+          };
+          form.onsubmit = async (ev) => {
+            ev.preventDefault();
+            const fd = new FormData(form);
+            const btn = form.querySelector("button[type=submit]");
+            btn.disabled = true; btn.textContent = "সংরক্ষণ হচ্ছে…";
+            try {
+              await API.rpc("admin_save_exam_subject", { p_token: store.admin.token,
+                p: { id: s.id, exam_id: ex.id, subject: fd.get("subject"),
+                     full_marks: fd.get("full_marks"),
+                     exam_date: fd.get("exam_date") || null,
+                     start_time: fd.get("start_time") || null,
+                     end_time: fd.get("end_time") || null } });
+              loadDetail(ex.id); loadList();
+            } catch (e) {
+              dmsg.innerHTML = alertBox("error", e.message);
+            }
+          };
         });
         box.querySelectorAll("[data-del-sub]").forEach((b) => b.onclick = async () => {
           const s = subs.find((x) => x.id === b.dataset.delSub);
