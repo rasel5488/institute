@@ -1430,6 +1430,18 @@
     ? `<div class="stat"><strong>${taka(v)}</strong><span>${label || "অগ্রিম জমা"}</span></div>` : "";
   const eventBadge = (pay) => pay && pay.is_event
     ? ` <span class="badge warn">ইভেন্ট ফি</span>` : "";
+  // step73: মাসভিত্তিক বেতন — কোন মাসের কত বাকি, running মাস আলাদা
+  const monthlyFeesHtml = (r) => {
+    const rows = (r && r.monthly_fees) || [];
+    const run = (r && r.running_month) || null;
+    if (!rows.length && !run) return "";
+    const st = { paid: "পরিশোধ", partial: "আংশিক বাকি", due: "বাকি" };
+    return `${run ? `<p style="margin:10px 0 4px">চলতি মাস (<strong>${esc(run.month_label || "")}</strong>) বেতন: <strong>${taka(run.amount)}</strong>${run.charged ? ` · বাকি <strong>${taka(run.due_amount)}</strong>` : ` · প্রতি মাসের ${bnNum(run.due_day || 1)} তারিখে উঠবে`}</p>` : ""}
+      ${rows.length ? `<div class="table-scroll"><table class="list">
+        <thead><tr><th>মাস</th><th>বেতন</th><th>পরিশোধ</th><th>বাকি</th><th>অবস্থা</th></tr></thead>
+        <tbody>${rows.map((m) => `<tr><td>${esc(m.month_label)}${m.is_running ? ' <span class="badge">চলতি মাস</span>' : ""}</td><td>${taka(m.amount)}</td><td>${taka(m.paid_amount)}</td><td><strong>${taka(m.due_amount)}</strong></td><td>${st[m.status] || esc(m.status || "")}</td></tr>`).join("")}</tbody>
+      </table></div>` : ""}`;
+  };
   // প্রতিষ্ঠানের তারিখ সবসময় ঢাকার সময়ে (রসিদ/হাজিরা ভোররাতে আগের দিন নয়)
   const todayStr = () => new Date().toLocaleDateString("en-CA",
     { timeZone: "Asia/Dhaka" });
@@ -7411,7 +7423,8 @@
             <div class="stat"><strong>${taka(r.balance)}</strong><span>বকেয়া</span></div>
             ${advanceStat(r.advance)}
           </div>
-          ${Number(r.advance) > 0 ? `<p class="muted">নির্ধারিত ফির বেশি ${taka(r.advance)} অগ্রিম জমা আছে — পরের ফিতে সমন্বয় হবে। ইভেন্ট ফির টাকা এই হিসাবে ধরা হয়নি।</p>` : ""}
+          ${Number(r.advance) > 0 ? `<p class="muted">নির্ধারিত ফির বেশি ${taka(r.advance)} অগ্রিম জমা আছে — পরের মাসের বেতনে সমন্বয় হবে। ইভেন্ট ফির টাকা এই হিসাবে ধরা হয়নি।</p>` : ""}
+          ${monthlyFeesHtml(r)}
           ${r.payments.length ? `<p class="muted" style="margin:12px 0 4px">পরিশোধের ইতিহাস ও ডিজিটাল রসিদ:</p>
           <div class="table-scroll"><table class="list">
             <thead><tr><th>তারিখ</th><th>খাত</th><th>পরিমাণ</th><th>রসিদ</th><th></th></tr></thead>
@@ -10050,6 +10063,16 @@
       adminShell("fees", `
         <section class="card"><h2>ফি আদায়ের হিসাব</h2>
           <div id="fee-summary"><div class="spinner">লোড হচ্ছে…</div></div>
+          <div id="fee-day-msg" style="margin-top:10px"></div>
+          <form id="fee-day-form" style="margin-top:6px">
+            <label>মাসিক বেতন প্রতি মাসের কোন তারিখে উঠবে</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+              <input name="day" type="number" min="1" max="28" step="1" inputmode="numeric" style="max-width:110px" required>
+              <span class="muted">তারিখে (১–২৮)</span>
+              <button class="btn small" type="submit">তারিখ ঠিক করুন</button>
+            </div>
+            <p class="muted" style="margin:6px 0 0">ওই তারিখে প্রত্যেক ছাত্রের হিসাবে ওই মাসের বেতন যোগ হবে। আগে দেওয়া টাকা (অগ্রিম) পরের মাসে সমন্বয় হবে।</p>
+          </form>
         </section>
         <section class="card"><h2>ফি পরিশোধ নিন</h2>
           <div id="pay-msg"></div>
@@ -10108,13 +10131,28 @@
             <div class="stat"><strong>${taka(f.total_due)}</strong><span>মোট নির্ধারিত টাকা</span></div>
             <div class="stat"><strong>${taka(f.today_collected)}</strong><span>আজ আদায়</span></div>
             <div class="stat"><strong>${taka(f.month_collected)}</strong><span>এই মাসে আদায়</span></div>
-            <div class="stat"><strong>${taka(f.month_expected)}</strong><span>মাসের মাসিক ফি মোট</span></div>
-            <div class="stat"><strong>${taka(f.month_remaining)}</strong><span>এই মাসে বাকি</span></div>
+            <div class="stat"><strong>${taka(f.month_expected)}</strong><span>চলতি মাসের (${esc((f.running_month || {}).month_label || "")}) বেতন মোট</span></div>
+            <div class="stat"><strong>${taka(f.month_remaining)}</strong><span>চলতি মাসে বাকি</span></div>
             <div class="stat"><strong>${taka(f.total_paid)}</strong><span>মোট পরিশোধ</span></div>
             <div class="stat"><strong>${taka(f.balance)}</strong><span>মোট বকেয়া</span></div>
             ${advanceStat(f.advance, "মোট অগ্রিম জমা")}
           </div>`;
+          const dayInput = document.querySelector("#fee-day-form [name=day]");
+          if (dayInput && document.activeElement !== dayInput)
+            dayInput.value = f.monthly_fee_due_day || 1;
         } catch (e) { el.innerHTML = alertBox("error", e.message); }
+      };
+
+      document.getElementById("fee-day-form").onsubmit = async (ev) => {
+        ev.preventDefault();
+        const msg = document.getElementById("fee-day-msg");
+        try {
+          const r = await API.rpc("admin_set_monthly_fee_day",
+            { p_token: store.admin.token,
+              p_day: Number(new FormData(ev.target).get("day")) });
+          msg.innerHTML = alertBox("ok", r.message_bn || "তারিখ ঠিক হয়েছে।");
+          loadSummary(); loadDues();
+        } catch (e) { msg.innerHTML = alertBox("error", e.message); }
       };
 
       // --- ফি খাত ---
@@ -10184,11 +10222,11 @@
               <div class="stat"><strong>${taka(totalBalance)}</strong><span>মোট বকেয়া</span></div>
             </div>
             ${due.length ? `<div class="table-scroll" style="margin-top:10px"><table class="list">
-              <thead><tr><th>নাম</th><th>জামাত</th><th>নির্ধারিত</th><th>পরিশোধ</th><th>বকেয়া</th></tr></thead>
+              <thead><tr><th>নাম</th><th>জামাত</th><th>নির্ধারিত</th><th>পরিশোধ</th><th>চলতি মাসে বাকি</th><th>মোট বকেয়া</th></tr></thead>
               <tbody>${due.map((r) => `<tr>
                 <td><span style="display:flex;gap:10px;align-items:center">${r.photo_data ? `<img class="avatar" src="${esc(safeImgUrl(r.photo_data))}" alt="">` : `<div class="avatar"></div>`}<span><span class="name-font">${esc(r.name)}</span><br><span class="muted">${esc(r.student_code)} · ${esc(r.guardian_mobile)}</span></span></span></td>
                 <td>${esc(r.class_name || "—")}</td><td>${taka(r.total_due)}</td>
-                <td>${taka(r.total_paid)}</td><td><strong>${taka(r.balance)}</strong></td></tr>`).join("")}</tbody>
+                <td>${taka(r.total_paid)}</td><td>${taka((r.running_month || {}).due_amount || 0)}</td><td><strong>${taka(r.balance)}</strong></td></tr>`).join("")}</tbody>
             </table></div>` : `<p class="muted" style="margin-top:10px">কারো বকেয়া নেই। আলহামদুলিল্লাহ।</p>`}`;
         } catch (e) { el.innerHTML = alertBox("error", e.message); }
       };
@@ -10209,6 +10247,7 @@
               <div class="stat"><strong>${taka(r.balance)}</strong><span>বকেয়া</span></div>
               ${advanceStat(r.advance)}
             </div>
+            ${monthlyFeesHtml(r)}
             ${r.payments.length ? `<div class="table-scroll" style="margin-top:10px"><table class="list">
               <thead><tr><th>তারিখ</th><th>খাত</th><th>পরিমাণ</th><th>রসিদ</th><th></th></tr></thead>
               <tbody>${r.payments.map((p) => `<tr><td>${bnDate(p.paid_on)}</td>
