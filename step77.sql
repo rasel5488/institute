@@ -59,7 +59,7 @@ begin a:=require_admin(p_token,array['super_admin']);
  if v_code !~ '^[A-Z0-9-]{4,32}$' then raise exception 'Coupon code ৪-৩২ অক্ষরের দিন।'; end if;
  if p_package is not null and p_package not in ('small','medium','large') then raise exception 'Package ঠিক নয়।'; end if;
  if p_expires_at is null or p_expires_at<=now() then raise exception 'মেয়াদ ভবিষ্যতের তারিখ দিন।'; end if;
- if coalesce(p_discount_percent,0) not between 1 and 90 then raise exception 'ছাড় ১-৯০% এর মধ্যে দিন।'; end if;
+ if coalesce(p_discount_percent,0) not between 1 and 90 then raise exception 'ছাড় ১-৯০%% এর মধ্যে দিন।'; end if;
  insert into pathangon_coupons(code,package,expires_at,max_uses,discount_percent) values(v_code,p_package,p_expires_at,case when coalesce(p_max_uses,0)>0 then p_max_uses else null end,p_discount_percent) returning * into c;
  return to_jsonb(c); exception when unique_violation then raise exception 'এই coupon code আগেই আছে।'; end $$;
 grant execute on function super_coupon_create(uuid,text,text,timestamptz,int,int) to anon,authenticated;
