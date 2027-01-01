@@ -7034,7 +7034,7 @@
           <span>${esc(settings().name || "")} · কিছু জানতে চাইলে সহকারীকে কল করুন, তিনি আপনার সন্তানের হিসাব জেনে কথা বলবেন</span>
           ${window.PA_DEMO === true ? "" :
             `<button type="button" class="btn small" id="g-assistant-call"
-               style="margin-top:8px">সহকারীকে কল করুন</button>`}
+               style="margin-top:8px">কল করুন</button>`}
         </div>
         ${paPowered()}
       </aside>
