@@ -7299,8 +7299,8 @@
       html += `<div class="sub-box"><h3>ক্লাস রুটিন</h3>
         <div id="g-routine-${c.id}"><button class="btn plain small" type="button" data-g-load="g-routine">রুটিন দেখুন</button></div></div>`;
     }
-    if (view === "diary") html += `<div id="g-diary-${c.id}"><div class="spinner">ডায়েরি লোড হচ্ছে…</div></div>`;
-    if (view === "complaints") {
+    if (view === "diary" && moduleOn("diary")) html += `<div id="g-diary-${c.id}"><div class="spinner">ডায়েরি লোড হচ্ছে…</div></div>`;
+    if (view === "complaints" && moduleOn("complaints")) {
       html += `<div class="sub-box"><h3>অভিযোগ বাক্স</h3>
         <p class="muted" style="margin:0 0 8px">সন্তানের বিষয়ে কোনো অভিযোগ বা মতামত থাকলে এখানে লিখুন। প্রতিষ্ঠানের উত্তর এখানেই দেখতে পাবেন।</p>
         <div id="g-comp-msg-${c.id}"></div>
@@ -7566,8 +7566,8 @@
               <div class="diary-guardian-comment-title">অভিভাবকের মন্তব্য ও স্বাক্ষর</div>
               <button class="btn plain small" type="button"
                 data-g-diary-comments="${anchor.id}" aria-expanded="false">মন্তব্য${
-                  Number(anchor.my_comment_count) > 0
-                    ? " (" + bnNum(anchor.my_comment_count) + ")" : ""
+                  rows.reduce((n, d) => n + Number(d.my_comment_count || 0), 0) > 0
+                    ? " (" + bnNum(rows.reduce((n, d) => n + Number(d.my_comment_count || 0), 0)) + ")" : ""
                 } — দেখুন / লিখুন</button>
               <div class="diary-comments" id="g-dc-${c.id}-${anchor.id}" hidden></div>
             </div>
@@ -7691,8 +7691,8 @@
       else if (k === "g-routine") loadRoutine();
       else if (k === "g-diary") loadDiary();
     });
-    if (view === "diary") loadDiary();
-    if (view === "complaints") {
+    if (view === "diary" && moduleOn("diary")) loadDiary();
+    if (view === "complaints" && moduleOn("complaints")) {
       const el = document.getElementById("g-comp-" + c.id);
       const msg = document.getElementById("g-comp-msg-" + c.id);
       const COMP = { new: "নতুন", seen: "দেখা হয়েছে", resolved: "সমাধান হয়েছে" };
@@ -10111,6 +10111,7 @@
       adminShell("fees", `
         <section class="card"><h2>ফি আদায়ের হিসাব</h2>
           <div id="fee-summary"><div class="spinner">লোড হচ্ছে…</div></div>
+          ${["muhtamim", "accountant"].includes(store.admin.role) ? `
           <div id="fee-day-msg" style="margin-top:10px"></div>
           <form id="fee-day-form" style="margin-top:6px">
             <label>মাসিক বেতন প্রতি মাসের কোন তারিখে উঠবে</label>
@@ -10120,7 +10121,7 @@
               <button class="btn small" type="submit">তারিখ ঠিক করুন</button>
             </div>
             <p class="muted" style="margin:6px 0 0">ওই তারিখে প্রত্যেক ছাত্রের হিসাবে ওই মাসের বেতন যোগ হবে। আগে দেওয়া টাকা (অগ্রিম) পরের মাসে সমন্বয় হবে।</p>
-          </form>
+          </form>` : ""}
         </section>
         <section class="card"><h2>ফি পরিশোধ নিন</h2>
           <div id="pay-msg"></div>
@@ -10157,12 +10158,13 @@
 
         <section class="card"><h2>ফি খাত (জামাতভিত্তিক)</h2>
           <p class="muted">প্রতিটা জামাতের জন্য খাত বানান। "সব জামাত" খাত সবার হিসাবে যোগ হবে।
-          বকেয়া = মোট নির্ধারিত − মোট পরিশোধ।</p>
+          বকেয়া = মোট নির্ধারিত − মোট পরিশোধ। মাসিক বেতন প্রতি মাসে আলাদা করে
+          যোগ হয় — "মাসিক বেতন" নামে খাত বানালে double-count হবে।</p>
           <div id="fee-msg"></div>
           <div id="fee-list"><div class="spinner">লোড হচ্ছে…</div></div>
           <form id="fee-form"><div class="grid2">
             <div><label>জামাত</label><select name="class_id">${classOptions(classes, "", "সব জামাত")}</select></div>
-            <div><label>খাতের নাম</label><input name="title" required placeholder="যেমন: মাসিক বেতন"></div>
+            <div><label>খাতের নাম</label><input name="title" required placeholder="যেমন: পরীক্ষার ফি"></div>
             <div><label>পরিমাণ (টাকা)</label><input name="amount" type="number" min="0" step="any" required inputmode="decimal"></div>
           </div><div class="btn-row"><button class="btn" type="submit">খাত যোগ করুন</button></div></form>
         </section>`);
@@ -10191,7 +10193,8 @@
         } catch (e) { el.innerHTML = alertBox("error", e.message); }
       };
 
-      document.getElementById("fee-day-form").onsubmit = async (ev) => {
+      const feeDayForm = document.getElementById("fee-day-form");
+      if (feeDayForm) feeDayForm.onsubmit = async (ev) => {
         ev.preventDefault();
         const msg = document.getElementById("fee-day-msg");
         try {
@@ -10201,6 +10204,23 @@
           msg.innerHTML = alertBox("ok", r.message_bn || "তারিখ ঠিক হয়েছে।");
           loadSummary(); loadDues();
         } catch (e) { msg.innerHTML = alertBox("error", e.message); }
+      };
+
+      // "মাসিক বেতন" খাতে double-count সতর্কতা এলে confirm নিয়ে
+      // আবার পাঠানো হয় (backend confirm_double_count চায়)
+      const saveClassFee = async (payload) => {
+        try {
+          return await API.rpc("admin_save_class_fee",
+            { p_token: store.admin.token, p: payload });
+        } catch (e) {
+          if (/double-count/.test(e.message || "")
+              && confirm(e.message + "\n\nতবু খাতটা বানাবেন?")) {
+            return API.rpc("admin_save_class_fee",
+              { p_token: store.admin.token,
+                p: { ...payload, confirm_double_count: true } });
+          }
+          throw e;
+        }
       };
 
       // --- ফি খাত ---
@@ -10223,8 +10243,7 @@
             const title = prompt("খাতের নাম:", f.title); if (title === null) return;
             const amount = prompt("পরিমাণ (টাকা):", f.amount); if (amount === null) return;
             try {
-              await API.rpc("admin_save_class_fee", { p_token: store.admin.token,
-                p: { id: f.id, class_id: f.class_id, title, amount } });
+              await saveClassFee({ id: f.id, class_id: f.class_id, title, amount });
               feeMsg.innerHTML = alertBox("ok", "খাত হালনাগাদ হয়েছে।");
               loadFees(); loadDues(); loadSummary();
             } catch (e) { feeMsg.innerHTML = alertBox("error", e.message); }
@@ -10244,8 +10263,7 @@
         const btn = ev.target.querySelector("button[type=submit]");
         btn.disabled = true;
         try {
-          await API.rpc("admin_save_class_fee", { p_token: store.admin.token, p: {
-            class_id: fd.get("class_id") || null, title: fd.get("title"), amount: fd.get("amount") } });
+          await saveClassFee({ class_id: fd.get("class_id") || null, title: fd.get("title"), amount: fd.get("amount") });
           ev.target.reset();
           feeMsg.innerHTML = alertBox("ok", "খাত যোগ হয়েছে।");
           loadFees(); loadDues(); loadSummary();
@@ -13714,25 +13732,20 @@
         const btn = document.getElementById("diary-submit");
         btn.disabled = true; btn.textContent = "জমা হচ্ছে…";
         try {
-          // বন্ধ/খোলার তারিখ প্রথম সারির সঙ্গে যাবে; সারি না থাকলে
-          // সাধারণ নির্দেশনা হিসেবে আলাদা entry হবে
+          // সব সারি এক RPC-তে atomic save; বন্ধ/খোলার তারিখ
+          // সব সারিতেই বসবে। সারি না থাকলে সাধারণ নির্দেশনা
+          // হিসেবে আলাদা entry হবে।
           const saveRows = toSave.length ? toSave
             : [{ id: null, subject: "সাধারণ নির্দেশনা",
                  homework: "", note: "" }];
-          for (let i = 0; i < saveRows.length; i++) {
-            const r = saveRows[i];
-            await API.rpc("admin_diary_save", { p_token: store.admin.token,
-              p: { id: r.id, class_id: classSel.value || null,
-                student_id: studentSel.value || null,
-                diary_date: dateInp.value || null,
-                subject: r.subject, homework: r.homework, note: r.note,
-                holiday_closed: i === 0 ? closed : null,
-                holiday_open: i === 0 ? open : null } });
-          }
-          for (const r of toDelete) {
-            await API.rpc("admin_diary_delete",
-              { p_token: store.admin.token, p_id: r.id });
-          }
+          await API.rpc("admin_diary_save_frame", {
+            p_token: store.admin.token,
+            p: { class_id: classSel.value || null,
+              student_id: studentSel.value || null,
+              diary_date: dateInp.value || null,
+              holiday_closed: closed, holiday_open: open,
+              rows: saveRows,
+              delete_ids: toDelete.map((r) => r.id) } });
           pageAdminDiary();
         } catch (e) {
           msg.innerHTML = alertBox("error", e.message);
@@ -15162,7 +15175,7 @@
             ${o.note ? `<br><span class="muted">${esc(o.note)}</span>` : ""}</td>
           <td>${esc(superDateTime(o.created_at))}</td>
           <td><span class="pay-actions">
-            <input data-pay-note="${o.id}" placeholder="নোট (ঐচ্ছিক)" aria-label="নোট"
+            <input data-pay-note="${o.id}" placeholder="নোট (SMS না মিললে কারণ লিখুন)" aria-label="নোট"
               ${final ? "disabled" : ""}>
             <button class="btn small" data-pay-decide="approve" data-pay-order="${o.id}"
               data-pay-info="${esc(info)}" ${final ? "disabled" : ""}>অনুমোদন</button>
@@ -15459,7 +15472,7 @@
         <div><label>মেয়াদ শেষ</label><input id="coupon-expiry" type="date"></div>
         <div><label>ছাড় (%)</label><input id="coupon-percent" type="number" value="10" min="1" max="90"></div><div><label>কতবার ব্যবহার (খালি = unlimited)</label><input id="coupon-uses" type="number" min="1" placeholder="unlimited"></div></div>
         <div class="btn-row"><button class="btn" id="coupon-create">Coupon তৈরি করুন</button></div>
-        ${couponList.length ? `<div class="table-scroll"><table class="list"><tr><th>Code</th><th>Package</th><th>মেয়াদ</th><th>ছাড়</th><th>ব্যবহার</th><th>অবস্থা</th><th></th></tr>${couponList.map(c=>`<tr><td dir="ltr">${esc(c.code)}</td><td>${esc(c.package||"সব")}</td><td>${esc(c.discount_percent??10)}%</td><td>${esc(String(c.expires_at||"").slice(0,10))}</td><td>${bnDigits(c.used_count)}/${bnDigits(c.max_uses)}</td><td>${c.active?"চালু":"বন্ধ"}</td><td><button class="btn plain small" data-coupon-toggle="${c.id}" data-active="${c.active?0:1}">${c.active?"বন্ধ করুন":"চালু করুন"}</button></td></tr>`).join("")}</table></div>` : `<p class="muted">এখনো coupon নেই।</p>`}
+        ${couponList.length ? `<div class="table-scroll"><table class="list"><tr><th>Code</th><th>Package</th><th>মেয়াদ</th><th>ছাড়</th><th>ব্যবহার</th><th>অবস্থা</th><th></th></tr>${couponList.map(c=>`<tr><td dir="ltr">${esc(c.code)}</td><td>${esc(c.package||"সব")}</td><td>${esc(String(c.expires_at||"").slice(0,10))}</td><td>${bnDigits(c.discount_percent??10)}%</td><td>${bnDigits(c.used_count)}/${c.max_uses==null?"সীমাহীন":bnDigits(c.max_uses)}</td><td>${c.active?"চালু":"বন্ধ"}</td><td><button class="btn plain small" data-coupon-toggle="${c.id}" data-active="${c.active?0:1}">${c.active?"বন্ধ করুন":"চালু করুন"}</button></td></tr>`).join("")}</table></div>` : `<p class="muted">এখনো coupon নেই।</p>`}
       </section>`;
       const SUPER_TABS = [
         ["institutions", "institutions", "প্রতিষ্ঠান", 0],
