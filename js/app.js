@@ -11609,12 +11609,12 @@
         </form></section>
         <section class="card"><h2>হাজিরা কল</h2>
         <p class="muted">শিক্ষক হাজিরা জমা দিলে অভিভাবকের অ্যাপে কল বাজবে।
-          শুধু ring বাজবে, recorded voice বাজবে না। উপস্থিত/অনুপস্থিত app-এ দেখা যাবে।</p>
+          কল রিসিভ করলে সেভ করা অডিও বাজবে। উপস্থিত/অনুপস্থিত app-এও দেখা যাবে।</p>
         <div id="hajira-msg"></div>
         <label style="display:flex;gap:8px;align-items:center">
           <input type="checkbox" id="hajira-enabled" style="width:auto">
           হাজিরা কল চালু রাখুন</label>
-        <p class="muted" id="hajira-voice-state">শুধু ring বাজবে (recorded voice বন্ধ)।</p>
+        <p class="muted" id="hajira-voice-state">কল রিসিভ করলে সেভ করা অডিও বাজবে।</p>
         </section>`);
       let logoData = s.logo_data || "";
       document.getElementById("set-logo").onchange = async (e) => {
@@ -11633,7 +11633,7 @@
             { p_token: store.admin.token });
           box.checked = !!h.is_enabled;
           box.disabled = store.admin.role !== "muhtamim";
-          state.textContent = "শুধু ring বাজবে (recorded voice বন্ধ)।";
+          state.textContent = "কল রিসিভ করলে সেভ করা অডিও বাজবে।";
         } catch (e) { state.textContent = e.message; }
         box.onchange = async () => {
           box.disabled = true;
