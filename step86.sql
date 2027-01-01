@@ -55,6 +55,13 @@ declare m madrasas; s text; v_text text;
 begin
   select * into m from madrasas where id = p_madrasa_id;
   if m.id is null then return; end if;
+  -- payment_pending / বন্ধ প্রতিষ্ঠানে operational লেখা
+  -- block_pending_write trigger আটকে দেয়; সেখানে ensure
+  -- চুপচাপ বাদ যাবে, error ছুড়বে না (polling/push নিরাপদ)।
+  if coalesce((to_jsonb(m)->>'is_active')::boolean, true) = false
+     or to_jsonb(m)->>'activation_status' = 'payment_pending'
+  then return; end if;
+  begin
   insert into hajira_call_settings (madrasa_id) values (m.id)
   on conflict (madrasa_id) do nothing;
   delete from hajira_voice_files
@@ -80,6 +87,10 @@ begin
          or hajira_voice_files.storage_path
               <> excluded.storage_path;
   end loop;
+  exception when others then
+    -- এক প্রতিষ্ঠানের বাধা পুরো migration/polling আটকাবে না
+    return;
+  end;
 end $$;
 revoke execute on function hajira_voice_ensure(uuid)
   from public, anon, authenticated;
@@ -103,18 +114,31 @@ do $$
 declare r record;
 begin
   for r in select id from madrasas loop
-    perform hajira_voice_ensure(r.id);
+    begin
+      perform hajira_voice_ensure(r.id);
+    exception when others then
+      -- payment_pending ইত্যাদি একটা আটকালে বাকিরা এগোবে
+      null;
+    end;
   end loop;
   if exists (select 1 from information_schema.schemata
               where schema_name = 'storage') then
-    update hajira_voice_files f
-       set status = 'ready', error = '',
-           generated_at = coalesce(f.generated_at, now()),
-           updated_at = now()
-     where f.status in ('pending', 'failed')
-       and exists (select 1 from storage.objects o
-                    where o.bucket_id = 'hajira-voice'
-                      and o.name = f.storage_path);
+    begin
+      update hajira_voice_files f
+         set status = 'ready', error = '',
+             generated_at = coalesce(f.generated_at, now()),
+             updated_at = now()
+       where f.status in ('pending', 'failed')
+         and not exists (select 1 from madrasas mm
+                          where mm.id = f.madrasa_id
+                            and (coalesce((to_jsonb(mm)->>'is_active')::boolean, true) = false
+                                 or to_jsonb(mm)->>'activation_status'
+                                      = 'payment_pending'))
+         and exists (select 1 from storage.objects o
+                      where o.bucket_id = 'hajira-voice'
+                        and o.name = f.storage_path);
+    exception when others then null;
+    end;
   end if;
 end $$;
 
