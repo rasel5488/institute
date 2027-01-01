@@ -61,6 +61,7 @@
     settings:["#94a3b8","#475569",'<circle cx="12" cy="12" r="3.2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/>'],
     sajan:["#34d399","#059669",'<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.3 3.6 5.2 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.2-3.6-8.5S9.6 5.8 12 3.5z"/>'],
     assistant:["#c084fc","#9333ea",'<path d="M4 5h16v11H9l-5 4z"/><path d="M8 10h8M8 13h5"/>'],
+    "ai-calls":["#34d399","#047857",'<path d="M5 4h4l1.5 4.5L8 10a12 12 0 0 0 6 6l1.5-2.5L20 15v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/>'],
     duty:["#fb7185","#e11d48",'<path d="M12 3l7 2.5V11c0 4.8-3 8.3-7 10-4-1.7-7-5.2-7-10V5.5z"/><path d="m9 11.5 2 2 4-4.5"/>'],
     attendance:["#f87171","#dc2626",'<rect x="4" y="5.5" width="16" height="15" rx="2.5"/><path d="M4 10h16M8 3.5v4M16 3.5v4M8.8 15.2l2.2 2.2 4.2-4.6"/>'],
     present:["#4ade80","#16a34a",'<rect x="4" y="5.5" width="16" height="15" rx="2.5"/><path d="M4 10h16M8 3.5v4M16 3.5v4M8.8 15.2l2.2 2.2 4.2-4.6"/>'],
@@ -6378,6 +6379,7 @@
     if (paCall && !paCall.done && !ringing) return;
     paGuardianCallPolling = true;
     try {
+      paAiCallPollOnce();
       const r = await API.rpc("call_pending", { p_token: g.token });
       if (r && r.ok === false) return;
       const call = r && r.call && typeof r.call === "object"
@@ -7029,7 +7031,10 @@
         </nav>
         <div class="pa-side-card">
           <strong>সহকারী</strong>
-          <span>${esc(settings().name || "")} · কিছু জানতে চাইলে ওয়েবসাইটের সহকারীকে জিজ্ঞেস করুন</span>
+          <span>${esc(settings().name || "")} · কিছু জানতে চাইলে সহকারীকে কল করুন, তিনি আপনার সন্তানের হিসাব জেনে কথা বলবেন</span>
+          ${window.PA_DEMO === true ? "" :
+            `<button type="button" class="btn small" id="g-assistant-call"
+               style="margin-top:8px">সহকারীকে কল করুন</button>`}
         </div>
         ${paPowered()}
       </aside>
@@ -7043,6 +7048,8 @@
       ({ k, t, href: "#/guardian/" + k })));
     const lo = document.getElementById("g-logout");
     if (lo) lo.onclick = (e) => { e.preventDefault(); logout("guardian"); };
+    const ac = document.getElementById("g-assistant-call");
+    if (ac) ac.onclick = () => paGuardianAssistantCall();
     if (store.guardian) bindGroupBadge(store.guardian.token);
     // আসা কলের খোঁজ: guardianShell যতবারই আঁকা হোক, একটাই
     // ৩ সেকেন্ডের timer থাকে (একই token হলে নতুন বসে না)।
@@ -7947,7 +7954,7 @@
   function accountantMenuOk(k) {
     const a = store.admin;
     if (!a || a.role !== "accountant") return true;
-    if (["sms", "backup", "settings"].includes(k)) return false;
+    if (["sms", "backup", "settings", "ai-calls"].includes(k)) return false;
     const duty = ACCOUNTANT_DUTY_MENU[k];
     return !duty || hasDuty(duty);
   }
@@ -7978,6 +7985,7 @@
     ["settings", "সেটিংস", true],
     ["sajan", "ওয়েবসাইট সাজান", true],
     ["assistant", "সহকারী শেখান", true],
+    ["ai-calls", "অভিভাবক AI কল", true],
     ["duty", "দায়িত্ব দিন", true],
     ["attendance", "হাজিরা", true], ["fees", "ফি ও বকেয়া", true],
     ["event-fees", "ইভেন্ট ফি", true, "fees"],
@@ -8257,7 +8265,7 @@
       (!isTeacher || teacherMenuKeys().includes(k)) &&
       accountantMenuOk(k) &&
       ((k !== "subscription" && k !== "sajan" && k !== "assistant"
-        && k !== "duty") || isInstitutionAdmin()) &&
+        && k !== "ai-calls" && k !== "duty") || isInstitutionAdmin()) &&
       (k !== "complaints" || isInstitutionAdmin() || hasDuty("complaints")) &&
       (k !== "group" || a.role === "muhtamim" || a.role === "teacher"
         || hasDuty("jamaat_group")) &&
@@ -11773,6 +11781,797 @@
       });
     };
     render();
+  }
+
+  // ---------- step79: অভিভাবক AI কল + নিজের Gemini key ----------
+  // ডেমোতে API key বসানোর অপশন দেখা যাবে না (রাসেল ভাই);
+  // ডেমোতে শুধু কল সেটিংস/রিপোর্টের নমুনা দেখা যাবে।
+  function paIsDemo() { return window.PA_DEMO === true; }
+  function paApiBase() {
+    return location.hostname === "pathangon.com" ||
+      location.hostname === "www.pathangon.com"
+      ? "" : "https://pathangon.com";
+  }
+  const AI_CALL_STATUS_BN = {
+    queued: "অপেক্ষায়", ringing: "রিং হচ্ছে",
+    connected: "কথা চলছে", answered: "কথা হয়েছে",
+    no_answer: "ধরেননি", declined: "কেটে দিয়েছেন",
+    failed: "হয়নি", cancelled: "বাতিল"
+  };
+  async function pageAdminAiCalls() {
+    if (!adminGuard()) return;
+    if (!isInstitutionAdmin()) { location.hash = "#/admin/students"; return; }
+    adminShell("ai-calls", `<div class="spinner">লোড হচ্ছে…</div>`);
+    const tok = store.admin.token;
+    let d;
+    try {
+      d = await API.rpc("admin_ai_call_status", { p_token: tok });
+    } catch (e) { adminError(e); return; }
+    const s = d.settings || {};
+    const demo = paIsDemo();
+    const keyCard = demo ? "" : `
+      <section class="card" id="pa-aikey-card">
+        <h2>প্রতিষ্ঠানের নিজের Gemini API key</h2>
+        <p class="muted">সহকারী (চ্যাট ও ভয়েস) আর অভিভাবক AI কল
+          চলবে আপনার প্রতিষ্ঠানের <strong>নিজের</strong> Gemini
+          key দিয়ে — পাঠাঙ্গনের key দিয়ে নয়। key না বসালে
+          সহকারী ও কল বন্ধ থাকবে।</p>
+        <div id="pa-aikey-status">
+          ${d.key_set
+            ? `<p><span class="badge">key বসানো আছে</span>
+               ${d.key_last_check_ok === true
+                 ? "শেষ পরীক্ষায় ঠিক পাওয়া গেছে।"
+                 : d.key_last_check_ok === false
+                   ? "শেষ পরীক্ষায় সমস্যা পাওয়া গেছে।" : ""}
+               ${d.key_last_check_note
+                 ? `<br><span class="muted">${esc(d.key_last_check_note)}</span>` : ""}
+               <br><span class="muted">নিরাপত্তার জন্য বসানো key আর
+               দেখানো হয় না। বদলাতে চাইলে নতুন key বসান।</span></p>`
+            : `<p><span class="badge warn">key বসানো হয়নি</span>
+               <span class="muted">key বসালেই সহকারী ও AI কল চালু হবে।</span></p>`}
+        </div>
+        <div id="pa-aikey-msg"></div>
+        <form id="pa-aikey-form">
+          <label>${d.key_set ? "নতুন API key বসান (আগেরটা বদলে যাবে)"
+            : "Gemini API key বসান"}</label>
+          <input name="apiKey" type="password" autocomplete="off"
+            placeholder="Google AI Studio থেকে কপি করা key বসান">
+          <div class="btn-row">
+            <button class="btn" type="submit">পরীক্ষা করে সংরক্ষণ করুন</button>
+            ${d.key_set ? `<button class="btn plain" type="button"
+              id="pa-aikey-test">বসানো key আবার পরীক্ষা করুন</button>
+            <button class="btn danger" type="button"
+              id="pa-aikey-delete">key মুছে ফেলুন</button>` : ""}
+          </div>
+        </form>
+        <details style="margin-top:12px">
+          <summary><strong>key কোথায় পাবেন? (সহজ ধাপ)</strong></summary>
+          <ol style="margin:8px 0 0;padding-left:20px;line-height:1.9">
+            <li>কম্পিউটার/ফোনের ব্রাউজারে
+              <a href="https://aistudio.google.com/apikey"
+                target="_blank" rel="noopener">aistudio.google.com/apikey</a>
+              খুলুন।</li>
+            <li>প্রতিষ্ঠানের Google (Gmail) অ্যাকাউন্ট দিয়ে login করুন।</li>
+            <li>“Create API key” চাপুন, নতুন project বেছে নিন।</li>
+            <li>তৈরি হওয়া key-টা কপি করে উপরের ঘরে বসিয়ে
+              “পরীক্ষা করে সংরক্ষণ করুন” চাপুন।</li>
+          </ol>
+          <p class="muted">key কারো সঙ্গে ভাগ করবেন না। Google-এর
+            free সীমা Google যেকোনো সময় বদলাতে পারে, তাই
+            “সারাজীবন সীমাহীন ফ্রি” এমন নিশ্চয়তা দেওয়া যায় না।
+            সীমা শেষ হলে সহকারী/কল সাময়িক বন্ধ থাকতে পারে;
+            AI Studio-তে নিজের quota দেখে নিতে পারবেন।</p>
+        </details>
+      </section>`;
+    const reportRows = (d.report || []).map((r) => `
+      <div class="pa-note-row">
+        <div>
+          <strong>${esc(r.student_name || "")}</strong>
+          ${r.class_name ? `<span class="muted">(${esc(r.class_name)})</span>` : ""}
+          — ${r.kind === "absence" ? "অনুপস্থিতির কল" : "বেতনের কল"}
+          <span class="badge ${r.status === "answered" ? "" :
+            ["no_answer", "declined", "failed", "cancelled"]
+              .includes(r.status) ? "off" : "warn"}">
+            ${esc(AI_CALL_STATUS_BN[r.status] || r.status)}</span>
+          <div class="muted" style="font-size:.85rem">
+            ${bnDate(r.created_at)} · চেষ্টা ${bnDigits(r.attempts || 0)} বার
+            ${r.reason_text
+              ? `<br>কারণ/কথা: ${esc(r.reason_text)}` : ""}
+            ${r.leave_days !== null && r.leave_days !== undefined
+              ? `<br>ছুটি: ${bnDigits(r.leave_days)} দিন` : ""}
+            ${r.institution_informed === true
+              ? `<br>প্রতিষ্ঠানকে জানানো হয়েছিল: হ্যাঁ`
+              : r.institution_informed === false
+                ? `<br>প্রতিষ্ঠানকে জানানো হয়েছিল: না` : ""}
+            ${r.feedback_text
+              ? `<br>মতামত: ${esc(r.feedback_text)}` : ""}
+          </div>
+        </div>
+        ${r.status === "queued"
+          ? `<button class="btn danger small" type="button"
+               data-ai-cancel="${esc(r.id)}">বাতিল</button>` : ""}
+      </div>`).join("");
+    adminShell("ai-calls", `
+      ${keyCard}
+      <section class="card">
+        <h2>অভিভাবক AI কল</h2>
+        <p class="muted">সহকারী অভিভাবকের অ্যাপে/ওয়েবসাইটে
+          ইন্টারনেট কল করে কথা বলবে (মোবাইল নম্বরে SIM কল নয়;
+          অভিভাবকের অ্যাপ/ইন্টারনেট চালু থাকতে হবে)। কল একসঙ্গে
+          সব যাবে না — অল্প অল্প করে (batch) যাবে। না ধরলে
+          নির্দিষ্ট সময় পর আবার চেষ্টা হবে, সীমিত বার।</p>
+        ${!demo && !d.key_set
+          ? alertBox("error",
+              "আগে উপরে প্রতিষ্ঠানের নিজের Gemini API key বসান। " +
+              "key ছাড়া AI কল যাবে না।") : ""}
+        <div id="pa-aicall-msg"></div>
+        <form id="pa-aicall-form">
+          <h3 style="margin:6px 0">অনুপস্থিত শিক্ষার্থীর কল</h3>
+          <label style="display:flex;gap:8px;align-items:center">
+            <input type="checkbox" name="absence_enabled"
+              ${s.absence_enabled ? "checked" : ""} style="width:auto">
+            চালু রাখুন — অনুপস্থিত হলে অভিভাবককে কল করে কারণ জানবে
+          </label>
+          <div class="grid2">
+            <div><label>কল যাওয়ার সময়</label>
+              <input type="time" name="absence_time"
+                value="${esc(s.absence_time || "10:00")}"></div>
+            <div><label>আজ অনুপস্থিত</label>
+              <p style="margin:10px 0"><strong>
+                ${bnDigits((d.today && d.today.absence_absent) || 0)} জন</strong></p></div>
+          </div>
+          <div class="btn-row">
+            <button class="btn plain" type="button"
+              data-ai-send="absence">আজকের অনুপস্থিতদের এখনই কল পাঠান</button>
+          </div>
+          <h3 style="margin:18px 0 6px">মাসিক বেতন মনে করানোর কল</h3>
+          <label style="display:flex;gap:8px;align-items:center">
+            <input type="checkbox" name="fee_enabled"
+              ${s.fee_enabled ? "checked" : ""} style="width:auto">
+            চালু রাখুন — বেতন বাকি থাকলে অভিভাবককে কল করে
+            কোন মাস দেওয়া, কোন মাস বাকি বুঝিয়ে বলবে
+          </label>
+          <div class="grid2">
+            <div><label>প্রতি মাসের তারিখ (১–২৮)</label>
+              <input type="number" name="fee_day" min="1" max="28"
+                value="${esc(String(s.fee_day || 5))}"></div>
+            <div><label>কল যাওয়ার সময়</label>
+              <input type="time" name="fee_time"
+                value="${esc(s.fee_time || "17:00")}"></div>
+          </div>
+          <div class="btn-row">
+            <button class="btn plain" type="button"
+              data-ai-send="fee">বকেয়া থাকা অভিভাবকদের এখনই কল পাঠান</button>
+          </div>
+          <h3 style="margin:18px 0 6px">আবার চেষ্টা ও batch</h3>
+          <div class="grid2">
+            <div><label>না ধরলে আবার চেষ্টা (সর্বোচ্চ ৩ বার)</label>
+              <input type="number" name="max_retries" min="0" max="3"
+                value="${esc(String(s.max_retries ?? 2))}"></div>
+            <div><label>আবার চেষ্টার ব্যবধান (মিনিট)</label>
+              <input type="number" name="retry_gap_minutes"
+                min="15" max="720" step="15"
+                value="${esc(String(s.retry_gap_minutes || 60))}"></div>
+            <div><label>একসঙ্গে সর্বোচ্চ কল (১–৫)</label>
+              <input type="number" name="batch_size" min="1" max="5"
+                value="${esc(String(s.batch_size || 3))}"></div>
+          </div>
+          <div class="btn-row">
+            <button class="btn" type="submit">সেটিংস সংরক্ষণ করুন</button>
+          </div>
+        </form>
+      </section>
+      <section class="card">
+        <h2>কলের রিপোর্ট</h2>
+        <p class="muted">কে ধরেছেন, কে ধরেননি, অনুপস্থিতির কারণ
+          আর অভিভাবকের মতামত এখানে দেখা যাবে।
+          অপেক্ষায় আছে: ${bnDigits((d.today && d.today.queued) || 0)}টা কল।</p>
+        <div id="pa-aicall-report">
+          ${reportRows || `<p class="muted">এখনো কোনো AI কল যায়নি।</p>`}
+        </div>
+        ${(d.inbound && d.inbound.length) ? `
+        <h3 style="margin:18px 0 6px">অভিভাবকদের নিজে করা কলের মতামত</h3>
+        ${d.inbound.map((r) => `
+          <div class="pa-note-row"><div>
+            <strong>${esc(r.guardian_mobile || "")}</strong>
+            <div class="muted" style="font-size:.85rem">
+              ${bnDate(r.started_at)}<br>${esc(r.feedback_text || "")}
+            </div></div></div>`).join("")}` : ""}
+      </section>`);
+    const msg = document.getElementById("pa-aicall-msg");
+    document.getElementById("pa-aicall-form").onsubmit =
+      async (ev) => {
+        ev.preventDefault();
+        const f = ev.target;
+        const btn = f.querySelector("button[type=submit]");
+        btn.disabled = true;
+        try {
+          const r = await API.rpc("admin_ai_call_settings_save", {
+            p_token: tok,
+            p: {
+              absence_enabled: f.absence_enabled.checked,
+              absence_time: f.absence_time.value,
+              fee_enabled: f.fee_enabled.checked,
+              fee_day: Number(f.fee_day.value),
+              fee_time: f.fee_time.value,
+              max_retries: Number(f.max_retries.value),
+              retry_gap_minutes: Number(f.retry_gap_minutes.value),
+              batch_size: Number(f.batch_size.value)
+            }
+          });
+          msg.innerHTML = alertBox("ok",
+            (r && r.message_bn) || "সেটিংস সংরক্ষণ হয়েছে।");
+        } catch (e) {
+          msg.innerHTML = alertBox("error", e.message);
+        } finally { btn.disabled = false; }
+      };
+    document.querySelectorAll("[data-ai-send]").forEach((b) => {
+      b.onclick = async () => {
+        if (!confirm(b.dataset.aiSend === "absence"
+          ? "আজকের অনুপস্থিত শিক্ষার্থীদের অভিভাবককে এখনই AI কল পাঠাবেন?"
+          : "বেতন বকেয়া থাকা অভিভাবকদের এখনই AI কল পাঠাবেন?")) return;
+        b.disabled = true;
+        try {
+          const r = await API.rpc("admin_ai_call_send_now", {
+            p_token: tok, p_kind: b.dataset.aiSend
+          });
+          msg.innerHTML = alertBox("ok",
+            (r && r.message_bn) || "কল queue-তে বসেছে।");
+          setTimeout(() => pageAdminAiCalls(), 1200);
+        } catch (e) {
+          msg.innerHTML = alertBox("error", e.message);
+          b.disabled = false;
+        }
+      };
+    });
+    document.querySelectorAll("[data-ai-cancel]").forEach((b) => {
+      b.onclick = async () => {
+        b.disabled = true;
+        try {
+          await API.rpc("admin_ai_call_cancel", {
+            p_token: tok, p_job_id: b.dataset.aiCancel
+          });
+          pageAdminAiCalls();
+        } catch (e) {
+          msg.innerHTML = alertBox("error", e.message);
+          b.disabled = false;
+        }
+      };
+    });
+    if (demo) return;
+    const keyMsg = document.getElementById("pa-aikey-msg");
+    async function keyAction(action, apiKey) {
+      const r = await fetch(paApiBase() + "/api/institution-ai-key", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: tok, action, apiKey })
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok || !data.ok) {
+        throw new Error(data.message_bn ||
+          "কাজটা হয়নি। আবার চেষ্টা করুন।");
+      }
+      return data;
+    }
+    document.getElementById("pa-aikey-form").onsubmit =
+      async (ev) => {
+        ev.preventDefault();
+        const input = ev.target.apiKey;
+        const btn = ev.target.querySelector("button[type=submit]");
+        btn.disabled = true;
+        keyMsg.innerHTML = alertBox("info",
+          "key পরীক্ষা করা হচ্ছে…");
+        try {
+          const data = await keyAction("save", input.value.trim());
+          input.value = "";
+          keyMsg.innerHTML = alertBox("ok", data.message_bn);
+          setTimeout(() => pageAdminAiCalls(), 1500);
+        } catch (e) {
+          keyMsg.innerHTML = alertBox("error", e.message);
+          btn.disabled = false;
+        }
+      };
+    const testBtn = document.getElementById("pa-aikey-test");
+    if (testBtn) testBtn.onclick = async () => {
+      testBtn.disabled = true;
+      try {
+        const data = await keyAction("test");
+        keyMsg.innerHTML = alertBox("ok", data.message_bn);
+      } catch (e) {
+        keyMsg.innerHTML = alertBox("error", e.message);
+      } finally { testBtn.disabled = false; }
+    };
+    const delBtn = document.getElementById("pa-aikey-delete");
+    if (delBtn) delBtn.onclick = async () => {
+      if (!confirm("API key মুছে ফেলবেন? মুছলে সহকারী ও AI কল বন্ধ হয়ে যাবে।")) return;
+      delBtn.disabled = true;
+      try {
+        const data = await keyAction("delete");
+        keyMsg.innerHTML = alertBox("ok", data.message_bn);
+        setTimeout(() => pageAdminAiCalls(), 1200);
+      } catch (e) {
+        keyMsg.innerHTML = alertBox("error", e.message);
+        delBtn.disabled = false;
+      }
+    };
+  }
+
+  // ---------- step79: অভিভাবকের ওয়েবসাইটে AI কল ধরা ----------
+  // অ্যাপে একই কল push দিয়ে বাজবে (HM-এর অ্যাপের কাজ);
+  // ওয়েবসাইটে guardian panel poll করে এখানে ধরতে পারবেন।
+  let paAiCall = null; // চলতি AI কল session
+  let paAiCallSeenId = "";
+  async function paAiCallPollOnce() {
+    const g = store.guardian;
+    if (!g || !g.token || paAiCall) return;
+    if (paCall && !paCall.done) return; // মানুষের কল চলছে
+    let r;
+    try {
+      r = await API.rpc("guardian_ai_call_pending",
+        { p_token: g.token });
+    } catch (_) { return; }
+    const call = r && r.call;
+    if (!call || !call.id || call.id === paAiCallSeenId) return;
+    if (call.status !== "ringing") return;
+    paAiCallSeenId = call.id;
+    paAiCallShowIncoming(g, call);
+  }
+  function paAiCallShowIncoming(g, call) {
+    const back = document.createElement("div");
+    back.className = "modal-back pa-call-back";
+    back.innerHTML = `
+      <div class="modal pa-call-modal" role="dialog"
+        aria-label="প্রতিষ্ঠান থেকে কল">
+        <p class="pa-call-sub">${esc(call.institution_name || settings().name || "")}</p>
+        <h2 class="pa-call-title">সহকারীর কল</h2>
+        <p class="pa-call-sub">${esc(call.student_name || "")} সম্পর্কে
+          কথা বলতে চাইছেন</p>
+        <p class="pa-call-status" id="pa-aicall-status">কল আসছে…</p>
+        <div class="pa-call-controls">
+          <button type="button" class="btn pa-call-answer" id="pa-aicall-accept">ধরুন</button>
+          <button type="button" class="btn danger" id="pa-aicall-decline">কাটুন</button>
+        </div>
+      </div>`;
+    document.body.appendChild(back);
+    const session = { back, call, token: g.token, done: false,
+      ws: null, stream: null, audioCtx: null, processor: null,
+      playCtx: null, nextPlayTime: 0, playing: [],
+      savedReason: "", savedFeedback: "", timer: null };
+    paAiCall = session;
+    // রিংয়ের সময় পেরিয়ে গেলে পর্দা সরবে
+    const ms = Math.max(5000,
+      new Date(call.expires_at).getTime() - Date.now());
+    session.timer = setTimeout(() => {
+      if (!session.done && !session.ws) paAiCallFinish(session,
+        "কলের সময় শেষ হয়ে গেছে। পরে আবার কল যাবে।");
+    }, ms);
+    back.querySelector("#pa-aicall-decline").onclick = async () => {
+      try {
+        await API.rpc("guardian_ai_call_update", {
+          p_token: g.token, p_job_id: call.id,
+          p: { action: "decline" }
+        });
+      } catch (_) {}
+      paAiCallFinish(session, "");
+    };
+    back.querySelector("#pa-aicall-accept").onclick = () =>
+      paAiCallAccept(session);
+  }
+  function paAiCallStatus(session, text) {
+    const el = session.back.querySelector("#pa-aicall-status");
+    if (el) el.textContent = text;
+  }
+  function paAiCallFinish(session, message) {
+    if (session.done) return;
+    session.done = true;
+    if (session.timer) clearTimeout(session.timer);
+    if (session.processor) {
+      try { session.processor.disconnect(); } catch (_) {}
+    }
+    if (session.stream) {
+      session.stream.getTracks().forEach((t) => t.stop());
+    }
+    if (session.audioCtx) session.audioCtx.close().catch(() => {});
+    if (session.playCtx) session.playCtx.close().catch(() => {});
+    if (session.ws) { try { session.ws.close(); } catch (_) {} }
+    if (message) {
+      paAiCallStatus(session, message);
+      const btns = session.back.querySelector(".pa-call-controls");
+      if (btns) btns.innerHTML =
+        `<button type="button" class="btn" id="pa-aicall-close">বন্ধ করুন</button>`;
+      const close = session.back.querySelector("#pa-aicall-close");
+      if (close) close.onclick = () => session.back.remove();
+      setTimeout(() => session.back.remove(), 6000);
+    } else {
+      session.back.remove();
+    }
+    if (paAiCall === session) paAiCall = null;
+  }
+  function paAiB64(buf) {
+    let bin = "";
+    const bytes = new Uint8Array(buf);
+    for (let i = 0; i < bytes.length; i += 8192) {
+      bin += String.fromCharCode.apply(null,
+        bytes.subarray(i, i + 8192));
+    }
+    return btoa(bin);
+  }
+  function paAiPlay(session, b64) {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const pcm = new Int16Array(bytes.buffer);
+    if (!session.playCtx) {
+      session.playCtx = new (window.AudioContext ||
+        window.webkitAudioContext)({ sampleRate: 24000 });
+      session.nextPlayTime = 0;
+    }
+    const ctx = session.playCtx;
+    const buf = ctx.createBuffer(1, pcm.length, 24000);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 32768;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(ctx.destination);
+    const at = Math.max(ctx.currentTime, session.nextPlayTime);
+    src.start(at);
+    session.nextPlayTime = at + buf.duration;
+    session.playing.push(src);
+    src.onended = () => {
+      session.playing = session.playing.filter((x) => x !== src);
+    };
+  }
+  async function paAiCallAccept(session) {
+    const g = store.guardian;
+    paAiCallStatus(session, "মাইক চালু হচ্ছে…");
+    try {
+      const acc = await API.rpc("guardian_ai_call_update", {
+        p_token: session.token, p_job_id: session.call.id,
+        p: { action: "accept" }
+      });
+      if (!acc || acc.ok === false) {
+        throw new Error("কলের সময় শেষ হয়ে গেছে। পরে আবার কল যাবে।");
+      }
+      session.stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true }
+      });
+      const r = await fetch(paApiBase() + "/api/ai-call-token", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          token: session.token, job_id: session.call.id
+        })
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok || !data.token) {
+        throw new Error(data.message_bn ||
+          "কল চালু করা যাচ্ছে না। পরে আবার কল যাবে।");
+      }
+      const ws = new WebSocket(data.wsUrl +
+        "?access_token=" + encodeURIComponent(data.token));
+      session.ws = ws;
+      ws.binaryType = "arraybuffer";
+      ws.onopen = () => {
+        ws.send(JSON.stringify({
+          setup: { model: "models/" + data.model }
+        }));
+        // মাইক থেকে PCM16 16kHz পাঠানো
+        session.audioCtx = new (window.AudioContext ||
+          window.webkitAudioContext)();
+        const src = session.audioCtx.createMediaStreamSource(
+          session.stream);
+        session.processor =
+          session.audioCtx.createScriptProcessor(4096, 1, 1);
+        const ratio = session.audioCtx.sampleRate / 16000;
+        session.processor.onaudioprocess = (e) => {
+          if (session.done || ws.readyState !== WebSocket.OPEN) return;
+          const input = e.inputBuffer.getChannelData(0);
+          const outLen = Math.floor(input.length / ratio);
+          const pcm = new Int16Array(outLen);
+          for (let i = 0; i < outLen; i++) {
+            const v = Math.max(-1, Math.min(1,
+              input[Math.floor(i * ratio)]));
+            pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
+          }
+          ws.send(JSON.stringify({
+            realtimeInput: { audio: {
+              mimeType: "audio/pcm;rate=16000",
+              data: paAiB64(pcm.buffer)
+            } }
+          }));
+        };
+        src.connect(session.processor);
+        session.processor.connect(session.audioCtx.destination);
+      };
+      ws.onmessage = async (event) => {
+        let raw = event.data;
+        if (raw instanceof ArrayBuffer) {
+          raw = new TextDecoder().decode(raw);
+        }
+        let msg;
+        try { msg = JSON.parse(raw); } catch (_) { return; }
+        if (msg.setupComplete) {
+          paAiCallStatus(session, "কথা চলছে…");
+          ws.send(JSON.stringify({
+            clientContent: {
+              turns: [{ role: "user", parts: [{ text:
+                "(কল যুক্ত হয়েছে। তুমিই প্রথমে সালাম দিয়ে কথা শুরু করো।)" }] }],
+              turnComplete: true
+            }
+          }));
+          return;
+        }
+        if (msg.toolCall) {
+          const responses = [];
+          for (const call of msg.toolCall.functionCalls || []) {
+            const args = call.args || {};
+            if (call.name === "save_feedback") {
+              session.savedReason =
+                String(args.reason || session.savedReason || "");
+              session.savedFeedback =
+                String(args.feedback || session.savedFeedback || "");
+              if (args.leave_days !== undefined &&
+                  args.leave_days !== null) {
+                session.savedLeaveDays = Number(args.leave_days);
+              }
+              if (args.institution_informed !== undefined &&
+                  args.institution_informed !== null) {
+                session.savedInformed =
+                  args.institution_informed === true;
+              }
+              try {
+                await API.rpc("guardian_ai_call_update", {
+                  p_token: session.token,
+                  p_job_id: session.call.id,
+                  p: { action: "result",
+                    reason: session.savedReason,
+                    feedback: session.savedFeedback,
+                    leave_days: session.savedLeaveDays ?? null,
+                    institution_informed:
+                      session.savedInformed ?? null }
+                });
+              } catch (_) {}
+              responses.push({ id: call.id, name: call.name,
+                response: { result: "সংরক্ষণ হয়েছে" } });
+            } else if (call.name === "end_call") {
+              responses.push({ id: call.id, name: call.name,
+                response: { result: "ok" } });
+              try {
+                await API.rpc("guardian_ai_call_update", {
+                  p_token: session.token,
+                  p_job_id: session.call.id,
+                  p: { action: "end",
+                    reason: session.savedReason,
+                    feedback: session.savedFeedback,
+                    leave_days: session.savedLeaveDays ?? null,
+                    institution_informed:
+                      session.savedInformed ?? null }
+                });
+              } catch (_) {}
+              setTimeout(() => paAiCallFinish(session,
+                "কল শেষ হয়েছে। ধন্যবাদ।"), 2500);
+            } else {
+              responses.push({ id: call.id, name: call.name,
+                response: { result: "ok" } });
+            }
+          }
+          if (responses.length &&
+              ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({
+              toolResponse: { functionResponses: responses }
+            }));
+          }
+          return;
+        }
+        const sc = msg.serverContent;
+        if (!sc) return;
+        if (sc.interrupted) {
+          session.playing.forEach((x) => {
+            try { x.stop(); } catch (_) {}
+          });
+          session.playing = [];
+          session.nextPlayTime = 0;
+        }
+        ((sc.modelTurn && sc.modelTurn.parts) || []).forEach((p) => {
+          if (p.inlineData && p.inlineData.data) {
+            paAiPlay(session, p.inlineData.data);
+          }
+        });
+      };
+      ws.onerror = () => paAiCallFinish(session,
+        "সংযোগে সমস্যা হয়েছে। পরে আবার কল যাবে।");
+      ws.onclose = () => {
+        if (!session.done) paAiCallFinish(session,
+          "কল শেষ হয়েছে। ধন্যবাদ।");
+      };
+      // কাটার বাটন এখন কথা শেষ করার বাটন
+      const decline = session.back.querySelector(
+        "#pa-aicall-decline");
+      if (decline) {
+        decline.textContent = "কল শেষ করুন";
+        decline.onclick = async () => {
+          try {
+            await API.rpc("guardian_ai_call_update", {
+              p_token: session.token, p_job_id: session.call.id,
+              p: { action: "end",
+                reason: session.savedReason,
+                feedback: session.savedFeedback,
+                leave_days: session.savedLeaveDays ?? null,
+                institution_informed:
+                  session.savedInformed ?? null }
+            });
+          } catch (_) {}
+          paAiCallFinish(session, "কল শেষ হয়েছে। ধন্যবাদ।");
+        };
+      }
+      const accept = session.back.querySelector("#pa-aicall-accept");
+      if (accept) accept.remove();
+      if (session.timer) clearTimeout(session.timer);
+      session.timer = setTimeout(() => paAiCallFinish(session,
+        "সময় শেষ হয়েছে। ধন্যবাদ।"),
+        (data.maxSeconds || 300) * 1000);
+    } catch (e) {
+      paAiCallFinish(session,
+        e.message || "কল ধরা যায়নি। পরে আবার কল যাবে।");
+    }
+  }
+
+
+  // ---------- step79: অভিভাবক নিজে সহকারীকে কল ----------
+  // লগইন-করা প্যানেল থেকে কল = চেনা অভিভাবক; সহকারী তাঁর
+  // সন্তানের হাজিরা/বেতনের হিসাব জেনে কথা বলবে। ডেমোতে নেই।
+  async function paGuardianAssistantCall() {
+    const g = store.guardian;
+    if (!g || !g.token || paAiCall) return;
+    if (paCall && !paCall.done) return;
+    const back = document.createElement("div");
+    back.className = "modal-back pa-call-back";
+    back.innerHTML = `
+      <div class="modal pa-call-modal" role="dialog"
+        aria-label="সহকারীকে কল">
+        <p class="pa-call-sub">${esc(settings().name || "")}</p>
+        <h2 class="pa-call-title">সহকারী</h2>
+        <p class="pa-call-status" id="pa-aicall-status">কল যাচ্ছে…</p>
+        <div class="pa-call-controls">
+          <button type="button" class="btn danger"
+            id="pa-aicall-decline">কল শেষ করুন</button>
+        </div>
+      </div>`;
+    document.body.appendChild(back);
+    const session = { back, call: { id: "" }, token: g.token,
+      done: false, ws: null, stream: null, audioCtx: null,
+      processor: null, playCtx: null, nextPlayTime: 0,
+      playing: [], savedFeedback: "", timer: null,
+      inboundSessionId: "" };
+    paAiCall = session;
+    const finish = async (message) => {
+      if (session.inboundSessionId) {
+        try {
+          await fetch(paApiBase() +
+            "/api/guardian-assistant-token", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ token: g.token,
+              action: "end",
+              session_id: session.inboundSessionId,
+              feedback: session.savedFeedback || "" })
+          });
+        } catch (_) {}
+        session.inboundSessionId = "";
+      }
+      paAiCallFinish(session, message);
+    };
+    back.querySelector("#pa-aicall-decline").onclick =
+      () => finish("কল শেষ হয়েছে। ধন্যবাদ।");
+    try {
+      session.stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true }
+      });
+      const r = await fetch(paApiBase() +
+        "/api/guardian-assistant-token", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: g.token })
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok || !data.token) {
+        throw new Error(data.message_bn ||
+          "কল চালু করা যাচ্ছে না। আবার চেষ্টা করুন।");
+      }
+      session.inboundSessionId = data.session_id || "";
+      const ws = new WebSocket(data.wsUrl +
+        "?access_token=" + encodeURIComponent(data.token));
+      session.ws = ws;
+      ws.binaryType = "arraybuffer";
+      ws.onopen = () => {
+        ws.send(JSON.stringify({
+          setup: { model: "models/" + data.model } }));
+        session.audioCtx = new (window.AudioContext ||
+          window.webkitAudioContext)();
+        const src = session.audioCtx.createMediaStreamSource(
+          session.stream);
+        session.processor =
+          session.audioCtx.createScriptProcessor(4096, 1, 1);
+        const ratio = session.audioCtx.sampleRate / 16000;
+        session.processor.onaudioprocess = (e) => {
+          if (session.done || ws.readyState !== WebSocket.OPEN) return;
+          const input = e.inputBuffer.getChannelData(0);
+          const outLen = Math.floor(input.length / ratio);
+          const pcm = new Int16Array(outLen);
+          for (let i = 0; i < outLen; i++) {
+            const v = Math.max(-1, Math.min(1,
+              input[Math.floor(i * ratio)]));
+            pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
+          }
+          ws.send(JSON.stringify({ realtimeInput: { audio: {
+            mimeType: "audio/pcm;rate=16000",
+            data: paAiB64(pcm.buffer) } } }));
+        };
+        src.connect(session.processor);
+        session.processor.connect(session.audioCtx.destination);
+      };
+      ws.onmessage = async (event) => {
+        let raw = event.data;
+        if (raw instanceof ArrayBuffer) {
+          raw = new TextDecoder().decode(raw);
+        }
+        let msg;
+        try { msg = JSON.parse(raw); } catch (_) { return; }
+        if (msg.setupComplete) {
+          paAiCallStatus(session, "কথা চলছে…");
+          ws.send(JSON.stringify({ clientContent: {
+            turns: [{ role: "user", parts: [{ text:
+              "(অভিভাবক কল করেছেন। তুমিই প্রথমে সালাম দিয়ে কথা শুরু করো।)" }] }],
+            turnComplete: true } }));
+          return;
+        }
+        if (msg.toolCall) {
+          const responses = [];
+          for (const call of msg.toolCall.functionCalls || []) {
+            const args = call.args || {};
+            if (call.name === "save_feedback") {
+              session.savedFeedback =
+                String(args.feedback || session.savedFeedback || "");
+            }
+            responses.push({ id: call.id, name: call.name,
+              response: { result: "সংরক্ষণ হয়েছে" } });
+            if (call.name === "end_call") {
+              setTimeout(() =>
+                finish("কল শেষ হয়েছে। ধন্যবাদ।"), 2500);
+            }
+          }
+          if (responses.length &&
+              ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ toolResponse: {
+              functionResponses: responses } }));
+          }
+          return;
+        }
+        const sc = msg.serverContent;
+        if (!sc) return;
+        if (sc.interrupted) {
+          session.playing.forEach((x) => {
+            try { x.stop(); } catch (_) {} });
+          session.playing = [];
+          session.nextPlayTime = 0;
+        }
+        ((sc.modelTurn && sc.modelTurn.parts) || []).forEach((pt) => {
+          if (pt.inlineData && pt.inlineData.data) {
+            paAiPlay(session, pt.inlineData.data);
+          }
+        });
+      };
+      ws.onerror = () => finish(
+        "সংযোগে সমস্যা হয়েছে। আবার চেষ্টা করুন।");
+      ws.onclose = () => {
+        if (!session.done) finish("কল শেষ হয়েছে। ধন্যবাদ।");
+      };
+      session.timer = setTimeout(() =>
+        finish("সময় শেষ হয়েছে। ধন্যবাদ।"),
+        (data.maxSeconds || 300) * 1000);
+    } catch (e) {
+      finish(e.message || "কল চালু করা যায়নি।");
+    }
   }
 
   async function pageAdminAssistant() {
@@ -16274,6 +17073,7 @@
     else if (h === "#/admin/settings") pageAdminSettings();
     else if (h === "#/admin/sajan") pageAdminSajan();
     else if (h === "#/admin/assistant") pageAdminAssistant();
+    else if (h === "#/admin/ai-calls") pageAdminAiCalls();
     else if (h === "#/admin/duty") pageAdminDuty();
     else { pageHome(); applySectionVisibility(); }
   }
