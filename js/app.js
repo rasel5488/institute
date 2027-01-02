@@ -15678,7 +15678,7 @@
   // সংখ্যা super_counts থেকে। cache শুধু tab বদলের rerender-এ থাকে।
   let superTabCache = {};
   const SUPER_TAB_RPCS = {
-    registrations: ["reg"], payment: ["pay","coupons"], leads: ["leads"],
+    registrations: ["reg"], payment: ["pay","coupons","affiliates"], leads: ["leads"],
     sms: ["smsOut"], accounts: ["supers", "audit"], institutions: [],
   };
   async function pageSuper(keepCache) {
@@ -15712,6 +15712,7 @@
         audit: () => API.rpc("super_list_audit", { p_token: tok, p_limit: 50 }),
         pay: () => API.rpc("super_payment_list", { p_token: tok }),
         coupons: () => API.rpc("super_coupon_list", { p_token: tok }),
+        affiliates: () => API.rpc("super_affiliate_list", { p_token: tok }),
         smsOut: () => API.rpc("sms_outbox_status", { p_token: tok }),
         reg: () => API.rpc("super_registration_list",
           { p_token: tok, p_status: "pending" }),
@@ -16273,6 +16274,17 @@
         <div class="btn-row"><button class="btn" id="coupon-create">Coupon তৈরি করুন</button></div>
         ${couponList.length ? `<div class="table-scroll"><table class="list"><tr><th>Code</th><th>Package</th><th>মেয়াদ</th><th>ছাড়</th><th>ব্যবহার</th><th>অবস্থা</th><th></th></tr>${couponList.map(c=>`<tr><td dir="ltr">${esc(c.code)}</td><td>${esc(c.package||"সব")}</td><td>${esc(String(c.expires_at||"").slice(0,10))}</td><td>${bnDigits(c.discount_percent??10)}%</td><td>${bnDigits(c.used_count)}/${c.max_uses==null?"সীমাহীন":bnDigits(c.max_uses)}</td><td>${c.active?"চালু":"বন্ধ"}</td><td><button class="btn plain small" data-coupon-toggle="${c.id}" data-active="${c.active?0:1}">${c.active?"বন্ধ করুন":"চালু করুন"}</button></td></tr>`).join("")}</table></div>` : `<p class="muted">এখনো coupon নেই।</p>`}
       </section>`;
+
+      const affR = superTabCache.affiliates || emptyR({affiliates:[],commissions:[],payouts:[]});
+      const aff = (affR.ok && affR.data) || {affiliates:[],commissions:[],payouts:[]};
+      const affSection = `<section class="card"><h2>Affiliate (১০% কমিশন)</h2><div id="aff-msg"></div>
+        ${!affR.ok ? `<p class="muted">Affiliate তথ্য আসছে না — step90 SQL চালানো হয়েছে কিনা দেখুন।</p>` : ""}
+        ${(aff.affiliates||[]).length ? `<div class="table-scroll"><table class="list"><tr><th>নাম</th><th>মোবাইল</th><th>Code</th><th>প্রতিষ্ঠান</th><th>পাওনা</th><th>পাঠানো</th><th>bKash</th></tr>${aff.affiliates.map(x=>`<tr><td>${esc(x.name)}</td><td>${esc(x.mobile)}</td><td dir="ltr">${esc(x.ref_code)}</td><td>${bnDigits(x.institutions)}</td><td>৳${bnDigits(x.pending)}</td><td>৳${bnDigits(x.paid)}</td><td>${esc(x.bkash_number||"")}</td></tr>`).join("")}</table></div>` : `<p class="muted">এখনো affiliate নেই। Panel: pathangon.com/affiliate</p>`}
+        <h3>উত্তোলনের আবেদন</h3>
+        ${(aff.payouts||[]).length ? `<div class="table-scroll"><table class="list"><tr><th>নাম</th><th>পরিমাণ</th><th>bKash</th><th>অবস্থা</th><th></th></tr>${aff.payouts.map(x=>`<tr><td>${esc(x.affiliate)}</td><td>৳${bnDigits(x.amount)}</td><td>${esc(x.bkash_number)}</td><td>${esc(x.status)}</td><td>${x.status==="requested"||x.status==="approved" ? `<button class="btn small" data-aff-pay="${x.id}">bKash পাঠানো হয়েছে</button> <button class="btn plain small" data-aff-reject="${x.id}">বাতিল</button>`:""}</td></tr>`).join("")}</table></div>` : `<p class="muted">উত্তোলনের আবেদন নেই।</p>`}
+        <h3>সাম্প্রতিক কমিশন</h3>
+        ${(aff.commissions||[]).length ? `<div class="table-scroll"><table class="list"><tr><th>Affiliate</th><th>প্রতিষ্ঠান</th><th>পেমেন্ট</th><th>কমিশন</th><th>অবস্থা</th></tr>${aff.commissions.map(x=>`<tr><td>${esc(x.affiliate)}</td><td>${esc(x.institution_name)}</td><td>৳${bnDigits(x.payment_amount)}</td><td>৳${bnDigits(x.amount)}</td><td>${esc(x.status)}</td></tr>`).join("")}</table></div>` : `<p class="muted">কমিশন জমা হয়নি।</p>`}
+      </section>`;
       const SUPER_TABS = [
         ["institutions", "institutions", "প্রতিষ্ঠান", 0],
         ["registrations", "applications", "রেজিস্ট্রেশন আবেদন", regPendingCount],
@@ -16319,7 +16331,7 @@
               : `<section class="card"><p class="muted">এখনো কোনো প্রতিষ্ঠান নেই।
                   উপরের "+ নতুন প্রতিষ্ঠান" বোতামে প্রথম প্রতিষ্ঠান তৈরি করুন।</p></section>`))}
             ${panel("registrations", registrationsSection)}
-            ${panel("payment", couponSection + paymentSection)}
+            ${panel("payment", affSection + couponSection + paymentSection)}
             ${panel("leads", leadsSection + (trialSection ||
               `<section class="card"><h2 class="pa-h-icon">${paIcon("trial","pa-h-ic")}ট্রায়াল ফলো-আপ</h2>
                 <p class="muted">আজ ফোন করার মতো ট্রায়াল প্রতিষ্ঠান নেই।</p></section>`))}
@@ -16372,6 +16384,14 @@
       document.querySelectorAll("[data-coupon-toggle]").forEach((b) => b.onclick = async () => { try {
         await API.rpc("super_coupon_set_active", { p_token: tok, p_id: b.dataset.couponToggle, p_active: b.dataset.active === "1" });
         delete superTabCache.coupons; await pageSuper(true); } catch (e) { alert(e.message); } });
+
+      document.querySelectorAll("[data-aff-pay]").forEach((b) => b.onclick = async () => {
+        if (!confirm("bKash-এ টাকা পাঠানো হয়ে গেছে তো?")) return;
+        try { await API.rpc("super_affiliate_payout_decide", { p_token: tok, p_id: b.dataset.affPay, p_decision: "paid" });
+          delete superTabCache.affiliates; await pageSuper(true); } catch (e) { alert(e.message); } });
+      document.querySelectorAll("[data-aff-reject]").forEach((b) => b.onclick = async () => {
+        try { await API.rpc("super_affiliate_payout_decide", { p_token: tok, p_id: b.dataset.affReject, p_decision: "reject" });
+          delete superTabCache.affiliates; await pageSuper(true); } catch (e) { alert(e.message); } });
       document.querySelectorAll("[data-super-goto]").forEach((b) =>
         b.onclick = () => {
           showSuperTab(b.dataset.superGoto);
@@ -16599,7 +16619,7 @@
         if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(p.slug)) {
           cmsg.innerHTML = alertBox("error", "slug ইংরেজি ছোট হাতের অক্ষর, সংখ্যা আর হাইফেন দিয়ে দিন।"); return;
         }
-        const RESERVED_SLUGS = ["school", "madrasa", "id-card", "payment", "preview", "super-admin", "api", "images", "css", "js", "fonts", "img", "assets", "admin", "superadmin", "porichalona", "index", "robots", "sitemap", "favicon", "config", "app", "style", "voice", "lang", "lang-dict", "id-cards", "login", "register", "about", "contact", "help", "support", "www", "mail", "ftp", "blog", "news", "shop", "store", "pricing", "packages", "features", "templates", "template", "demo", "sample", "namuna", "test", "pathangon", "institute", "account", "accounts", "dashboard", "super", "guardian", "teacher", "student", "students", "admission", "notice", "notices", "gallery", "routine", "result", "results", "exam", "exams", "library", "donation", "zakat", "fee", "fees", "attendance", "settings", "profile", "home", "main", "public", "private", "static", "media", "files", "file", "upload", "uploads", "download", "downloads", "vercel", "qawmi-madrasa-management-software", "alia-madrasa-management-software", "hifz-nurani-madrasa-software", "english-medium-school-management-software", "school-management-software-en", "madrasa-management-software-en", "qawmi-madrasa-management-software-en", "alia-madrasa-management-software-en", "hifz-nurani-madrasa-software-en", "english-medium-school-management-software-en", "registration", "school-management-software", "madrasa-management-software"];
+        const RESERVED_SLUGS = ["school", "madrasa", "id-card", "payment", "preview", "super-admin", "api", "images", "css", "js", "fonts", "img", "assets", "admin", "superadmin", "porichalona", "index", "robots", "sitemap", "favicon", "config", "app", "style", "voice", "lang", "lang-dict", "id-cards", "login", "register", "about", "contact", "help", "support", "www", "mail", "ftp", "blog", "news", "shop", "store", "pricing", "packages", "features", "templates", "template", "demo", "sample", "namuna", "test", "pathangon", "institute", "account", "accounts", "dashboard", "super", "guardian", "teacher", "student", "students", "admission", "notice", "notices", "gallery", "routine", "result", "results", "exam", "exams", "library", "donation", "zakat", "fee", "fees", "attendance", "settings", "profile", "home", "main", "public", "private", "static", "media", "files", "file", "upload", "uploads", "download", "downloads", "vercel", "qawmi-madrasa-management-software", "alia-madrasa-management-software", "hifz-nurani-madrasa-software", "english-medium-school-management-software", "school-management-software-en", "madrasa-management-software-en", "qawmi-madrasa-management-software-en", "alia-madrasa-management-software-en", "hifz-nurani-madrasa-software-en", "english-medium-school-management-software-en", "registration", "school-management-software", "madrasa-management-software", "affiliate"];
         if (RESERVED_SLUGS.includes(p.slug) || p.slug.startsWith("preview-")) {
           cmsg.innerHTML = alertBox("error", "এই slug সংরক্ষিত (দোকানের পেজের নাম), অন্য slug দিন।"); return;
         }
